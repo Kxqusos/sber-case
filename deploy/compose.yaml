@@ -1,0 +1,39 @@
+# Overlay for the dedicated demo host. Start only via deploy.sh.
+x-api: &api
+  image: ${BACKEND_IMAGE:?Provide a pinned backend image}
+  environment:
+    APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
+
+services:
+  db:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique database password}
+
+  migrate:
+    <<: *api
+
+  backend:
+    <<: *api
+    restart: unless-stopped
+
+  worker:
+    <<: *api
+    restart: unless-stopped
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Provide a pinned frontend image}
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    networks: [web]
+    volumes:
+      - ./deploy/gateway.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./gateway.htpasswd:/etc/nginx/htpasswd:ro
+    ports:
+      - "${ZT_IP:?Set the VM ZeroTier address}:8080:8080"
+    depends_on:
+      frontend:
+        condition: service_healthy

@@ -1,0 +1,84 @@
+name: sber-case
+
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME:-sber-case}-backend:local
+  pull_policy: never
+  environment:
+    DATABASE_URL: postgresql+psycopg://techcontrol:${POSTGRES_PASSWORD:-local-demo}@db:5432/techcontrol
+    STORAGE_DIR: /app/storage
+    APP_ORIGIN: http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
+    DEMO_MODE: "true"
+    DEMO_SEED: "${DEMO_SEED:-true}"
+  networks: [private]
+  volumes:
+    - drawings:/app/storage
+  init: true
+  security_opt: [no-new-privileges:true]
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: techcontrol
+      POSTGRES_DB: techcontrol
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-demo}
+    networks: [private]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "techcontrol", "-d", "techcontrol"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *app
+    build: ./backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      start_period: 5s
+      retries: 12
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    restart: on-failure
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    init: true
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    networks: [private, web]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+networks:
+  private:
+    internal: true
+  web: {}
+
+volumes:
+  postgres:
+  drawings:

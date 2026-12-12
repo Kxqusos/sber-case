@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.10"
+          python-version: "3.13"
+          cache-dependency-glob: backend/uv.lock
+      - name: Validate OpenAPI and model profiles
+        run: |
+          uvx --from openapi-spec-validator==0.9.0 openapi-spec-validator --schema 3.1 openapi.yaml
+          python3 -m json.tool docs/architecture/model-profiles.json > /dev/null
+      - name: Check generated client types, TypeScript and ESLint
+        working-directory: frontend
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm ci --no-fund --no-audit
+          npm run generate
+          git diff --exit-code -- lib/contract.d.ts
+          npm run typecheck
+          npm run lint
+      - name: Check Python and test against PostgreSQL
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+        run: |
+          uv sync --locked
+          uv run --locked ruff check
+          uv run --locked ruff format --check
+          uv run --locked pytest -q
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.10"
+          python-version: "3.13"
+          enable-cache: false
+      - name: Build and start the application
+        run: |
+          docker compose -f compose.yaml -f - up --build --wait --wait-timeout 120 <<EOF
+          x-labels: &labels
+            org.opencontainers.image.source: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}
+            org.opencontainers.image.revision: ${GITHUB_SHA}
+          services:
+            backend:
+              build:
+                labels: *labels
+            frontend:
+              image: sber-case-frontend:local
+              pull_policy: never
+              build:
+                labels: *labels
+          EOF
+      - name: Upload a synthetic PDF and verify the draft workflow
+        run: uv run scripts/smoke.py
+      - name: Show container state on failure
+        if: failure()
+        run: docker compose ps --all
+      - name: Stop the disposable test stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+      - name: Save tested images without runtime data
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: docker image save -o "$RUNNER_TEMP/images.tar" sber-case-backend:local sber-case-frontend:local
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: tested-images
+          path: ${{ runner.temp }}/images.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: [check, integration]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    outputs:
+      backend_image: ${{ steps.push.outputs.backend_image }}
+      frontend_image: ${{ steps.push.outputs.frontend_image }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-images
+          digest-mismatch: error
+      - name: Push the tested images and record immutable references
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker image load -i images.tar
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for service in backend frontend; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sber-case-$service"
+            docker image tag "sber-case-$service:local" "$image:$GITHUB_SHA"
+            docker push "$image:$GITHUB_SHA"
+            digest=$(docker buildx imagetools inspect "$image:$GITHUB_SHA" --format '{{json .Manifest}}' |
+              jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+            echo "${service}_image=$image@$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  deploy:
+    needs: publish
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: tech-control-deploy
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: tech-control-demo
+      cancel-in-progress: false
+    steps:
+      - name: Deploy verified images on the demo VM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_IMAGE: ${{ needs.publish.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ needs.publish.outputs.frontend_image }}
+        run: |
+          head=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/main" | jq -er .sha)
+          if [[ $head != "$GITHUB_SHA" ]]; then
+            echo "A newer revision of main is available. Skipping this deployment."
+            exit 0
+          fi
+          printf '%s\n' "$BACKEND_IMAGE" "$FRONTEND_IMAGE" "$GITHUB_ACTOR" "$GH_TOKEN" |
+            sudo -n /usr/local/sbin/tech-control-deploy

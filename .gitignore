@@ -36,3 +36,7 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+/frontend/next-env.d.ts
+/backend/storage/
+*.htpasswd
+/deploy/*.env

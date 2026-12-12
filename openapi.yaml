@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.0.0
+  version: 1.1.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
-    Действующая внутренняя сессия обязательна. Права проверяются для каждого проекта, документа и источника.
+    Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
     При изменении через cookie сервер проверяет происхождение запроса и защиту от CSRF.
     Каждая команда записи получает Idempotency-Key. Успешный повтор возвращает прежний результат до проверки устаревшей версии.
     Для команд над карточкой, заданием и членством передайте If-Match именно этого ресурса.
@@ -42,6 +42,37 @@ tags:
   - name: Jobs
     description: Состояния фоновых заданий
 paths:
+
+  /demo/session:
+    post:
+      tags:
+        - Session
+      summary: Войти под учебной учётной записью
+      operationId: startDemoSession
+      security: []
+      description: |-
+        Только на локальном стенде при DEMO_MODE=true. Проверяет Origin и устанавливает
+        HttpOnly cookie без передачи идентификатора сессии в JSON.
+        Не меняет данные проекта и не требует Idempotency-Key.
+      responses:
+        '200':
+          description: Учебная сессия открыта.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 
   /me:
     get:
@@ -414,6 +445,43 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/document-versions/{id}/preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Documents
+      summary: Получить предпросмотр первой страницы импортированного PDF
+      operationId: getDrawingPreview
+      responses:
+        '200':
+          description: Первая страница чертежа и число листов в документе.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            X-Page-Count:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            image/png:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/Unavailable'
 
