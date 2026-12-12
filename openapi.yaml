@@ -1,0 +1,4954 @@
+openapi: 3.1.0
+info:
+  title: ТехКонтроль — API инженерной сверки
+  version: 1.0.0
+  description: |-
+    Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
+    Действующая внутренняя сессия обязательна. Права проверяются для каждого проекта, документа и источника.
+    При изменении через cookie сервер проверяет происхождение запроса и защиту от CSRF.
+    Каждая команда записи получает Idempotency-Key. Успешный повтор возвращает прежний результат до проверки устаревшей версии.
+    Для команд над карточкой, заданием и членством передайте If-Match именно этого ресурса.
+    Для фоновой команды используйте Location для опроса задания. При завершении повторно прочитайте карточку.
+    Списки возвращают items и next_cursor. Основная сортировка по updated_at и id по убыванию, для неизменяемых записей используется время события или создания.
+    Выпуск листа не разрешает производство и не резервирует складские позиции.
+servers:
+  - url: /api/v1
+    description: Внутренний адрес приложения на текущем узле
+security:
+  - SessionCookie: []
+tags:
+  - name: Session
+    description: Сессия и доступные проекты
+  - name: Members
+    description: Назначения и право выпуска
+  - name: Documents
+    description: Загрузка, версии и исходные файлы
+  - name: Evidence
+    description: Адресуемые фрагменты документов
+  - name: Catalogs
+    description: Склад и производственные справочники
+  - name: Rules
+    description: Профили правил
+  - name: Cards
+    description: Карточки и редакции
+  - name: Review
+    description: Извлечение, замечания и решения
+  - name: Tools
+    description: Поиск и выбор инструмента
+  - name: Reports
+    description: Внутренние листы сверки
+  - name: History
+    description: Версии и история решений
+  - name: Jobs
+    description: Состояния фоновых заданий
+paths:
+
+  /me:
+    get:
+      tags:
+        - Session
+      summary: Получить пользователя текущей сессии
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: u1
+                display_name: Анна Котова
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects:
+    get:
+      tags:
+        - Session
+      summary: Найти доступные проекты
+      operationId: listProjects
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags:
+        - Session
+      summary: Получить роли и действия в проекте
+      operationId: getProject
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+              example:
+                id: p1
+                name: Учебный проект
+                roles:
+                  - technologist
+                can_issue: true
+                available_actions:
+                  - create_card
+                  - issue
+                updated_at: '2026-12-12T08:00:00Z'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/members:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags:
+        - Members
+      summary: Получить участников и метки членства
+      operationId: listMembers
+      description: У каждой записи есть собственная метка etag для изменения роли по If-Match.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/members/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/UserId'
+    put:
+      tags:
+        - Members
+      summary: Заменить роли и право выпуска участника
+      operationId: updateMember
+      description: Только администратор проекта. Изменяется существующая запись членства. Событие фиксируется
+        в аудите.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberUpdate'
+            example:
+              roles:
+                - reviewer
+              can_issue: true
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/documents:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags:
+        - Documents
+      summary: Получить документы проекта
+      operationId: listDocuments
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Documents
+      summary: Загрузить исходный документ
+      operationId: uploadDocument
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/FileUpload'
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportAccepted'
+              example:
+                document_id: d1
+                document_version_id: v1
+                job_id: j1
+                status: queued
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/InvalidMedia'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/documents/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Documents
+      summary: Получить версии документа
+      operationId: listDocumentVersions
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentVersionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Documents
+      summary: Импортировать новую версию документа
+      operationId: uploadDocumentVersion
+      description: Сохранить текущий снимок при ошибке нового импорта. Не изменять исходники существующих карточек
+        автоматически.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/FileUpload'
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/InvalidMedia'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/document-versions/{id}/content:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Documents
+      summary: Скачать исходный PDF или XLSX
+      operationId: downloadDocumentVersion
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Content-Disposition:
+              $ref: '#/components/headers/Disposition'
+          content:
+            application/pdf:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/document-versions/{id}/evidence:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Evidence
+      summary: Найти области в конкретной версии документа
+      operationId: listEvidence
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Sheet'
+        - $ref: '#/components/parameters/Execution'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidencePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Evidence
+      summary: Привязать вручную выделенный фрагмент
+      operationId: createEvidence
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvidenceCreate'
+            example:
+              address:
+                type: pdf
+                page: 1
+                bbox:
+                  - 0.28
+                  - 0.64
+                  - 0.19
+                  - 0.06
+              execution: '00'
+              figure: '1'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/ResourceLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evidence'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/evidence/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Evidence
+      summary: Открыть источник значения
+      operationId: getEvidence
+      description: Повторно проверить права на версию первичного документа.
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evidence'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/catalog-snapshots:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags:
+        - Catalogs
+      summary: Получить версии справочников
+      operationId: listCatalogSnapshots
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogSnapshotPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/catalog-snapshots/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Catalogs
+      summary: Получить сведения о снимке и результат импорта
+      operationId: getCatalogSnapshot
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogSnapshot'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/catalog-snapshots/{id}/rows:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Catalogs
+      summary: Найти исходные строки снимка
+      operationId: listCatalogRows
+      description: Сохраняются номера физических строк. Сортировка по листу и номеру строки по возрастанию.
+      parameters:
+        - $ref: '#/components/parameters/Sheet'
+        - $ref: '#/components/parameters/Row'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogRowPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/rulesets:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags:
+        - Rules
+      summary: Получить применимые профили правил
+      operationId: listRulesets
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RulesetPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/rulesets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Rules
+      summary: Получить редакцию профиля и состав правил
+      operationId: getRuleset
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ruleset'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags:
+        - Cards
+      summary: Найти проверки в реестре
+      operationId: listCards
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Stage'
+        - $ref: '#/components/parameters/Author'
+        - $ref: '#/components/parameters/Assignee'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardSummaryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Cards
+      summary: Создать карточку и первую редакцию
+      operationId: createCard
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardCreate'
+            example:
+              name: Вал 1
+              drawing_version_id: v1
+              execution: '00'
+              figure: '1'
+              catalog_snapshot_id: s15
+              ruleset_id: rules1
+              fields:
+                - field: length
+                  raw_value: 199,6
+                  unit: mm
+                - field: contact_patch
+                  raw_value: null
+                  unit: '%'
+                - field: material
+                  raw_value: 38Х2МЮА
+                  unit: null
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+            Location:
+              $ref: '#/components/headers/ResourceLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardCreated'
+              example:
+                id: c1
+                series_id: series1
+                revision: 1
+                version: 1
+                input_version: 1
+                stage: draft
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags:
+        - Cards
+      summary: Получить текущую карточку и причины блокировки
+      operationId: getCard
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+              example:
+                series_id: series1
+                name: Вал 1
+                execution: '00'
+                figure: '1'
+                author_id: u1
+                assignee_id: null
+                open_findings: 2
+                latest_job:
+                  id: j2
+                  type: extract
+                  status: succeeded
+                updated_at: '2026-12-12T08:03:00Z'
+                drawing_version_id: v1
+                catalog_snapshot_id: s15
+                ruleset_id: rules1
+                tool_request: null
+                selected_tool: null
+                check_run_id: null
+                id: c1
+                revision: 1
+                version: 3
+                input_version: 1
+                stage: review
+                fields:
+                  - field: length
+                    raw_value: 199,6
+                    proposed:
+                      value: '179.6'
+                      lower: '-0.2'
+                      unit: mm
+                      evidence_ids:
+                        - e1
+                        - e2
+                    confirmed: false
+                findings:
+                  - id: f1
+                    code: execution_mismatch
+                    field: length
+                    state: open
+                    evidence_ids:
+                      - e1
+                      - e2
+                      - e3
+                    basis: drawing
+                    message: Длина взята с другого рисунка.
+                    blocking: true
+                    updated_at: '2026-12-12T08:03:00Z'
+                  - id: f2
+                    code: missing_requirement
+                    field: contact_patch
+                    state: open
+                    evidence_ids:
+                      - e4
+                    basis: drawing
+                    message: В карточке нет условия контроля прилегания сфер.
+                    blocking: true
+                    updated_at: '2026-12-12T08:03:00Z'
+                blockers:
+                  - open_findings
+                  - unconfirmed_fields
+                  - tool_selection_required
+                available_actions:
+                  - decide
+                  - search_tool
+                  - export_draft
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      tags:
+        - Cards
+      summary: Изменить текущую рабочую карточку
+      operationId: updateCard
+      description: Применить изменения к ожидаемой версии. При смене исполнения сбросить зависимые подтверждения.
+        Изменения в issued и archived запрещены.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardPatch'
+            example:
+              execution: '01'
+              figure: '2'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags:
+        - Cards
+      summary: Открыть новую редакцию выпущенного листа
+      operationId: createRevision
+      description: Скопировать исходники и рабочие значения в отдельный draft без подтверждений. Предыдущий выпуск
+        действует до успешного выпуска новой редакции или архивирования.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+            Location:
+              $ref: '#/components/headers/ResourceLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags:
+        - Cards
+      summary: Архивировать выпущенную редакцию
+      operationId: archiveCard
+      description: Требует права выпуска. Сохраняет прежний PDF и основание архивирования.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveRequest'
+      responses:
+        '204':
+          description: Команда выполнена.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/extractions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags:
+        - Review
+      summary: Запустить извлечение из PDF
+      operationId: startExtraction
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtractionRequest'
+            example:
+              document_version_id: v1
+              pages:
+                - 1
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardJobAccepted'
+              example:
+                card_id: c1
+                version: 2
+                stage: processing
+                job_id: j2
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/manual-review:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags:
+        - Review
+      summary: Перейти к ручной сверке
+      operationId: startManualReview
+      description: Установить review и лишить активную попытку извлечения права опубликовать результат.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/findings:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags:
+        - Review
+      summary: Показать замечания
+      operationId: listFindings
+      parameters:
+        - $ref: '#/components/parameters/Version'
+        - $ref: '#/components/parameters/Field'
+        - $ref: '#/components/parameters/FindingStatus'
+        - $ref: '#/components/parameters/Basis'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/decisions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags:
+        - Review
+      summary: Записать пакет решений и запустить сверку
+      operationId: submitDecisions
+      description: Все решения принимаются в одной транзакции. Уточнение либо повторное открытие снимает готовность.
+        Отклонение ложного замечания не отменяет обязательных условий.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionBatch'
+            example:
+              items:
+                - finding_id: f1
+                  action: correct
+                  field: length
+                  value: '179.6'
+                  lower: '-0.2'
+                  unit: mm
+                  evidence_ids:
+                    - e1
+                    - e2
+                  reason: Размер с рис. 1
+                - finding_id: f2
+                  action: correct
+                  field: contact_patch
+                  value: '80'
+                  unit: '%'
+                  scope: 8 сфер Ø23,5H6
+                  evidence_ids:
+                    - e4
+                  reason: Пункт 5 чертежа
+                - action: confirm
+                  field: material
+                  value: 38Х2МЮА
+                  evidence_ids:
+                    - e5
+                - action: confirm
+                  field: thread
+                  value: M5-6H
+                  evidence_ids:
+                    - e6
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardJobAccepted'
+              example:
+                card_id: c1
+                version: 4
+                job_id: j3
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/checks:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags:
+        - Review
+      summary: Найти выполненные сверки
+      operationId: listChecks
+      parameters:
+        - $ref: '#/components/parameters/Version'
+        - $ref: '#/components/parameters/Field'
+        - $ref: '#/components/parameters/CheckStatus'
+        - $ref: '#/components/parameters/Basis'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckRunPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Review
+      summary: Повторить сверку без вызова модели
+      operationId: startCheck
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckRequest'
+            example:
+              reason: Повторная проверка перед выпуском
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardJobAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/tool-search:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags:
+        - Tools
+      summary: Подобрать кандидатов без изменения карточки
+      operationId: searchTools
+      description: Поиск без записи, подтверждения и резервирования. Для маркировки М5 исключаются М52 и М56.
+        Единицы комплектов и штук не смешиваются. В примере показана выборка строк.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolRequest'
+            example:
+              evidence_id: e6
+              kind: tap
+              marking: М5-6Н
+              quantity: '2'
+              unit: pcs
+              catalog_snapshot_id: s15
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolSearchResult'
+              example:
+                catalog_snapshot_id: s15
+                as_of: '2026-06-15'
+                sheet: Лист1
+                unit: pcs
+                matches:
+                  - row_id: r1258
+                    row_number: 1258
+                    available: '1'
+                    shortage: '1'
+                    quantity_check: shortage
+                    raw_name: МЕТЧИК DC H320TC-4 M5 6H скв (легированная сталь), шт
+                    evidence_id: row1258
+                    unit: pcs
+                  - row_id: r1259
+                    row_number: 1259
+                    available: '14'
+                    shortage: '0'
+                    quantity_check: sufficient
+                    raw_name: МЕТЧИК DC H350TC-3 M5 6H, шт
+                    evidence_id: row1259
+                    unit: pcs
+                  - row_id: r1295
+                    row_number: 1295
+                    available: '5'
+                    shortage: '0'
+                    quantity_check: sufficient
+                    raw_name: МЕТЧИК бесстружечный М5х0,8 6Н, шт
+                    evidence_id: row1295
+                    unit: pcs
+                clarify:
+                  - row_id: r1278
+                    row_number: 1278
+                    missing:
+                      - tolerance_class
+                    raw_name: МЕТЧИК M5 DIN371 HSS, шт
+                    evidence_id: row1278
+                    unit: pcs
+                    available: '3'
+                excluded:
+                  - row_id: r1391
+                    row_number: 1391
+                    reason: different_size
+                    raw_name: МЕТЧИК М/Р М52х1,5, шт
+                    evidence_id: row1391
+                    unit: pcs
+                    available: '1'
+                selection_confirmed: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/tool-selection:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    put:
+      tags:
+        - Tools
+      summary: Подтвердить одну позицию и запустить сверку
+      operationId: selectTool
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolSelection'
+            example:
+              evidence_id: e6
+              catalog_snapshot_id: s15
+              row_id: r1259
+              quantity: '2'
+              unit: pcs
+              confirmed: true
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardJobAccepted'
+              example:
+                card_id: c1
+                version: 6
+                job_id: j4
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/reports:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags:
+        - Reports
+      summary: Найти файлы текущей редакции
+      operationId: listReports
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Reports
+      summary: Создать черновик или выпустить лист сверки
+      operationId: createReport
+      description: Режим draft сохраняет стадию карточки. Для issued дважды проверить can_issue, версию, прохождение
+        правил и отсутствие открытых вопросов. До фиксации PDF карточка остаётся в ready. Успешный выпуск архивирует
+        предыдущую выданную редакцию серии.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportRequest'
+            example:
+              mode: issued
+              check_run_id: run4
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardJobAccepted'
+              example:
+                card_id: c1
+                version: 7
+                stage: ready
+                job_id: j5
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/reports/{id}/content:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Reports
+      summary: Скачать доступный PDF указанной редакции
+      operationId: downloadReport
+      description: Незавершённые и отклонённые выпуски недоступны. Прежний выпуск хранится неизменным.
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Content-Disposition:
+              $ref: '#/components/headers/Disposition'
+          content:
+            application/pdf:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/history:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags:
+        - History
+      summary: Открыть журнал изменений и решений
+      operationId: listCardHistory
+      description: Сортировка от новых событий к старым по occurred_at и id.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryEventPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+      - $ref: '#/components/parameters/VersionNumber'
+    get:
+      tags:
+        - History
+      summary: Открыть неизменяемый снимок версии карточки
+      operationId: getCardVersion
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/jobs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Jobs
+      summary: Проверить состояние задания
+      operationId: getJob
+      description: Для завершившегося ошибкой задания возвращается HTTP 200 и status=failed. Ошибка находится
+        в поле error.
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+              example:
+                id: j1
+                type: import
+                status: succeeded
+                attempt: 1
+                result:
+                  document_version_id: v1
+                  pages: 1
+                error: null
+                updated_at: '2026-12-12T08:02:00Z'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/jobs/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags:
+        - Jobs
+      summary: Отменить незавершённое задание
+      operationId: cancelJob
+      description: Передайте ETag задания. После отмены результат активной попытки опубликовать нельзя.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/jobs/{id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags:
+        - Jobs
+      summary: Создать новое задание после ошибки
+      operationId: retryJob
+      description: Передайте ETag исходного задания. Данные и права пользователя должны оставаться актуальными.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '202':
+          description: Задание принято. Продолжайте опрос по Location.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            Location:
+              $ref: '#/components/headers/JobLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+      description: Идентификатор внутренней сессии, полученной через вход на предприятии. Автор и права определяются
+        сервером.
+  parameters:
+
+    ProjectId:
+      name: project_id
+      in: path
+      description: Проект
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+
+    CardId:
+      name: card_id
+      in: path
+      description: Редакция карточки
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+
+    ResourceId:
+      name: id
+      in: path
+      description: Идентификатор ресурса непосредственно перед параметром в пути
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+
+    UserId:
+      name: user_id
+      in: path
+      description: Участник проекта
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+
+    VersionNumber:
+      name: version
+      in: path
+      description: Версия карточки, начиная с 1
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает
+        409.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: ^[!-~]+$
+
+    IfMatch:
+      name: If-Match
+      in: header
+      description: Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства
+        берётся из Member.etag.
+      required: true
+      schema:
+        $ref: '#/components/schemas/EntityTag'
+
+    Cursor:
+      name: cursor
+      in: query
+      description: Непрозрачный next_cursor предыдущей страницы с теми же фильтрами.
+      required: false
+      schema:
+        type: string
+        minLength: 1
+
+    Limit:
+      name: limit
+      in: query
+      description: Число записей на странице.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+
+    Search:
+      name: q
+      in: query
+      description: Поиск по наименованию или обозначению.
+      required: false
+      schema:
+        type: string
+        minLength: 1
+
+    Stage:
+      name: stage
+      in: query
+      description: Стадия редакции.
+      required: false
+      schema:
+        $ref: '#/components/schemas/Stage'
+
+    Author:
+      name: author_id
+      in: query
+      description: Создатель карточки.
+      required: false
+      schema:
+        $ref: '#/components/schemas/Id'
+
+    Assignee:
+      name: assignee_id
+      in: query
+      description: Назначенный проверяющий.
+      required: false
+      schema:
+        $ref: '#/components/schemas/Id'
+
+    Page:
+      name: page
+      in: query
+      description: Номер страницы PDF.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+
+    Sheet:
+      name: sheet
+      in: query
+      description: Имя листа XLSX.
+      required: false
+      schema:
+        type: string
+        minLength: 1
+
+    Execution:
+      name: execution
+      in: query
+      description: Исполнение с ведущими нулями.
+      required: false
+      schema:
+        $ref: '#/components/schemas/Execution'
+
+    Row:
+      name: row_number
+      in: query
+      description: Номер строки в исходном листе, начиная с 1.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+
+    Version:
+      name: version
+      in: query
+      description: Версия карточки.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+
+    Field:
+      name: field
+      in: query
+      description: Код поля карточки.
+      required: false
+      schema:
+        $ref: '#/components/schemas/FieldKey'
+
+    FindingStatus:
+      name: status
+      in: query
+      description: Состояние замечания.
+      required: false
+      schema:
+        $ref: '#/components/schemas/FindingState'
+
+    CheckStatus:
+      name: status
+      in: query
+      description: Результат сверки.
+      required: false
+      schema:
+        $ref: '#/components/schemas/CheckState'
+
+    Basis:
+      name: basis
+      in: query
+      description: Тип основания.
+      required: false
+      schema:
+        $ref: '#/components/schemas/Basis'
+  headers:
+
+    EntityTag:
+      description: Текущая версия ресурса для If-Match.
+      required: true
+      schema:
+        $ref: '#/components/schemas/EntityTag'
+
+    JobLocation:
+      description: Адрес для опроса задания.
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uri'
+
+    ResourceLocation:
+      description: Адрес созданного ресурса.
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uri'
+
+    RetryAfter:
+      description: Пауза до повтора в секундах.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+
+    Disposition:
+      description: Имя файла и способ отображения.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
+    PrivateCache:
+      description: Данные не сохраняются в кэше.
+      required: true
+      schema:
+        type: string
+        const: private, no-store
+  requestBodies:
+
+    FileUpload:
+      description: Новая неизменяемая версия файла. При обновлении вид документа должен совпадать.
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            $ref: '#/components/schemas/Upload'
+          encoding:
+            file:
+              contentType: application/pdf, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+  responses:
+
+    BadRequest:
+      description: Ошибочная команда или отсутствует ключ повтора (key_required).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            invalid_request:
+              value:
+                error:
+                  code: invalid_request
+                  message: Проверьте тело запроса и обязательные заголовки.
+                  request_id: rq1
+                  retryable: false
+
+    SessionRequired:
+      description: Нет действующей сессии.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            session_required:
+              value:
+                error:
+                  code: session_required
+                  message: Войдите в систему ещё раз.
+                  request_id: rq1
+                  retryable: false
+
+    Forbidden:
+      description: Нет полномочий на действие в доступном проекте либо не пройдена проверка происхождения запроса.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            forbidden:
+              value:
+                error:
+                  code: forbidden
+                  message: Для этого действия недостаточно прав.
+                  request_id: rq1
+                  retryable: false
+
+    NotFound:
+      description: Ресурс отсутствует или скрыт от субъекта.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            not_found:
+              value:
+                error:
+                  code: not_found
+                  message: Ресурс не найден.
+                  request_id: rq1
+                  retryable: false
+
+    Conflict:
+      description: Конфликт повтора (idempotency_conflict, request_in_progress), стадии (invalid_stage), готовности
+        (not_ready) или незакрытых замечаний (open_findings).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            idempotency_conflict:
+              value:
+                error:
+                  code: idempotency_conflict
+                  message: Ключ повтора уже использован для другой команды.
+                  request_id: rq1
+                  retryable: false
+            open_findings:
+              value:
+                error:
+                  code: open_findings
+                  message: Осталось одно открытое замечание. Для выпуска разрешите его или сохраните черновик.
+                  request_id: rq92
+                  retryable: false
+                  details:
+                    finding_ids:
+                      - f2
+                    allowed_mode: draft
+
+    VersionConflict:
+      description: Метка If-Match устарела. Сохраните локальный ввод для сравнения.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            version_conflict:
+              value:
+                error:
+                  code: version_conflict
+                  message: Перечитайте актуальную версию и сравните изменения.
+                  request_id: rq1
+                  retryable: false
+
+    TooLarge:
+      description: Превышено ограничение объёма загрузки.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            file_too_large:
+              value:
+                error:
+                  code: file_too_large
+                  message: Размер файла превышает разрешённый предел.
+                  request_id: rq1
+                  retryable: false
+
+    InvalidMedia:
+      description: Формат файла не поддерживается или не соответствует содержимому.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            unsupported_media:
+              value:
+                error:
+                  code: unsupported_media
+                  message: Проверьте тип загружаемого файла.
+                  request_id: rq1
+                  retryable: false
+
+    ValidationError:
+      description: Ошибка поля или области (invalid_field) либо повреждённый документ (invalid_document).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            invalid_field:
+              value:
+                error:
+                  code: invalid_field
+                  message: Проверьте значение и единицу измерения.
+                  request_id: rq1
+                  retryable: false
+
+    PreconditionRequired:
+      description: Отсутствует обязательный If-Match.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            precondition_required:
+              value:
+                error:
+                  code: precondition_required
+                  message: Передайте метку актуальной версии.
+                  request_id: rq1
+                  retryable: false
+
+    QueueLimit:
+      description: Превышена ёмкость очереди. Соблюдайте Retry-After.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            queue_limit:
+              value:
+                error:
+                  code: queue_limit
+                  message: Очередь заполнена. Повторите позже.
+                  request_id: rq1
+                  retryable: true
+
+    Unavailable:
+      description: Сервис не может подтвердить сохранение. После восстановления повторите команду с исходным
+        ключом.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCache'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            dependency_unavailable:
+              value:
+                error:
+                  code: dependency_unavailable
+                  message: Хранилище временно недоступно.
+                  request_id: rq1
+                  retryable: true
+  schemas:
+
+    Id:
+      type: string
+      minLength: 1
+      maxLength: 160
+      pattern: ^[^\s/?#]+$
+      description: Непрозрачный идентификатор ресурса. Для чтения сервер проверяет проект и права.
+
+    Utc:
+      type: string
+      format: date-time
+      pattern: Z$
+      description: Время UTC с суффиксом Z.
+
+    Date:
+      type: string
+      format: date
+
+    Sha256:
+      type: string
+      pattern: ^[0-9a-f]{64}$
+
+    EntityTag:
+      type: string
+      pattern: ^"[^"\r\n]+"$
+      description: Сильная метка ресурса с двойными кавычками. Значение * недопустимо.
+      examples:
+        - '"c1-v3"'
+
+    Decimal:
+      type: string
+      pattern: ^-?(0|[1-9][0-9]*)(\.[0-9]+)?$
+      description: Точное десятичное значение. В исходной записи raw_value сохраняется оригинальная запись, включая
+        запятую.
+      examples:
+        - '179.6'
+        - '-0.2'
+        - '0'
+
+    Balance:
+      type: string
+      pattern: ^(0|[1-9][0-9]*)(\.[0-9]+)?$
+      description: Неотрицательное количество в базовых единицах.
+
+    Quantity:
+      type: string
+      pattern: ^[1-9][0-9]*$
+      description: Положительное целое число штук или комплектов, записанное строкой.
+
+    Unit:
+      type: string
+      enum:
+        - pcs
+        - set
+
+    Execution:
+      type: string
+      minLength: 1
+      description: Строковое обозначение исполнения с ведущими нулями.
+      examples:
+        - '00'
+        - '01'
+
+    Stage:
+      type: string
+      enum:
+        - draft
+        - processing
+        - review
+        - ready
+        - issued
+        - archived
+
+    JobState:
+      type: string
+      enum:
+        - queued
+        - running
+        - retry_wait
+        - succeeded
+        - failed
+        - cancelled
+
+    JobKind:
+      type: string
+      enum:
+        - import
+        - extract
+        - check
+        - report
+
+    Role:
+      type: string
+      enum:
+        - technologist
+        - reviewer
+        - observer
+        - admin
+
+    FindingState:
+      type: string
+      enum:
+        - open
+        - resolved
+        - dismissed
+
+    CheckState:
+      type: string
+      enum:
+        - passed
+        - failed
+        - unavailable
+        - needs_review
+
+    Basis:
+      type: string
+      enum:
+        - drawing
+        - standard
+        - inventory
+        - equipment
+        - project
+
+    DocumentKind:
+      type: string
+      enum:
+        - drawing
+        - inventory
+        - equipment
+
+    ReportMode:
+      type: string
+      enum:
+        - draft
+        - issued
+
+    Actions:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      uniqueItems: true
+      description: Разрешённые действия для текущего пользователя. Сервер повторно проверяет полномочия при записи.
+
+    Reason:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      pattern: \S
+
+    Name:
+      type: string
+      minLength: 1
+      maxLength: 300
+      pattern: \S
+
+    EvidenceIds:
+      type: array
+      items:
+        $ref: '#/components/schemas/Id'
+      minItems: 1
+      uniqueItems: true
+
+    FieldKey:
+      type: string
+      minLength: 1
+      pattern: ^[a-z][a-z0-9_]*$
+      description: Код из профиля полей.
+      examples:
+        - length
+        - thread
+        - contact_patch
+
+    Uri:
+      type: string
+      minLength: 1
+      format: uri-reference
+      pattern: ^/api/v1/
+      description: Относительный адрес ресурса того же сервера.
+
+    User:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - display_name
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        display_name:
+          $ref: '#/components/schemas/Name'
+
+    Project:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - roles
+        - can_issue
+        - available_actions
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/Name'
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+          minItems: 1
+          uniqueItems: true
+        can_issue:
+          type: boolean
+        available_actions:
+          $ref: '#/components/schemas/Actions'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    Member:
+      type: object
+      additionalProperties: false
+      description: Метка принадлежит отдельной записи участника. Назначение права выпуска не расширяет область
+        видимых документов.
+      required:
+        - user
+        - roles
+        - can_issue
+        - etag
+        - updated_at
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+          minItems: 1
+          uniqueItems: true
+        can_issue:
+          type: boolean
+        etag:
+          $ref: '#/components/schemas/EntityTag'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    MemberUpdate:
+      type: object
+      additionalProperties: false
+      description: Полная замена ролей действующего участника. Нельзя повышать собственные полномочия. Выпуск
+        требует предметной роли и can_issue.
+      required:
+        - roles
+        - can_issue
+      properties:
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+          minItems: 1
+          uniqueItems: true
+        can_issue:
+          type: boolean
+
+    BinaryFile:
+      type: string
+      format: binary
+
+    Upload:
+      type: object
+      additionalProperties: false
+      description: drawing — PDF до 50 000 000 байт и 20 страниц. equipment — PDF до 50 000 000 байт и 100 страниц.
+        inventory — XLSX до 25 000 000 байт и 100 000 строк. Фактический формат и размеры проверяет сервер.
+      required:
+        - kind
+        - file
+      properties:
+        kind:
+          $ref: '#/components/schemas/DocumentKind'
+        file:
+          $ref: '#/components/schemas/BinaryFile'
+
+    DocumentVersion:
+      type: object
+      additionalProperties: false
+      description: Статус относится к импорту. Скачивать можно только прошедшие проверку версии.
+      required:
+        - id
+        - document_id
+        - kind
+        - revision
+        - filename
+        - media_type
+        - size_bytes
+        - sha256
+        - pages
+        - as_of
+        - status
+        - job_id
+        - uploaded_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        document_id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          $ref: '#/components/schemas/DocumentKind'
+        revision:
+          type: integer
+          minimum: 1
+        filename:
+          $ref: '#/components/schemas/Name'
+        media_type:
+          type: string
+          enum:
+            - application/pdf
+            - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+        size_bytes:
+          type: integer
+          minimum: 1
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        pages:
+          anyOf:
+            - type: integer
+              minimum: 1
+            - type: 'null'
+        as_of:
+          anyOf:
+            - $ref: '#/components/schemas/Date'
+            - type: 'null'
+        status:
+          $ref: '#/components/schemas/JobState'
+        job_id:
+          $ref: '#/components/schemas/Id'
+        uploaded_by:
+          $ref: '#/components/schemas/Id'
+        created_at:
+          $ref: '#/components/schemas/Utc'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    Document:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - kind
+        - name
+        - current_version_id
+        - latest_version
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          $ref: '#/components/schemas/DocumentKind'
+        name:
+          $ref: '#/components/schemas/Name'
+        current_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        latest_version:
+          $ref: '#/components/schemas/DocumentVersion'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    ImportAccepted:
+      type: object
+      additionalProperties: false
+      required:
+        - document_id
+        - document_version_id
+        - job_id
+        - status
+      properties:
+        document_id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        job_id:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          const: queued
+
+    PdfAddress:
+      type: object
+      additionalProperties: false
+      description: Нумерация листов с единицы.
+      required:
+        - type
+        - page
+        - bbox
+      properties:
+        type:
+          type: string
+          const: pdf
+        page:
+          type: integer
+          minimum: 1
+        bbox:
+          type: array
+          items:
+            type: number
+            minimum: 0
+            maximum: 1
+          minItems: 4
+          maxItems: 4
+          prefixItems:
+            - type: number
+              minimum: 0
+              exclusiveMaximum: 1
+            - type: number
+              minimum: 0
+              exclusiveMaximum: 1
+            - type: number
+              exclusiveMinimum: 0
+              maximum: 1
+            - type: number
+              exclusiveMinimum: 0
+              maximum: 1
+          description: '[x, y, ширина, высота] в долях повёрнутого листа от левого верхнего угла. Сервер проверяет,
+            что вся область внутри страницы.'
+
+    SheetAddress:
+      type: object
+      additionalProperties: false
+      description: Физический диапазон с включёнными концами. Номера строк с единицы.
+      required:
+        - type
+        - sheet
+        - row_from
+        - row_to
+        - column_from
+        - column_to
+      properties:
+        type:
+          type: string
+          const: sheet
+        sheet:
+          $ref: '#/components/schemas/Name'
+        row_from:
+          type: integer
+          minimum: 1
+        row_to:
+          type: integer
+          minimum: 1
+        column_from:
+          type: string
+          pattern: ^[A-Z]{1,3}$
+        column_to:
+          type: string
+          pattern: ^[A-Z]{1,3}$
+
+    TextAddress:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - section
+        - paragraph
+      properties:
+        type:
+          type: string
+          const: text
+        section:
+          type: string
+          minLength: 1
+        paragraph:
+          type: integer
+          minimum: 1
+
+    EvidenceAddress:
+      oneOf:
+        - $ref: '#/components/schemas/PdfAddress'
+        - $ref: '#/components/schemas/SheetAddress'
+        - $ref: '#/components/schemas/TextAddress'
+      discriminator:
+        propertyName: type
+        mapping:
+          pdf: '#/components/schemas/PdfAddress'
+          sheet: '#/components/schemas/SheetAddress'
+          text: '#/components/schemas/TextAddress'
+
+    EvidenceCreate:
+      type: object
+      additionalProperties: false
+      description: Вручную выделенная область. Сервер проверяет адрес, тип и доступ к версии, затем получает
+        выдержку из исходника.
+      required:
+        - address
+      properties:
+        address:
+          $ref: '#/components/schemas/EvidenceAddress'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+
+    Evidence:
+      type: object
+      additionalProperties: false
+      description: Две выноски с одним текстом имеют разные идентификаторы.
+      required:
+        - id
+        - document_version_id
+        - address
+        - raw_text
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        address:
+          $ref: '#/components/schemas/EvidenceAddress'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+        raw_text:
+          anyOf:
+            - type: string
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    ImportIssue:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        address:
+          $ref: '#/components/schemas/EvidenceAddress'
+
+    CatalogSnapshot:
+      type: object
+      additionalProperties: false
+      description: Публикуется только целиком после проверки. Новый импорт не заменяет выбранный снимок у существующих
+        карточек.
+      required:
+        - id
+        - document_version_id
+        - kind
+        - as_of
+        - status
+        - row_count
+        - issues
+        - importer_version
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          enum:
+            - inventory
+            - equipment
+        as_of:
+          $ref: '#/components/schemas/Date'
+        status:
+          type: string
+          enum:
+            - validating
+            - published
+            - rejected
+        row_count:
+          type: integer
+          minimum: 0
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportIssue'
+        importer_version:
+          type: string
+          minLength: 1
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    CatalogRow:
+      type: object
+      additionalProperties: false
+      description: Строки с одинаковыми именами не объединяются. Для складской строки требуются лист, остаток
+        и единица.
+      required:
+        - id
+        - catalog_snapshot_id
+        - row_number
+        - raw_name
+        - attributes
+        - evidence_id
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        row_number:
+          type: integer
+          minimum: 1
+        sheet:
+          type: string
+          minLength: 1
+        raw_name:
+          type: string
+          minLength: 1
+        unit:
+          type: string
+          minLength: 1
+        available:
+          anyOf:
+            - $ref: '#/components/schemas/Balance'
+            - type: 'null'
+        attributes:
+          type: object
+          additionalProperties:
+            type: string
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+
+    Rule:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - edition
+        - clause
+        - basis
+        - description
+        - applies_to
+        - exceptions
+        - required
+        - status
+        - evidence_ids
+      properties:
+        code:
+          type: string
+          minLength: 1
+        edition:
+          type: string
+          minLength: 1
+        clause:
+          type: string
+          minLength: 1
+        basis:
+          $ref: '#/components/schemas/Basis'
+        description:
+          type: string
+          minLength: 1
+        applies_to:
+          type: string
+          minLength: 1
+        exceptions:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        required:
+          type: boolean
+        status:
+          type: string
+          enum:
+            - approved
+            - unavailable
+            - training
+        evidence_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+
+    Ruleset:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - edition
+        - applies_to
+        - required_fields
+        - rules
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/Name'
+        edition:
+          type: string
+          minLength: 1
+        applies_to:
+          type: string
+          minLength: 1
+        required_fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldKey'
+          uniqueItems: true
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rule'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    FieldInput:
+      type: object
+      additionalProperties: false
+      description: Исходная запись до проверки. Не прочитанное значение передаётся как null. Единица может отсутствовать.
+      required:
+        - field
+        - raw_value
+      properties:
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        raw_value:
+          anyOf:
+            - type: string
+            - type: 'null'
+        unit:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        scope:
+          type: string
+          minLength: 1
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+
+    FieldValue:
+      type: object
+      additionalProperties: false
+      description: Нормализованное значение с основаниями. Для числовых полей value — десятичная строка. Для
+        верхнего и нижнего отклонений различаются null и ноль.
+      required:
+        - value
+        - evidence_ids
+      properties:
+        value:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        lower:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        upper:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        unit:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        scope:
+          type: string
+          minLength: 1
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        source:
+          type: string
+          enum:
+            - manual
+            - model
+            - import
+        model_version:
+          type: string
+          minLength: 1
+        reading_status:
+          type: string
+          enum:
+            - read
+            - needs_review
+
+    CardField:
+      type: object
+      additionalProperties: false
+      description: Исходная запись, предложение и принятый вариант хранятся отдельно.
+      required:
+        - field
+        - raw_value
+        - confirmed
+      properties:
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        raw_value:
+          anyOf:
+            - type: string
+            - type: 'null'
+        unit:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        scope:
+          type: string
+          minLength: 1
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        proposed:
+          anyOf:
+            - $ref: '#/components/schemas/FieldValue'
+            - type: 'null'
+        accepted:
+          anyOf:
+            - $ref: '#/components/schemas/FieldValue'
+            - type: 'null'
+        confirmed:
+          type: boolean
+        confirmed_by:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        confirmed_at:
+          anyOf:
+            - $ref: '#/components/schemas/Utc'
+            - type: 'null'
+        reading_status:
+          type: string
+          enum:
+            - read
+            - needs_review
+      allOf:
+        - if:
+            properties:
+              confirmed:
+                type: boolean
+                const: true
+            required:
+              - confirmed
+          then:
+            required:
+              - accepted
+              - confirmed_by
+              - confirmed_at
+            properties:
+              accepted:
+                $ref: '#/components/schemas/FieldValue'
+                properties:
+                  value:
+                    type: string
+                    minLength: 1
+                  reading_status:
+                    type: string
+                    const: read
+              confirmed_by:
+                $ref: '#/components/schemas/Id'
+              confirmed_at:
+                $ref: '#/components/schemas/Utc'
+        - if:
+            properties:
+              field:
+                type: string
+                const: length
+              confirmed:
+                type: boolean
+                const: true
+            required:
+              - field
+              - confirmed
+          then:
+            properties:
+              accepted:
+                required:
+                  - value
+                  - unit
+                properties:
+                  value:
+                    $ref: '#/components/schemas/Decimal'
+                  unit:
+                    type: string
+                    const: mm
+        - if:
+            properties:
+              field:
+                type: string
+                const: mass
+              confirmed:
+                type: boolean
+                const: true
+            required:
+              - field
+              - confirmed
+          then:
+            properties:
+              accepted:
+                required:
+                  - value
+                  - unit
+                properties:
+                  value:
+                    $ref: '#/components/schemas/Decimal'
+                  unit:
+                    type: string
+                    const: kg
+        - if:
+            properties:
+              field:
+                type: string
+                const: contact_patch
+              confirmed:
+                type: boolean
+                const: true
+            required:
+              - field
+              - confirmed
+          then:
+            properties:
+              accepted:
+                required:
+                  - value
+                  - unit
+                properties:
+                  value:
+                    $ref: '#/components/schemas/Decimal'
+                  unit:
+                    type: string
+                    const: '%'
+
+    Finding:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - field
+        - state
+        - evidence_ids
+        - basis
+        - message
+        - blocking
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          minLength: 1
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        state:
+          $ref: '#/components/schemas/FindingState'
+        evidence_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          uniqueItems: true
+        basis:
+          $ref: '#/components/schemas/Basis'
+        message:
+          type: string
+          minLength: 1
+        blocking:
+          type: boolean
+        rule_code:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 1
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    RuleResult:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - field
+        - basis
+        - status
+        - evidence_ids
+        - message
+      properties:
+        code:
+          type: string
+          minLength: 1
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        basis:
+          $ref: '#/components/schemas/Basis'
+        status:
+          $ref: '#/components/schemas/CheckState'
+        evidence_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+        message:
+          type: string
+          minLength: 1
+        rule_code:
+          type: string
+          minLength: 1
+
+    CheckRun:
+      type: object
+      additionalProperties: false
+      description: Версия карточки, входов, справочников и правил фиксируется в запуске. Недоступное обязательное
+        правило блокирует готовность.
+      required:
+        - id
+        - card_id
+        - version
+        - input_version
+        - ruleset_id
+        - catalog_snapshot_id
+        - status
+        - results
+        - model_version
+        - prompt_version
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        card_id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        input_version:
+          type: integer
+          minimum: 1
+        ruleset_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        catalog_snapshot_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        status:
+          $ref: '#/components/schemas/CheckState'
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleResult'
+        model_version:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        prompt_version:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    CheckRequest:
+      type: object
+      additionalProperties: false
+      description: Повтор расчёта на неизменных данных требует указания причины. Для изменённых данных допустимо
+        пустое тело JSON.
+      properties:
+        reason:
+          $ref: '#/components/schemas/Reason'
+
+    ExtractionRequest:
+      type: object
+      additionalProperties: false
+      description: Нужен ровно один непустой список. Страницы и области должны принадлежать подключённой версии
+        чертежа.
+      required:
+        - document_version_id
+      properties:
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        pages:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          minItems: 1
+          uniqueItems: true
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+      oneOf:
+        - required:
+            - pages
+        - required:
+            - evidence_ids
+
+    Correction:
+      type: object
+      additionalProperties: false
+      description: Исправление с основанием. Для нового ручного значения замечание необязательно.
+      required:
+        - action
+        - field
+        - value
+        - evidence_ids
+        - reason
+      properties:
+        action:
+          type: string
+          const: correct
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        finding_id:
+          $ref: '#/components/schemas/Id'
+        value:
+          type: string
+          minLength: 1
+        lower:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        upper:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        unit:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        scope:
+          type: string
+          minLength: 1
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        reason:
+          $ref: '#/components/schemas/Reason'
+      allOf:
+        - if:
+            properties:
+              field:
+                type: string
+                const: length
+            required:
+              - field
+          then:
+            required:
+              - value
+              - unit
+            properties:
+              value:
+                $ref: '#/components/schemas/Decimal'
+              unit:
+                type: string
+                const: mm
+        - if:
+            properties:
+              field:
+                type: string
+                const: mass
+            required:
+              - field
+          then:
+            required:
+              - value
+              - unit
+            properties:
+              value:
+                $ref: '#/components/schemas/Decimal'
+              unit:
+                type: string
+                const: kg
+        - if:
+            properties:
+              field:
+                type: string
+                const: contact_patch
+            required:
+              - field
+          then:
+            required:
+              - value
+              - unit
+            properties:
+              value:
+                $ref: '#/components/schemas/Decimal'
+              unit:
+                type: string
+                const: '%'
+
+    Confirmation:
+      type: object
+      additionalProperties: false
+      description: Подтверждение фактического значения и связанных с ним источников.
+      required:
+        - action
+        - field
+        - value
+        - evidence_ids
+      properties:
+        action:
+          type: string
+          const: confirm
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        finding_id:
+          $ref: '#/components/schemas/Id'
+        value:
+          type: string
+          minLength: 1
+        lower:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        upper:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        unit:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+        scope:
+          type: string
+          minLength: 1
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        reason:
+          $ref: '#/components/schemas/Reason'
+      allOf:
+        - if:
+            properties:
+              field:
+                type: string
+                const: length
+            required:
+              - field
+          then:
+            required:
+              - value
+              - unit
+            properties:
+              value:
+                $ref: '#/components/schemas/Decimal'
+              unit:
+                type: string
+                const: mm
+        - if:
+            properties:
+              field:
+                type: string
+                const: mass
+            required:
+              - field
+          then:
+            required:
+              - value
+              - unit
+            properties:
+              value:
+                $ref: '#/components/schemas/Decimal'
+              unit:
+                type: string
+                const: kg
+        - if:
+            properties:
+              field:
+                type: string
+                const: contact_patch
+            required:
+              - field
+          then:
+            required:
+              - value
+              - unit
+            properties:
+              value:
+                $ref: '#/components/schemas/Decimal'
+              unit:
+                type: string
+                const: '%'
+
+    Clarification:
+      type: object
+      additionalProperties: false
+      description: Оставить вопрос открытым и назначить адресата.
+      required:
+        - action
+        - finding_id
+        - question
+        - assignee_id
+      properties:
+        action:
+          type: string
+          const: request_clarification
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        finding_id:
+          $ref: '#/components/schemas/Id'
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        question:
+          $ref: '#/components/schemas/Reason'
+        assignee_id:
+          $ref: '#/components/schemas/Id'
+
+    Dismissal:
+      type: object
+      additionalProperties: false
+      description: Отклонить ложное замечание с объяснением и ссылкой. Обязательное условие выпуска сохраняется.
+      required:
+        - action
+        - finding_id
+        - reason
+        - evidence_ids
+      properties:
+        action:
+          type: string
+          const: dismiss
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        finding_id:
+          $ref: '#/components/schemas/Id'
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        reason:
+          $ref: '#/components/schemas/Reason'
+
+    Reopening:
+      type: object
+      additionalProperties: false
+      description: Повторно открыть вопрос и сбросить готовность.
+      required:
+        - action
+        - finding_id
+        - reason
+      properties:
+        action:
+          type: string
+          const: reopen
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        finding_id:
+          $ref: '#/components/schemas/Id'
+        evidence_ids:
+          $ref: '#/components/schemas/EvidenceIds'
+        reason:
+          $ref: '#/components/schemas/Reason'
+
+    Decision:
+      oneOf:
+        - $ref: '#/components/schemas/Correction'
+        - $ref: '#/components/schemas/Confirmation'
+        - $ref: '#/components/schemas/Clarification'
+        - $ref: '#/components/schemas/Dismissal'
+        - $ref: '#/components/schemas/Reopening'
+      discriminator:
+        propertyName: action
+        mapping:
+          correct: '#/components/schemas/Correction'
+          confirm: '#/components/schemas/Confirmation'
+          request_clarification: '#/components/schemas/Clarification'
+          dismiss: '#/components/schemas/Dismissal'
+          reopen: '#/components/schemas/Reopening'
+
+    DecisionBatch:
+      type: object
+      additionalProperties: false
+      description: Сервер применяет весь пакет или отклоняет его целиком. После применения запускается повторная
+        сверка.
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Decision'
+          minItems: 1
+
+    ToolRequest:
+      type: object
+      additionalProperties: false
+      description: Количество можно не передавать или указать null для поиска без проверки достаточности.
+      required:
+        - evidence_id
+        - kind
+        - marking
+        - unit
+        - catalog_snapshot_id
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          minLength: 1
+          examples:
+            - tap
+        marking:
+          type: string
+          minLength: 1
+          examples:
+            - М5-6Н
+        quantity:
+          anyOf:
+            - $ref: '#/components/schemas/Quantity'
+            - type: 'null'
+        unit:
+          $ref: '#/components/schemas/Unit'
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+
+    ToolSelection:
+      type: object
+      additionalProperties: false
+      description: Одна строка из текущего снимка на всю потребность. Сервис сверяет выноску и остаток, без списания
+        или резервирования.
+      required:
+        - evidence_id
+        - catalog_snapshot_id
+        - row_id
+        - quantity
+        - unit
+        - confirmed
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        row_id:
+          $ref: '#/components/schemas/Id'
+        quantity:
+          $ref: '#/components/schemas/Quantity'
+        unit:
+          $ref: '#/components/schemas/Unit'
+        confirmed:
+          type: boolean
+          const: true
+
+    SelectedTool:
+      type: object
+      additionalProperties: false
+      required:
+        - selection
+        - confirmed_by
+        - confirmed_at
+        - available
+        - raw_name
+      properties:
+        selection:
+          $ref: '#/components/schemas/ToolSelection'
+        confirmed_by:
+          $ref: '#/components/schemas/Id'
+        confirmed_at:
+          $ref: '#/components/schemas/Utc'
+        available:
+          $ref: '#/components/schemas/Balance'
+        raw_name:
+          type: string
+          minLength: 1
+
+    ToolMatch:
+      type: object
+      additionalProperties: false
+      description: Когда потребность не задана, quantity_check равен not_checked, shortage равен null.
+      required:
+        - row_id
+        - row_number
+        - raw_name
+        - evidence_id
+        - available
+        - shortage
+        - quantity_check
+        - unit
+      properties:
+        row_id:
+          $ref: '#/components/schemas/Id'
+        row_number:
+          type: integer
+          minimum: 1
+        raw_name:
+          type: string
+          minLength: 1
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        available:
+          $ref: '#/components/schemas/Balance'
+        shortage:
+          anyOf:
+            - $ref: '#/components/schemas/Balance'
+            - type: 'null'
+        quantity_check:
+          type: string
+          enum:
+            - sufficient
+            - shortage
+            - not_checked
+        notes:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        unit:
+          type: string
+          minLength: 1
+      allOf:
+        - if:
+            properties:
+              quantity_check:
+                type: string
+                const: not_checked
+            required:
+              - quantity_check
+          then:
+            required:
+              - shortage
+            properties:
+              shortage:
+                type: 'null'
+        - if:
+            properties:
+              quantity_check:
+                type: string
+                const: sufficient
+            required:
+              - quantity_check
+          then:
+            required:
+              - shortage
+            properties:
+              shortage:
+                type: string
+                pattern: ^0(\.0+)?$
+        - if:
+            properties:
+              quantity_check:
+                type: string
+                const: shortage
+            required:
+              - quantity_check
+          then:
+            required:
+              - shortage
+            properties:
+              shortage:
+                $ref: '#/components/schemas/Quantity'
+
+    IncompleteTool:
+      type: object
+      additionalProperties: false
+      required:
+        - row_id
+        - row_number
+        - raw_name
+        - evidence_id
+        - missing
+        - unit
+        - available
+      properties:
+        row_id:
+          $ref: '#/components/schemas/Id'
+        row_number:
+          type: integer
+          minimum: 1
+        raw_name:
+          type: string
+          minLength: 1
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        missing:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          minItems: 1
+          uniqueItems: true
+        unit:
+          type: string
+          minLength: 1
+        available:
+          anyOf:
+            - $ref: '#/components/schemas/Balance'
+            - type: 'null'
+
+    ExcludedTool:
+      type: object
+      additionalProperties: false
+      required:
+        - row_id
+        - row_number
+        - raw_name
+        - evidence_id
+        - reason
+        - unit
+        - available
+      properties:
+        row_id:
+          $ref: '#/components/schemas/Id'
+        row_number:
+          type: integer
+          minimum: 1
+        raw_name:
+          type: string
+          minLength: 1
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        reason:
+          type: string
+          minLength: 1
+        unit:
+          type: string
+          minLength: 1
+        available:
+          anyOf:
+            - $ref: '#/components/schemas/Balance'
+            - type: 'null'
+
+    ToolSearchResult:
+      type: object
+      additionalProperties: false
+      description: Поиск ничего не подтверждает. Недостаток остатка у одного из кандидатов не блокирует выбор
+        другого.
+      required:
+        - catalog_snapshot_id
+        - as_of
+        - sheet
+        - unit
+        - matches
+        - clarify
+        - excluded
+        - selection_confirmed
+      properties:
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        as_of:
+          $ref: '#/components/schemas/Date'
+        sheet:
+          type: string
+          minLength: 1
+        unit:
+          $ref: '#/components/schemas/Unit'
+        matches:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolMatch'
+        clarify:
+          type: array
+          items:
+            $ref: '#/components/schemas/IncompleteTool'
+        excluded:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExcludedTool'
+        selection_confirmed:
+          type: boolean
+          const: false
+
+    CardCreate:
+      type: object
+      additionalProperties: false
+      description: Новая серия и первая редакция. Пока профиль не задан, разрешены только изучение документа
+        и черновик.
+      required:
+        - name
+        - drawing_version_id
+        - execution
+        - figure
+      properties:
+        name:
+          $ref: '#/components/schemas/Name'
+        drawing_version_id:
+          $ref: '#/components/schemas/Id'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+        catalog_snapshot_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        ruleset_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        assignee_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldInput'
+        tool_request:
+          anyOf:
+            - $ref: '#/components/schemas/ToolRequest'
+            - type: 'null'
+
+    CardPatch:
+      type: object
+      additionalProperties: false
+      description: Обновить только переданные поля. Элементы fields изменяют указанные коды и сохраняют остальные.
+        При изменении потребности сбросить подтверждение выбора без повторного чтения PDF.
+      properties:
+        name:
+          $ref: '#/components/schemas/Name'
+        drawing_version_id:
+          $ref: '#/components/schemas/Id'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+        catalog_snapshot_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        ruleset_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        assignee_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldInput'
+        tool_request:
+          anyOf:
+            - $ref: '#/components/schemas/ToolRequest'
+            - type: 'null'
+      minProperties: 1
+
+    CardCreated:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - series_id
+        - revision
+        - version
+        - input_version
+        - stage
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        series_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          type: integer
+          minimum: 1
+        version:
+          type: integer
+          minimum: 1
+        input_version:
+          type: integer
+          minimum: 1
+        stage:
+          type: string
+          const: draft
+
+    JobSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - status
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        type:
+          $ref: '#/components/schemas/JobKind'
+        status:
+          $ref: '#/components/schemas/JobState'
+
+    CardSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - series_id
+        - revision
+        - version
+        - input_version
+        - stage
+        - name
+        - execution
+        - figure
+        - author_id
+        - assignee_id
+        - open_findings
+        - latest_job
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        series_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          type: integer
+          minimum: 1
+        version:
+          type: integer
+          minimum: 1
+        input_version:
+          type: integer
+          minimum: 1
+        stage:
+          $ref: '#/components/schemas/Stage'
+        name:
+          $ref: '#/components/schemas/Name'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+        author_id:
+          $ref: '#/components/schemas/Id'
+        assignee_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        open_findings:
+          type: integer
+          minimum: 0
+        latest_job:
+          anyOf:
+            - $ref: '#/components/schemas/JobSummary'
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+
+    Card:
+      type: object
+      additionalProperties: false
+      description: Результат чтения текущей или исторической версии. Для issued предусмотрены report_id и content_url.
+        Изменяемые поля задаются только через команды.
+      required:
+        - id
+        - series_id
+        - revision
+        - version
+        - input_version
+        - stage
+        - name
+        - execution
+        - figure
+        - author_id
+        - assignee_id
+        - open_findings
+        - latest_job
+        - updated_at
+        - drawing_version_id
+        - catalog_snapshot_id
+        - ruleset_id
+        - fields
+        - findings
+        - tool_request
+        - selected_tool
+        - check_run_id
+        - blockers
+        - available_actions
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        series_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          type: integer
+          minimum: 1
+        version:
+          type: integer
+          minimum: 1
+        input_version:
+          type: integer
+          minimum: 1
+        stage:
+          $ref: '#/components/schemas/Stage'
+        name:
+          $ref: '#/components/schemas/Name'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+        author_id:
+          $ref: '#/components/schemas/Id'
+        assignee_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        open_findings:
+          type: integer
+          minimum: 0
+        latest_job:
+          anyOf:
+            - $ref: '#/components/schemas/JobSummary'
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+        drawing_version_id:
+          $ref: '#/components/schemas/Id'
+        catalog_snapshot_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        ruleset_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardField'
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        tool_request:
+          anyOf:
+            - $ref: '#/components/schemas/ToolRequest'
+            - type: 'null'
+        selected_tool:
+          anyOf:
+            - $ref: '#/components/schemas/SelectedTool'
+            - type: 'null'
+        check_run_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        blockers:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          uniqueItems: true
+        available_actions:
+          $ref: '#/components/schemas/Actions'
+        report_id:
+          $ref: '#/components/schemas/Id'
+        content_url:
+          $ref: '#/components/schemas/Uri'
+      if:
+        properties:
+          stage:
+            type: string
+            const: issued
+      then:
+        required:
+          - report_id
+          - content_url
+      allOf:
+        - if:
+            properties:
+              stage:
+                type: string
+                enum:
+                  - ready
+                  - issued
+            required:
+              - stage
+          then:
+            required:
+              - check_run_id
+              - ruleset_id
+              - open_findings
+              - blockers
+            properties:
+              check_run_id:
+                $ref: '#/components/schemas/Id'
+              ruleset_id:
+                $ref: '#/components/schemas/Id'
+              open_findings:
+                const: 0
+              blockers:
+                type: array
+                maxItems: 0
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    state:
+                      type: string
+                      enum:
+                        - resolved
+                        - dismissed
+        - if:
+            properties:
+              stage:
+                type: string
+                enum:
+                  - ready
+                  - issued
+              tool_request:
+                type: object
+            required:
+              - stage
+              - tool_request
+          then:
+            required:
+              - selected_tool
+              - catalog_snapshot_id
+            properties:
+              selected_tool:
+                $ref: '#/components/schemas/SelectedTool'
+              catalog_snapshot_id:
+                $ref: '#/components/schemas/Id'
+              tool_request:
+                required:
+                  - quantity
+                properties:
+                  quantity:
+                    $ref: '#/components/schemas/Quantity'
+
+    CardJobAccepted:
+      type: object
+      additionalProperties: false
+      description: Номер принятого задания и версия карточки. Перечитайте карточку после завершения задания.
+      required:
+        - card_id
+        - version
+        - job_id
+      properties:
+        card_id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        stage:
+          $ref: '#/components/schemas/Stage'
+        job_id:
+          $ref: '#/components/schemas/Id'
+
+    ArchiveRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          $ref: '#/components/schemas/Reason'
+
+    HistoryEvent:
+      type: object
+      additionalProperties: false
+      description: Для событий системы actor_id равен null. Адреса оснований относятся к версии на момент решения.
+      required:
+        - id
+        - event_type
+        - actor_id
+        - occurred_at
+        - version
+        - evidence_ids
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        event_type:
+          type: string
+          minLength: 1
+        actor_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        occurred_at:
+          $ref: '#/components/schemas/Utc'
+        version:
+          type: integer
+          minimum: 1
+        field:
+          $ref: '#/components/schemas/FieldKey'
+        previous:
+          anyOf:
+            - type: string
+            - type: 'null'
+        current:
+          anyOf:
+            - type: string
+            - type: 'null'
+        reason:
+          type: string
+          minLength: 1
+        evidence_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+        decisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Decision'
+        job_id:
+          $ref: '#/components/schemas/Id'
+        report_id:
+          $ref: '#/components/schemas/Id'
+
+    ReportRequest:
+      type: object
+      additionalProperties: false
+      description: Для issued обязательна актуальная сверка и право выпуска, для draft возможны открытые вопросы.
+      required:
+        - mode
+      properties:
+        mode:
+          $ref: '#/components/schemas/ReportMode'
+        check_run_id:
+          $ref: '#/components/schemas/Id'
+      if:
+        properties:
+          mode:
+            type: string
+            const: issued
+      then:
+        required:
+          - check_run_id
+
+    Report:
+      type: object
+      additionalProperties: false
+      description: Только доступные, успешно сформированные PDF. Хеш и содержимое выпущенного файла неизменяемы.
+      required:
+        - id
+        - mode
+        - card_id
+        - revision
+        - input_version
+        - check_run_id
+        - template_version
+        - author_id
+        - created_at
+        - sha256
+        - filename
+        - content_url
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        mode:
+          $ref: '#/components/schemas/ReportMode'
+        card_id:
+          $ref: '#/components/schemas/Id'
+        revision:
+          type: integer
+          minimum: 1
+        input_version:
+          type: integer
+          minimum: 1
+        check_run_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        template_version:
+          type: string
+          minLength: 1
+        author_id:
+          $ref: '#/components/schemas/Id'
+        created_at:
+          $ref: '#/components/schemas/Utc'
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        filename:
+          $ref: '#/components/schemas/Name'
+        content_url:
+          $ref: '#/components/schemas/Uri'
+      allOf:
+        - if:
+            properties:
+              mode:
+                type: string
+                const: issued
+            required:
+              - mode
+          then:
+            required:
+              - check_run_id
+            properties:
+              check_run_id:
+                $ref: '#/components/schemas/Id'
+
+    JobResult:
+      type: object
+      additionalProperties: false
+      properties:
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        document_id:
+          $ref: '#/components/schemas/Id'
+        pages:
+          type: integer
+          minimum: 1
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        card_id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        check_run_id:
+          $ref: '#/components/schemas/Id'
+        report_id:
+          $ref: '#/components/schemas/Id'
+        content_url:
+          $ref: '#/components/schemas/Uri'
+      minProperties: 1
+
+    JobError:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+        - retryable
+      properties:
+        code:
+          type: string
+          minLength: 1
+          examples:
+            - invalid_evidence
+            - invalid_document
+            - model_timeout
+        message:
+          type: string
+          minLength: 1
+        retryable:
+          type: boolean
+        request_id:
+          $ref: '#/components/schemas/Id'
+
+    Job:
+      type: object
+      additionalProperties: false
+      description: Для failed сервер возвращает 200 с заполненным error. Для retry_wait указывается next_attempt_at.
+        Отмена запрещает последующую публикацию устаревшей попытки.
+      required:
+        - id
+        - type
+        - status
+        - attempt
+        - result
+        - error
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        type:
+          $ref: '#/components/schemas/JobKind'
+        status:
+          $ref: '#/components/schemas/JobState'
+        attempt:
+          type: integer
+          minimum: 0
+        result:
+          anyOf:
+            - $ref: '#/components/schemas/JobResult'
+            - type: 'null'
+        error:
+          anyOf:
+            - $ref: '#/components/schemas/JobError'
+            - type: 'null'
+        next_attempt_at:
+          anyOf:
+            - $ref: '#/components/schemas/Utc'
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/Utc'
+        card_id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+      allOf:
+        - if:
+            properties:
+              status:
+                type: string
+                const: succeeded
+          then:
+            required:
+              - result
+            properties:
+              result:
+                $ref: '#/components/schemas/JobResult'
+        - if:
+            properties:
+              status:
+                type: string
+                const: retry_wait
+          then:
+            required:
+              - next_attempt_at
+            properties:
+              next_attempt_at:
+                $ref: '#/components/schemas/Utc'
+        - if:
+            properties:
+              status:
+                type: string
+                const: failed
+          then:
+            required:
+              - error
+            properties:
+              error:
+                $ref: '#/components/schemas/JobError'
+        - if:
+            properties:
+              status:
+                type: string
+                const: succeeded
+            required:
+              - status
+          then:
+            required:
+              - error
+            properties:
+              error:
+                type: 'null'
+        - if:
+            properties:
+              status:
+                type: string
+                enum:
+                  - queued
+                  - running
+                  - retry_wait
+                  - cancelled
+                  - failed
+            required:
+              - status
+          then:
+            required:
+              - result
+            properties:
+              result:
+                type: 'null'
+        - if:
+            properties:
+              status:
+                type: string
+                enum:
+                  - queued
+                  - running
+                  - succeeded
+                  - failed
+                  - cancelled
+            required:
+              - status
+          then:
+            properties:
+              next_attempt_at:
+                type: 'null'
+
+    JobAccepted:
+      type: object
+      additionalProperties: false
+      required:
+        - job_id
+      properties:
+        job_id:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/JobState'
+
+    ApiError:
+      type: object
+      additionalProperties: false
+      description: Код для клиента, сообщение и идентификатор запроса без системных путей и данных чужих проектов.
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+            - request_id
+            - retryable
+          properties:
+            code:
+              type: string
+              minLength: 1
+            message:
+              type: string
+              minLength: 1
+            request_id:
+              $ref: '#/components/schemas/Id'
+            retryable:
+              type: boolean
+            details:
+              type: object
+              additionalProperties: true
+
+    ProjectPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    MemberPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    DocumentPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    DocumentVersionPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DocumentVersion'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    EvidencePage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    CatalogSnapshotPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogSnapshot'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    CatalogRowPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogRow'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    RulesetPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ruleset'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    CardSummaryPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardSummary'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    FindingPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    CheckRunPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CheckRun'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    ReportPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Report'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'
+
+    HistoryEventPage:
+      type: object
+      additionalProperties: false
+      description: На последней странице next_cursor равен null.
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryEvent'
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: 'null'

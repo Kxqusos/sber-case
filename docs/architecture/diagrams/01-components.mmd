@@ -1,0 +1,18 @@
+flowchart TB
+    tech["Рабочее место технолога"] --> gate["Внутренний HTTPS-вход"]
+    gate -->|"страницы"| web["Next.js · TypeScript"]
+    gate -->|"файлы и команды"| api["FastAPI · права и версии"]
+    api --- auth["Служба идентификации"]
+    api --> db[("PostgreSQL<br/>карточки · очередь · аудит")]
+    api --> store[("Файлы<br/>оригиналы · отчёты")]
+    db <-->|"задания и результаты"| workers["Фоновые процессы Python<br/>импорт · извлечение · сверка · отчёт"]
+    store <-->|"чтение и запись"| workers
+    workers -->|"только при извлечении"| model["Локальная модель<br/>внутренний адрес"]
+    classDef io fill:#eef3f8,stroke:#8da5ba,color:#183449
+    classDef logic fill:#e3f6f1,stroke:#238575,color:#134d44
+    classDef state fill:#e6eeff,stroke:#6085c0,color:#193c71
+    classDef compute fill:#fff0d9,stroke:#cb8c35,color:#694314
+    class tech,gate,web,auth io
+    class api,workers logic
+    class db,store state
+    class model compute

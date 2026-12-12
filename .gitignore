@@ -1,0 +1,38 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+node_modules/
+.next/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Runtime documents, weights, generated distributions
+/artifacts/
+/data/
+/uploads/
+/storage/
+/models/
+/backups/
+*.gguf
+*.safetensors
+*.sqlite3
+
+# Local tools
+.DS_Store
+.idea/
+.vscode/

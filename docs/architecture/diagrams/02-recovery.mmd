@@ -1,0 +1,24 @@
+sequenceDiagram
+    autonumber
+    participant UI as Инженер
+    participant API as FastAPI
+    participant DB as PostgreSQL
+    participant A as Обработчик А
+    participant B as Обработчик Б
+    UI->>API: Файл и ключ повтора
+    Note over API: Объект записан<br/>и проверен
+    API->>DB: Версия и задание вместе
+    DB-->>API: Зафиксировано
+    API-->>UI: 202 · номер задания
+    A->>DB: Забрать задание
+    DB-->>A: Попытка 1
+    Note over A: Связь потеряна
+    Note over DB: Срок аренды истёк
+    B->>DB: Забрать задание снова
+    DB-->>B: Попытка 2
+    B->>DB: Результат попытки 2
+    DB-->>B: Результат принят
+    A->>DB: Поздний ответ попытки 1
+    DB-->>A: Запись отклонена
+    UI->>API: Подтвердить версию полей
+    API->>DB: Решение, аудит, сверка

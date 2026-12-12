@@ -1,0 +1,125 @@
+{
+  "status": "proposal_not_benchmarked",
+  "verified_metadata_on": "2026-12-12",
+  "generation": {
+    "temperature": 0.1,
+    "max_output_tokens": 1024,
+    "input_budget_tokens_including_images": 6144,
+    "context_limit_tokens": 8192,
+    "max_crops": 3,
+    "concurrency": 1,
+    "timeout_seconds": 120,
+    "validation": "server_side_with_source_ids",
+    "max_total_retries": 1,
+    "invalid_or_insufficient_evidence": "needs_review"
+  },
+  "profiles": {
+    "demo_free": {
+      "data": "approved_test_fragments_only",
+      "provider": "openrouter",
+      "model": "google/gemma-4-31b-it:free",
+      "allow_automatic_model_switch": false,
+      "allow_paid_models": false,
+      "attempts_per_day_cap": 40,
+      "attempts_per_minute_cap": 6,
+      "output_request": "json_object",
+      "embeddings": "wemm09_gguf"
+    },
+    "local_check": {
+      "data": "test_only",
+      "provider": "local",
+      "external_network": false,
+      "generator": "qwen8_gguf",
+      "embeddings": "wemm09_gguf",
+      "concurrent_model_residency_required": false
+    },
+    "factory_candidate": {
+      "data": "internal_only",
+      "provider": "local",
+      "external_network": false,
+      "cloud_fallback": false,
+      "generator": "qwen8_gguf",
+      "embeddings": "wemm09_gguf",
+      "deployment_approved": false
+    }
+  },
+  "local_models": {
+    "qwen8_gguf": {
+      "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+      "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
+      "weights": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+      "vision": "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"
+    },
+    "qwen4_gguf": {
+      "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+      "revision": "1cd86afb9a95c410a6038ab3b40d8b578c892266",
+      "weights": "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+      "vision": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"
+    },
+    "wemm09_gguf": {
+      "repo": "tencent/WeMM-Embedding-Omni-0.9B-GGUF",
+      "revision": "ebd81b29209c4f40755ba8e252d88ac9ac1585c7",
+      "dimensions": 1024,
+      "normalize": "l2",
+      "distance": "cosine",
+      "batch_size": 1,
+      "weights": "language-Q6_K.gguf",
+      "vision": "mmproj.gguf",
+      "runtime_reference": "ggml-org/llama.cpp@88aaf325a7026ac1127d0897394b0a3d6413dc2a",
+      "pooling": "last",
+      "preprocessing": "official_wemm_omni_gguf"
+    },
+    "wemm09_bf16": {
+      "repo": "tencent/WeMM-Embedding-Omni-0.9B",
+      "revision": "00dba0629250efbe7947dab08b010f05c147c0bf",
+      "dimensions": 1024,
+      "normalize": "l2",
+      "distance": "cosine",
+      "batch_size": 1
+    },
+    "wemm3_bf16": {
+      "repo": "tencent/WeMM-Embedding-Omni-3B",
+      "revision": "5d22bf22a487733d94df703154a964ac8c5cb71e",
+      "dimensions": 2048,
+      "normalize": "l2",
+      "distance": "cosine",
+      "batch_size": 1
+    }
+  },
+  "retrieval": {
+    "filter_before_search": [
+      "project",
+      "document_access",
+      "document_revision",
+      "execution_scope",
+      "standards_profile"
+    ],
+    "lexical_k": 12,
+    "dense_k": 12,
+    "dense_search": "exact",
+    "fusion": "rrf",
+    "rrf_k": 60,
+    "evidence_k": 5,
+    "chunk_tokens_target": 350,
+    "chunk_overlap_tokens": 50,
+    "index_scope": [
+      "embedding_repo",
+      "revision",
+      "weights_format",
+      "dimensions",
+      "preprocessing_version",
+      "corpus_version"
+    ],
+    "direct_lookup": [
+      "inventory",
+      "quantity",
+      "approved_rule_id"
+    ]
+  },
+  "safety": {
+    "model_may_approve": false,
+    "production_telemetry_external": false,
+    "log_document_content": false,
+    "fail_closed_on_cloud_config_in_factory": true
+  }
+}

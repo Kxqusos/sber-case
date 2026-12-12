@@ -1,0 +1,23 @@
+flowchart TB
+  edge["Резервированный вход<br/>два маршрута к приложению"]
+    a["Узел А<br/>Web · API · обработчик"]
+    b["Узел Б<br/>Web · API · обработчик"]
+  edge --> a
+  edge --> b
+  a --- data["Адреса внутренних служб"]
+  b --- data
+  data --> pg["PostgreSQL<br/>основной узел и две реплики"]
+  data --> fs["Реплицируемое хранилище<br/>версии объектов"]
+  data --> infer["Сервис модели<br/>лимит параллельных задач"]
+  pg -.->|"база и WAL"| backup[("Отдельное хранилище копий")]
+  fs -.->|"версии"| backup
+  infer --> gpu["GPU 1"]
+  infer -.->|"резерв ИИ при необходимости"| g2["GPU 2 · другой хост"]
+  classDef io fill:#eef3f8,stroke:#8da5ba,color:#183449
+  classDef logic fill:#e3f6f1,stroke:#238575,color:#134d44
+  classDef state fill:#e6eeff,stroke:#6085c0,color:#193c71
+  classDef compute fill:#fff0d9,stroke:#cb8c35,color:#694314
+  class edge,data io
+  class a,b logic
+  class pg,fs,backup state
+  class infer,gpu,g2 compute
