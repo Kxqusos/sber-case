@@ -4,6 +4,7 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@/styles/base.css";
 import "@/styles/registry.css";
 import "@/styles/cards.css";
+import "@/styles/review.css";
 import { Workspace } from "@/components/workspace";
 
 export const metadata: Metadata = {

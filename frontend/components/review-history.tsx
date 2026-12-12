@@ -4,7 +4,7 @@ import { useRequest } from "./requests";
 import { useWorkspace } from "./workspace";
 import { EvidenceDialog } from "./evidence-dialog";
 import type { Card } from "@/lib/api";
-import { fieldName, formatValue, getHistory, getVersion, type Decision } from "@/lib/review";
+import { fieldName, formatValue, getHistory, getVersion, readingSource, type Decision } from "@/lib/review";
 
 const titles: Record<string, string> = {
   created: "Создан черновик", updated: "Изменены данные карточки",
@@ -34,8 +34,9 @@ function Snapshot({ id, version }: { id: string; version: number }) {
       <strong>{value.name} · Исполнение {value.execution} · Рис. {value.figure}</strong>
       {value.fields.map((field) => (
         <div key={field.field + (field.scope ?? "")}>
-          {fieldName(field.field)} · {formatValue(field.raw_value, field.unit)}
-          {field.accepted && <> → {formatValue(field.accepted.value, field.accepted.unit)}</>}
+          <strong>{fieldName(field.field)}</strong> · {formatValue(field.raw_value, field.unit)}
+          {field.proposed && <small>{readingSource(field.proposed)} · {formatValue(field.proposed.value, field.proposed.unit)}</small>}
+          {field.accepted && <small>Принято · {formatValue(field.accepted.value, field.accepted.unit)}</small>}
         </div>
       ))}
     </div>

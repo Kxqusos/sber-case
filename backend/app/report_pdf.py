@@ -28,11 +28,18 @@ AREA = WIDTH - 2 * MARGIN
 REG, BOLD = "Golos", "GolosBold"
 NAMES = {
     "length": "Длина",
-    "contact_patch": "Прилегание сфер",
+    "contact_patch": "Прилегание",
     "material": "Материал",
     "mass": "Масса",
     "shaft_end": "Конец вала",
     "thread": "Резьба",
+    "diameter": "Размер ØД",
+    "coating": "Покрытие поверхности Л",
+    "nitriding": "Азотирование",
+    "substitutes": "Материалы-заменители",
+    "casting_accuracy": "Точность отливки",
+    "prohibited_defects": "Запрет дефектов",
+    "allowed_defects": "Допустимые дефекты",
 }
 UNITS = {"mm": "мм", "kg": "кг", "pcs": "шт.", "set": "компл."}
 ACTIONS = {

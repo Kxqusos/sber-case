@@ -39,6 +39,8 @@ def number(value: str) -> str:
 
 
 def marking(value: str) -> dict[str, str] | None:
+    if re.search(r"\d[ghн]\s*$", value):
+        return None
     match = MARKING.fullmatch(normalize(value))
     if not match:
         return None

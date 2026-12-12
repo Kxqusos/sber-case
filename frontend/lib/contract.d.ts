@@ -219,6 +219,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/document-versions/{id}/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Определить обозначение, таблицу исполнений и выноски на листе
+         * @description Разбор текстового слоя и геометрии PDF. При отсутствии таблицы возвращается пустой список. Выбор подтверждает пользователь.
+         */
+        get: operations["getDrawingLayout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/document-versions/{id}/pages/{page}": {
         parameters: {
             query?: never;
@@ -997,6 +1022,26 @@ export interface components {
             job_id: components["schemas"]["Id"];
             /** @constant */
             status: "queued";
+        };
+        DrawingLayout: {
+            page: number;
+            designation: string | null;
+            /** @enum {string} */
+            kind: "shaft" | "housing" | "unknown";
+            variants: components["schemas"]["DrawingVariant"][];
+            fields: components["schemas"]["FieldKey"][];
+            callouts: {
+                text: string;
+                address: components["schemas"]["PdfAddress"];
+            }[];
+        };
+        DrawingVariant: {
+            execution: components["schemas"]["Execution"];
+            figure: string;
+            designation: string;
+            address: components["schemas"]["PdfAddress"];
+            diameter: string | null;
+            coating: string | null;
         };
         /** @description Нумерация листов с единицы. */
         PdfAddress: {
@@ -2224,6 +2269,41 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getDrawingLayout: {
+        parameters: {
+            query?: {
+                /** @description Номер страницы PDF. */
+                page?: components["parameters"]["Page"];
+            };
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Структура указанного листа или первого листа по умолчанию. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingLayout"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };
     };

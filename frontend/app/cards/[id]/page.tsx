@@ -3,16 +3,13 @@
 import Image from "next/image";
 import { useParams } from "next/navigation";
 import { ReviewWorkspace } from "@/components/review-workspace";
-import "@/styles/review.css";
 import { useCallback, useState } from "react";
 import { ApiError, contentUrl, getCard, listSnapshots, previewUrl, updateCard, type Card } from "@/lib/api";
-import { CardFields, clean } from "@/components/card-fields";
+import { useDrawingLayout } from "@/lib/drawing";
+import { fieldName, formatValue, type Version } from "@/lib/review";
+import { CardFields, clean, validDetails } from "@/components/card-fields";
 import { message, useCommandKey, useRequest } from "@/components/requests";
 import { BackLink, dateTime, Failure, numberOf, Status } from "@/components/ui";
-
-const fields: Record<string, string> = {
-  length: "Длина", contact_patch: "Прилегание", material: "Материал", mass: "Масса",
-};
 
 export default function DetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -20,8 +17,8 @@ export default function DetailPage() {
   const { value, error, retry } = useRequest(load);
 
   if (value && value.card.available_actions.length) {
-    return <ReviewWorkspace key={id} initial={value} renderDetails={(current, reload, edit) => (
-      <CardDetail key={current.etag} {...current} reload={reload} edit={edit} />
+    return <ReviewWorkspace key={id} initial={value} renderDetails={(current, reload, edit, rerun) => (
+      <CardDetail key={current.etag} {...current} reload={reload} edit={edit} rerun={rerun} />
     )} />;
   }
 
@@ -35,7 +32,9 @@ export default function DetailPage() {
   );
 }
 
-function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: string; reload: () => void; edit?: boolean }) {
+function CardDetail({ card, etag, reload, edit = false, rerun }: {
+  card: Card; etag: string; reload: () => void; edit?: boolean; rerun?: (saved: Version) => void;
+}) {
   const [unavailable, setUnavailable] = useState(false);
   const [editing, setEditing] = useState(edit);
   const [details, setDetails] = useState(clean(card));
@@ -46,8 +45,10 @@ function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: st
   const snapshots = useRequest(listSnapshots);
   const snapshot = snapshots.value?.find((item) => item.id === card.catalog_snapshot_id);
   const canEdit = card.available_actions.includes("edit");
-  const valid = Object.values(clean(details)).every(Boolean);
+  const analysis = useDrawingLayout(editing ? card.drawing_version_id : "");
+  const valid = validDetails(details, analysis);
   const changed = JSON.stringify(clean(details)) !== JSON.stringify(clean(card));
+  const newVariant = clean(details).execution !== card.execution || clean(details).figure !== card.figure;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -55,9 +56,11 @@ function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: st
     setError("");
     setBusy(true);
     const patch = clean(details);
+    const shouldRun = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "rerun";
     try {
-      await updateCard(card.id, patch, etag, commandKey(patch));
-      reload();
+      const saved = await updateCard(card.id, patch, etag, commandKey(patch));
+      if (shouldRun && rerun) rerun(saved);
+      else reload();
     } catch (reason) {
       setError(message(reason));
       setStale(reason instanceof ApiError && reason.status === 412);
@@ -90,19 +93,25 @@ function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: st
           {editing ? (
             <form onSubmit={save}>
               <fieldset disabled={busy} className="card-form">
-                <CardFields value={details} change={setDetails} />
+                <CardFields value={details} change={setDetails} version={card.drawing_version_id} analysis={analysis} />
+                {newVariant && <p className="variant-change">
+                  Смена исполнения или рисунка сбросит предложения, подтверждения и выбор инструмента.
+                  Исходные значения останутся в карточке.
+                </p>}
                 {error && <p role="alert">{error}</p>}
                 {stale && <button className="link" type="button" onClick={reload}>Загрузить актуальную версию</button>}
-                <div className="actions">
+                <div className="actions edit-actions">
                   <button type="button" className="cancel" onClick={() => {
                     setEditing(false);
                     setError("");
                     setStale(false);
                     setDetails(clean(card));
                   }}>Отмена</button>
-                  <button type="submit" className="button" disabled={!valid || !changed || busy || stale}>
+                  <button type="submit" className={newVariant && rerun ? "link" : "button"} disabled={!valid || !changed || busy || stale}>
                     {busy ? "Сохраняем…" : "Сохранить"}
                   </button>
+                  {newVariant && rerun && <button type="submit" value="rerun" className="button"
+                    disabled={!valid || busy || stale}>Сохранить и сверить</button>}
                 </div>
               </fieldset>
             </form>
@@ -122,8 +131,8 @@ function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: st
                   <dl>
                     {card.fields.map(({ field, raw_value, unit, scope }) => (
                       <div className="field-value" key={`${field}-${scope}`}>
-                        <dt>{fields[field] ?? field}</dt>
-                        <dd>{raw_value === null ? "Не указано" : [raw_value, unit === "mm" ? "мм" : unit].join(" ")}</dd>
+                        <dt>{fieldName(field)}</dt>
+                        <dd>{formatValue(raw_value, unit)}</dd>
                       </div>
                     ))}
                   </dl>
@@ -133,7 +142,7 @@ function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: st
                 <div>
                   <h3>Замечания</h3>
                   {card.findings.map((item) => (
-                    <p key={item.id}>{item.field && <b>{fields[item.field] ?? item.field}. </b>}{item.message}</p>
+                    <p key={item.id}>{item.field && <b>{fieldName(item.field)}. </b>}{item.message}</p>
                   ))}
                 </div>
               )}
@@ -143,9 +152,9 @@ function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: st
               {canEdit && <button className="button" onClick={() => setEditing(true)}>Изменить данные</button>}
             </>
           )}
-          <p>{canEdit
+          {!editing && <p>{canEdit
             ? "При смене исполнения или рисунка потребуется повторить сверку."
-            : "Учебная карточка для просмотра. Исходный файл содержит демонстрационные данные."}</p>
+            : "Учебная карточка для просмотра. Исходный файл содержит демонстрационные данные."}</p>}
         </section>
       </div>
     </>

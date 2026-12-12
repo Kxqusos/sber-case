@@ -231,7 +231,7 @@ def test_upgrade_preserves_early_cards(api, postgres, monkeypatch):
         with engine.begin() as conn:
             assert (
                 conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-                == "0004"
+                == "0005"
             )
             assert conn.exec_driver_sql(
                 "SELECT stage,version,sample,latest_job,findings FROM cards"

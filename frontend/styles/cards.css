@@ -98,3 +98,24 @@
   .document .tile { display: none; }
   .actions { flex-wrap: wrap; gap: 8px; }
 }
+
+.drawing-layout {
+  grid-column: 1 / -1;
+  background: var(--subtle);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.layout-values, .edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.layout-values b, .layout-values strong { font-size: 13px; font-weight: 600; color: var(--ink); }
+.layout-values b { font-family: var(--mono); }
+.variant-change {
+  font-size: 13px; line-height: 19px;
+  padding: 12px 14px;
+  color: var(--warning); background: #fff1d8; border-radius: 9px;
+}
+.edit-actions .button { min-height: 40px; height: auto; padding-block: 9px; white-space: normal; }
+.edit-actions .link[disabled] { opacity: .6; }

@@ -87,6 +87,13 @@ def run(client: httpx.Client) -> None:
 
     version_id = accepted["document_version_id"]
     version = f"{project}/document-versions/{version_id}"
+    layout = body(client.get(f"{version}/layout"), "DrawingLayout")
+    check(
+        layout["kind"] == "unknown"
+        and not layout["variants"]
+        and not layout["callouts"],
+        "На пустом листе появились вымышленные выноски или исполнения",
+    )
     preview = client.get(f"{version}/preview")
     check(
         preview.status_code == 200 and preview.headers.get("x-page-count") == "1",

@@ -42,6 +42,16 @@ def discrepancy(field, reading):
     value = reading["value"]
     raw = field["raw_value"]
     if value is None:
+        if reading.get("issue") == "partial_view":
+            return (
+                "partial_view",
+                "На выбранном виде нет отдельного габаритного размера. Проверьте ссылку на основной рисунок и укажите размер вручную.",
+            )
+        if reading.get("issue") == "choose_callout":
+            return (
+                "choose_callout",
+                "На чертеже несколько разных выносок. Выберите нужную и сверьте маркировку резьбы по оригиналу.",
+            )
         return (
             "insufficient_evidence",
             "Не удалось однозначно прочитать запись. Проверьте фрагмент вручную.",
@@ -53,7 +63,7 @@ def discrepancy(field, reading):
                 "В карточке нет условия прилегания. Проверьте требование на чертеже.",
             )
         return None
-    if same(raw, value) and field.get("unit") in (None, reading["unit"]):
+    if same(raw, value, reading["field"]) and field.get("unit") in (None, reading["unit"]):
         return None
     if reading.get("other_figure") and same(raw, reading.get("other_value")):
         return (
@@ -118,7 +128,7 @@ def merge(db, row, regions, readings):
         alternate = []
         for related in reading.get("related", []):
             link = source_link(db, row, regions, related, related=True)
-            if related.get("figure", row["figure"]) != row["figure"]:
+            if related.get("figure") and related["figure"] != row["figure"]:
                 alternate.append(link)
             elif link not in proposed_ids:
                 proposed_ids.append(link)
@@ -130,10 +140,11 @@ def merge(db, row, regions, readings):
         }
         proposed.update(
             evidence_ids=proposed_ids,
-            source="model",
-            model_version=reading["model_version"],
+            source=reading.get("source", "model"),
             reading_status=status,
         )
+        if proposed["source"] == "model":
+            proposed["model_version"] = reading["model_version"]
         field.update(proposed=proposed, reading_status=status)
         findings = [f for f in findings if f["field"] != key]
         issue = compare(field, reading, proposed_ids + alternate, row["version"] + 1)
@@ -175,7 +186,14 @@ def check(row, fields, findings):
             "message": "Утверждённый профиль стандартов недоступен.",
         }
     )
-    model = next((f["proposed"]["model_version"] for f in fields if f.get("proposed")), None)
+    model = next(
+        (
+            f["proposed"]["model_version"]
+            for f in fields
+            if (f.get("proposed") or {}).get("model_version")
+        ),
+        None,
+    )
     return {
         "id": uuid4().hex,
         "card_id": row["id"],

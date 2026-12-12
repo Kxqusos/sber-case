@@ -178,3 +178,24 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
   .review-header nav { flex-wrap: wrap; gap: 0 4px; }
   .review-header nav button { height: 41px; padding-inline: 8px; }
 }
+
+.review-values.long-values { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.review-values.long-values strong {
+  font: 500 14px/21px "Golos Text Variable", Arial, sans-serif;
+  white-space: pre-wrap;
+}
+.review-values.long-values > div { max-height: 240px; overflow-y: auto; }
+.review-list small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.reading-source { font-size: 12px; }
+.callout-quote {
+  display: grid; gap: 5px;
+  padding: 12px; border-radius: 8px; background: var(--subtle);
+  max-height: 140px; overflow: auto;
+}
+.callout-quote strong { font: 500 14px/20px var(--mono); }
+.review-passport dl { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+.review-passport div { min-width: 0; }
+@media (max-width: 680px) {
+  .review-passport dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .review-title > .link { font-size: 13px; }
+}

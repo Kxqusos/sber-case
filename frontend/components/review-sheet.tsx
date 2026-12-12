@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Card } from "@/lib/api";
+import { useDrawingLayout } from "@/lib/drawing";
 import {
-  fieldName, formatValue, getEvidence, unitOf, type CardField, type Evidence, type Finding, type PdfAddress,
+  fieldName, formatValue, getEvidence, isRequirement, readingSource, unitOf,
+  type CardField, type Evidence, type Finding, type PdfAddress,
 } from "@/lib/review";
 import { DrawingViewer } from "./drawing-viewer";
 import { useRequest } from "./requests";
@@ -35,6 +37,7 @@ function reading(field: CardField) {
 
 function sourceName(item: Evidence, i: number, field: string) {
   if (field === "thread") return "Выноска " + (i + 1);
+  if (field === "diameter" || field === "coating") return i === 0 ? "Ячейка" : "Строка исполнения";
   if (field === "length" && i === 1 && !item.figure) return "Таблица";
   if (item.figure) return "Рис. " + item.figure;
   return "Фрагмент " + (i + 1);
@@ -48,8 +51,9 @@ function caption(field: CardField, source?: Evidence) {
 
 function useFieldEvidence(active?: CardField, issue?: Finding) {
   const load = useCallback(() => {
+    // Keep callout numbering stable after confirmation, even when the second arrow was chosen.
     const ids = new Set([
-      ...(active?.accepted?.evidence_ids ?? []), ...(active?.proposed?.evidence_ids ?? []),
+      ...(active?.proposed?.evidence_ids ?? []), ...(active?.accepted?.evidence_ids ?? []),
       ...(active?.evidence_ids ?? []), ...(issue?.evidence_ids ?? []),
     ]);
     return Promise.all([...ids].map(getEvidence));
@@ -58,18 +62,22 @@ function useFieldEvidence(active?: CardField, issue?: Finding) {
 }
 
 function Passport({ card, verified }: { card: Card; verified: boolean }) {
+  const attributes = ["material", "mass", "shaft_end", "diameter", "coating", "casting_accuracy"]
+    .map((code) => card.fields.find((item) => item.field === code))
+    .filter((field) => !!field);
+  const confirmed = card.fields.filter((field) => field.confirmed).length;
   return (
     <section className="panel review-passport">
       <div className="review-between">
         <h2>Паспорт детали</h2>
-        <small><Icon name="circle-check" />{verified ? "Поля подтверждены" : "Требуется проверка"}</small>
+        <small><Icon name={verified ? "circle-check" : "info"} />{verified ? "Поля подтверждены" :
+          card.fields.length ? `Подтверждено ${confirmed} из ${card.fields.length}` : "Сверка не начата"}</small>
       </div>
       <dl>
         <div><dt>Исполнение</dt><dd>{card.execution} · Рис. {card.figure}</dd></div>
-        {["material", "mass", "shaft_end"].map((code) => {
-          const field = card.fields.find((item) => item.field === code);
-          return <div key={code}><dt>{fieldName(code)}</dt><dd>{field ? reading(field) : "—"}</dd></div>;
-        })}
+        {attributes.map((field) => (
+          <div key={key(field)}><dt>{fieldName(field.field)}</dt><dd>{reading(field)}</dd></div>
+        ))}
       </dl>
     </section>
   );
@@ -85,10 +93,10 @@ function Comparison({ field, issue }: { field: CardField; issue?: Finding }) {
       {field.field === "contact_patch" && missing && value?.value ? (
         <div className="review-requirement">
           {value.scope && <span>{value.scope}</span>}
-          <strong>Пятно контакта {formatValue(value.value, unit)}</strong>
+          <strong>{value.scope ? "Пятно контакта" : "Прилегание"} {formatValue(value.value, unit)}</strong>
         </div>
       ) : (
-        <div className="review-values">
+        <div className={isRequirement(field.field) ? "review-values long-values" : "review-values"}>
           <div className={issue && !missing ? "mismatch" : ""}>
             <small>В карточке</small><strong>{formatValue(field.raw_value, field.unit)}</strong>
           </div>
@@ -97,6 +105,10 @@ function Comparison({ field, issue }: { field: CardField; issue?: Finding }) {
           </div>
         </div>
       )}
+      {value && <small className="reading-source">{readingSource(value)}
+        {value.reading_status === "needs_review" && " · Проверьте вручную"}
+        {value.scope && field.field !== "contact_patch" && " · " + value.scope}
+      </small>}
       {issue && <p>{issue.message}</p>}
       {value && (value.lower != null || value.upper != null) && (
         <small>Отклонения · нижнее {value.lower == null ? "—" : formatValue(value.lower, unit)}
@@ -109,8 +121,8 @@ function Comparison({ field, issue }: { field: CardField; issue?: Finding }) {
 
 function FieldBadge({ field, issue }: { field: CardField; issue?: Finding }) {
   if (field.confirmed) return <span className="badge succeeded">Подтверждено</span>;
-  if (!field.proposed?.value) return <span className="badge review">Уточнить</span>;
-  if (!field.raw_value) return <span className="badge review">Нет записи</span>;
+  if (!field.proposed?.value || field.proposed.reading_status === "needs_review") return <span className="badge review">Уточнить</span>;
+  if (!field.raw_value && issue) return <span className="badge review">Нет записи</span>;
   if (issue) return <span className="badge failed">Расхождение</span>;
   return <span className="badge processing">Предложение</span>;
 }
@@ -153,7 +165,7 @@ export function ReviewSheet({
   const proposal = active?.proposed;
   const links = useFieldEvidence(active, issue);
   const evidence = links.value ?? [];
-  const selected = evidence.find((item) => item.id === pickedSource);
+  const selected = evidence.find((item) => item.id === (pickedSource ?? active?.accepted?.evidence_ids[0]));
   const source = selected ?? evidence[0];
   const address = source?.address.type === "pdf" ? source.address : undefined;
   const sameDrawing = source && source.document_version_id === card.drawing_version_id &&
@@ -165,6 +177,13 @@ export function ReviewSheet({
   const processing = card.stage === "processing";
   const queued = card.latest_job && ["queued", "running", "retry_wait"].includes(card.latest_job.status);
   const canDecide = !busy && card.available_actions.includes("decide");
+  const useSheetCallouts = thread && !draft && !processing && !!links.value && !evidence.length;
+  const sheet = useDrawingLayout(useSheetCallouts ? card.drawing_version_id : "", page);
+  const callouts = sheet.layout?.callouts ?? [];
+  const currentCallout = callouts.find((item) => item.address === selection);
+  const calloutText = currentCallout?.text ?? (thread && !selection ? source?.raw_text : null);
+  const suggestion = currentCallout?.text ?? (thread && !selection && (!hasOptions || selected) &&
+    !proposal?.value && !active?.accepted?.evidence_ids.includes(source?.id) ? source?.raw_text : null);
   const confirmIds = thread && allowedSource ? [allowedSource] : proposal?.evidence_ids;
   const threadConfirmed = card.fields.some((f) => f.field === "thread" && f.confirmed);
   const overview = complete && !picked && !manual;
@@ -218,7 +237,7 @@ export function ReviewSheet({
             <div className="review-note">
               <Icon name="info" />
               <div><strong>Исполнение {card.execution} · Рис. {card.figure}</strong>
-                <p>Локальная модель прочитает {selection ? "выделенный фрагмент" : "текущий лист"} и предложит значения. Подтвердите их после просмотра чертежа.</p>
+                <p>Сервис прочитает {selection ? "выделенный фрагмент" : "текущий лист"} и предложит значения. Проверьте каждое по чертежу.</p>
               </div>
             </div>
             <button className="button" disabled={busy} onClick={extract}>
@@ -236,7 +255,7 @@ export function ReviewSheet({
           </>
         ) : processing || queued ? (
           <div className="review-wait" role="status">
-            <h2>{processing ? "Читаем чертёж" : "Проверяем изменения"}</h2>
+            <h2>{processing ? "Читаем чертёж" : card.latest_job?.type === "report" ? "Готовим PDF" : "Проверяем изменения"}</h2>
             <progress aria-label="Обработка задания" />
             <p>Можно вернуться к реестру. Обработка продолжится в фоне.</p>
             {processing && <p>Для самостоятельной сверки перейдите в ручной режим. Текущий анализ будет остановлен.</p>}
@@ -244,7 +263,7 @@ export function ReviewSheet({
         ) : (
           <>
             <div className="review-between">
-              <h2>{manual ? "Ручная проверка" : overview ? "Сверка завершена" : "Замечания"}</h2>
+              <h2>{manual ? "Ручная проверка" : overview ? "Сверка завершена" : issues.length ? "Замечания" : "Проверка полей"}</h2>
               {manual ? <span className="badge">Без ИИ</span> : complete ? (
                 <span className="badge succeeded">{sorted.length} из {sorted.length}</span>
               ) : <span className="badge review">{issues.length ? `${issues.length} открыто`
@@ -276,15 +295,32 @@ export function ReviewSheet({
                 {links.error && <Failure error={links.error} retry={links.retry} />}
                 {evidence.length > 1 && (
                   <div className="review-links">
-                    {hasOptions && <small>Выберите одну выноску на чертеже.</small>}
+                    {hasOptions && <small>Выберите одну выноску на чертеже.{!proposal?.value && " Перенесите её обозначение вручную."}</small>}
                     {evidence.map((item, i) => <button key={item.id} title={item.raw_text ?? undefined}
-                      aria-pressed={item.id === (hasOptions ? pickedSource : source?.id) && !selection}
+                      aria-pressed={item.id === (hasOptions ? selected?.id : source?.id) && !selection}
                       onClick={() => selectLink(item)}>{sourceName(item, i, active.field)}</button>)}
+                  </div>
+                )}
+                {sheet.loading && <small role="status">Ищем выноски на листе…</small>}
+                {callouts.length > 0 && <div className="review-links">
+                  <small>Выберите выноску из PDF или выделите область вручную.</small>
+                  {callouts.map((item, index) => (
+                    <button key={index} aria-pressed={currentCallout === item} title={item.text}
+                      onClick={() => { setSelection(item.address); setManual(true); }}>
+                      Выноска {index + 1}
+                    </button>
+                  ))}
+                </div>}
+                {calloutText && (
+                  <div className="callout-quote">
+                    <small>{hasOptions && !selected ? "На выделенном фрагменте" : "Запись на чертеже"}</small>
+                    <strong>{calloutText}</strong>
                   </div>
                 )}
                 {source && !sameDrawing && <small>Источник относится к другому исполнению. Вернитесь к выбранному рисунку.</small>}
                 {manual ? (
-                  <CorrectionForm field={active} issue={issue?.id} source={allowedSource} busy={!canDecide}
+                  <CorrectionForm key={thread ? currentCallout ? callouts.indexOf(currentCallout) : source?.id : undefined}
+                    field={active} issue={issue?.id} source={allowedSource} callout={suggestion ?? undefined} busy={!canDecide}
                     selection={selection} submit={submit} cancel={() => setManual(false)} />
                 ) : asking && issue ? (
                   <QuestionForm busy={!canDecide} finding={issue.id} recipient={user.display_name}
@@ -299,7 +335,7 @@ export function ReviewSheet({
                       </button>
                     )}
                     <button className="cancel" disabled={!canDecide} onClick={() => { setManual(true); setAsking(false); }}>
-                      {proposal?.value && !selection ? "Изменить" : "Ввести вручную"}
+                      {(active.confirmed || proposal?.value) && !selection ? "Изменить" : "Ввести вручную"}
                     </button>
                     {issue && <button className="link" disabled={!canDecide} onClick={() => setAsking(true)}>Уточнить</button>}
                   </div>

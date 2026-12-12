@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useCallback, useState } from "react";
 import { ApiError, json, projectPath, request, type Card, type Page, type Schema } from "@/lib/api";
-import { fieldName, formatValue, getEvidence, unitOf } from "@/lib/review";
+import { fieldName, formatValue, getEvidence, readingSource, unitOf } from "@/lib/review";
 import { searchTools, unitLabel } from "@/lib/tools";
 import { message, useCommandKey, useRequest } from "./requests";
 import { dateTime, Failure, Icon, numberOf, plural } from "./ui";
@@ -12,7 +12,6 @@ import "@/styles/report.css";
 
 type Props = { card: Card; etag: string; reload: () => void; onBack: () => void; onHistory?: () => void };
 type Report = Schema["Report"];
-const fields = ["material", "mass", "shaft_end", "length", "contact_patch", "thread"];
 
 function ReportIcon({ name, size }: { name: string; size: number }) {
   return <Image width={size} height={size} unoptimized src={`/icons/${name}.svg`} alt="" />;
@@ -50,22 +49,24 @@ function Sheet({ card }: { card: Card }) {
       <table>
         <thead><tr><th>Параметр</th><th>Значение</th><th>Источник</th></tr></thead>
         <tbody>
-          {fields.map((code) => {
-            const field = card.fields.find((item) => item.field === code);
-            if (!field) return null;
+          {card.fields.map((field) => {
             const value = field.accepted ?? field.proposed;
-            const id = value?.evidence_ids[0] ?? field.evidence_ids?.[0];
+            const links = value?.evidence_ids ?? field.evidence_ids ?? [];
             const unit = unitOf(field);
             return (
-              <tr key={code}>
-                <th scope="row">{fieldName(code)}</th>
+              <tr key={JSON.stringify([field.field, field.scope])}>
+                <th scope="row">{fieldName(field.field)}</th>
                 <td>{formatValue(value?.value ?? field.raw_value, unit)}
                   {value?.lower != null && "　" + formatValue(value.lower, unit)}
                   {value?.upper != null && "　" + formatValue(value.upper, unit)}
-                  {!field.confirmed && <small>Требует проверки</small>}
+                  {!field.confirmed && <small>{value?.reading_status === "needs_review" ? "Проверьте вручную" : "Требует проверки"}</small>}
                   {value?.scope && <small>{value.scope}</small>}
                 </td>
-                <td>{id ? <Source id={id} /> : "—"}</td>
+                <td>{value && <small>{readingSource(value)}</small>}
+                  {links.length ? links.map((id, index) => (
+                    <div key={id}>{links.length > 1 && `${index + 1}. `}<Source id={id} /></div>
+                  )) : "—"}
+                </td>
               </tr>
             );
           })}

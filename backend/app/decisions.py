@@ -8,13 +8,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app import vision
 from app.cards import Label
+from app.drawing import CLAUSES, DEFAULT_FIELDS, TABLE_FIELDS
 from app.evidence import get_linked
 from app.http import USER, Problem, utc
 
 UNITS = {"length": "mm", "contact_patch": "%", "mass": "kg"}
-FIELDS = (*UNITS, "material", "shaft_end", "thread")
+FIELDS = (*UNITS, "material", "shaft_end", "thread", *TABLE_FIELDS, *CLAUSES)
 Number = Annotated[
     str, StringConstraints(pattern=r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$", max_length=100)
 ]
@@ -104,12 +104,8 @@ def validate_value(field, value, unit, lower, upper):
 def ensure_fields(row, extra=()):
     result = deepcopy(row["fields"])
     seen = {f["field"] for f in result}
-    # The demo's shaft-specific requirements must never be inferred from a file name.
-    profile = (
-        FIELDS
-        if row["drawing_sha256"] == vision.SHAFT_LAYOUT
-        else ("length", "material", "mass", "thread")
-    )
+    layout = row.get("drawing_layout") or {}
+    profile = layout.get("fields") or DEFAULT_FIELDS
     for key in (*profile, *extra):
         if key not in seen:
             seen.add(key)
@@ -119,10 +115,14 @@ def ensure_fields(row, extra=()):
     return result
 
 
-def same(a, b):
+def same(a, b, field=None):
     if a is None or b is None:
         return a is b
     left, right = (s.strip().replace(",", ".").replace("−", "-") for s in (a, b))
+    if field in {"diameter", "thread"}:
+        # In a fit or thread tolerance, the letter's case is meaningful.
+        alphabet = str.maketrans("МНХх", "MHXx")
+        return left.translate(alphabet) == right.translate(alphabet)
     try:
         return Decimal(left) == Decimal(right)
     except ArithmeticError:
@@ -143,7 +143,10 @@ def accept(entry, change):
         proposed = entry.get("proposed")
         if proposed and proposed["value"] is not None:
             if not (
-                all(same(proposed.get(k), accepted.get(k)) for k in ("value", "lower", "upper"))
+                all(
+                    same(proposed.get(k), accepted.get(k), change.field)
+                    for k in ("value", "lower", "upper")
+                )
                 and change.unit == proposed.get("unit")
                 and set(change.evidence_ids) <= set(proposed["evidence_ids"])
                 and (change.field == "thread" or proposed["evidence_ids"][0] in change.evidence_ids)
@@ -152,7 +155,7 @@ def accept(entry, change):
                 raise invalid("Для отличающегося значения укажите исправление и его основание.")
             accepted = {**proposed, "evidence_ids": change.evidence_ids}
         elif (
-            not same(change.value, entry["raw_value"])
+            not same(change.value, entry["raw_value"], change.field)
             or change.unit != entry.get("unit")
             or change.lower is not None
             or change.upper is not None

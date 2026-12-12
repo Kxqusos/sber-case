@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createCard, listSnapshots, type CardCreate } from "@/lib/api";
-import { CardFields, clean } from "@/components/card-fields";
+import { useDrawingLayout } from "@/lib/drawing";
+import { CardFields, clean, validDetails } from "@/components/card-fields";
 import { DrawingUpload } from "@/components/drawing-upload";
 import { message, useCommandKey, useRequest } from "@/components/requests";
 import { BackLink, Failure, Icon, Tile } from "@/components/ui";
@@ -21,16 +22,21 @@ export default function NewCard() {
   const snapshots = useRequest(listSnapshots);
   const inventory = snapshots.value?.filter((s) => s.kind === "inventory" && s.status === "published") ?? [];
   const [selected, setSelected] = useState<string>();
-  const [details, setDetails] = useState({ name: "", execution: "", figure: "" });
+  const [name, setName] = useState<string>();
+  const [variant, setVariant] = useState({ execution: "", figure: "" });
   const [drawing, setDrawing] = useState("");
+  const analysis = useDrawingLayout(drawing);
+  const details = { name: name ?? analysis.layout?.designation ?? "", ...variant };
   const [training, setTraining] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const commandKey = useCommandKey();
   const snapshot = selected ?? (inventory.length === 1 ? inventory[0].id : "");
   const inputs = clean(details);
-  const canTrain = /^вал 1$/i.test(inputs.name) && inputs.execution === "00" && inputs.figure === "1";
-  const ready = !!drawing && Object.values(inputs).every(Boolean) && !saving;
+  const canTrain = analysis.layout?.kind === "shaft" && analysis.layout.fields.includes("shaft_end") &&
+    analysis.layout.fields.includes("length") && /^вал 1$/i.test(analysis.layout.designation ?? "") &&
+    /^вал 1$/i.test(inputs.name) && inputs.execution === "00" && inputs.figure === "1";
+  const ready = !!drawing && validDetails(inputs, analysis) && !saving;
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
@@ -60,8 +66,17 @@ export default function NewCard() {
           <form className="panel" onSubmit={create}>
             <fieldset disabled={saving} className="card-form">
               <h2>Чертёж детали</h2>
-              <DrawingUpload onChange={(id) => { setDrawing(id); if (!id) setTraining(false); }} />
-              <CardFields value={details} change={(next) => { setDetails(next); setTraining(false); }} />
+              <DrawingUpload onChange={(id) => {
+                setDrawing(id);
+                setVariant({ execution: "", figure: "" });
+                setTraining(false);
+              }} />
+              <CardFields key={drawing} version={drawing} analysis={analysis} value={details}
+                change={(next) => {
+                  if (next.name !== details.name) setName(next.name);
+                  setVariant({ execution: next.execution, figure: next.figure });
+                  setTraining(false);
+                }} />
               {snapshots.error ? <Failure error={snapshots.error} retry={snapshots.retry} /> : (
                 <label>
                   Снимок складского перечня
@@ -81,7 +96,7 @@ export default function NewCard() {
                   </span>
                 </label>
               ) : (
-                <small>Используйте только тестовые чертежи. Для учебного черновика укажите «Вал 1», исполнение 00 и рисунок 1.</small>
+                <small>Используйте только тестовые чертежи. Перед сохранением сверьте исходные данные с заданием.</small>
               )}
               {error && <p role="alert">{error}</p>}
               <div className="actions">
@@ -97,7 +112,7 @@ export default function NewCard() {
             <h2>Что будет в карточке</h2>
             <div><Tile icon="scan-search" /><div>
               <h3>Данные чертежа</h3>
-              <p>Обозначение детали, исполнение и номер рисунка.</p>
+              <p>Сервис предложит обозначение и найденные исполнения. Выбор остаётся за вами.</p>
             </div></div>
             <div><Tile icon="wrench" /><div>
               <h3>Инструмент на складе</h3>

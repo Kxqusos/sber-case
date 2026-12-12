@@ -4,8 +4,9 @@ from threading import BoundedSemaphore
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Path, Response
+from fastapi import APIRouter, Path, Query, Response
 
+from app import drawing
 from app.db import storage
 from app.documents import get_source
 from app.evidence import get_evidence
@@ -16,6 +17,21 @@ from app.render import render_region
 router = APIRouter()
 # A render runs in a separate process. Bound the total memory spent on large sheets.
 slots = BoundedSemaphore(2)
+
+
+@router.get("/document-versions/{id}/layout", operation_id="getDrawingLayout")
+def layout(project_id: str, id: str, db: Access, page: Annotated[int, Query(ge=1)] = 1):
+    source = get_source(db, project_id, id)
+    if not source["pages"] or page > source["pages"]:
+        raise missing()
+    if page == 1 and source["drawing_layout"] is not None:
+        return source["drawing_layout"]
+    if not slots.acquire(timeout=4):
+        raise Problem(503, "busy", "Разбор листа занят. Повторите запрос.")
+    try:
+        return drawing.describe(storage / f"{source['version_id']}.pdf", page)
+    finally:
+        slots.release()
 
 
 def _image(source, page: int, bbox: list[float], edge: int) -> Response:

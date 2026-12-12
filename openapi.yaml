@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.2.0
+  version: 1.3.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -482,6 +482,41 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/document-versions/{id}/layout:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Documents
+      summary: Определить обозначение, таблицу исполнений и выноски на листе
+      description: Разбор текстового слоя и геометрии PDF. При отсутствии таблицы возвращается пустой список. Выбор подтверждает пользователь.
+      operationId: getDrawingLayout
+      parameters:
+        - $ref: '#/components/parameters/Page'
+      responses:
+        '200':
+          description: Структура указанного листа или первого листа по умолчанию.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DrawingLayout'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -2868,6 +2903,58 @@ components:
         status:
           type: string
           const: queued
+
+    DrawingLayout:
+      type: object
+      additionalProperties: false
+      required: [page, designation, kind, variants, fields, callouts]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        designation:
+          type: [string, 'null']
+        kind:
+          type: string
+          enum: [shaft, housing, unknown]
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/DrawingVariant'
+        fields:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/FieldKey'
+        callouts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [text, address]
+            properties:
+              text:
+                type: string
+              address:
+                $ref: '#/components/schemas/PdfAddress'
+    DrawingVariant:
+      type: object
+      additionalProperties: false
+      required: [execution, figure, designation, address, diameter, coating]
+      properties:
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure:
+          type: string
+          minLength: 1
+        designation:
+          type: string
+        address:
+          $ref: '#/components/schemas/PdfAddress'
+        diameter:
+          type: [string, 'null']
+        coating:
+          type: [string, 'null']
 
     PdfAddress:
       type: object

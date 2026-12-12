@@ -134,21 +134,25 @@ export function createCard(data: CardCreate, key: string) {
   });
 }
 
-export async function getCard(id: string) {
-  const response = await request(projectPath + "/cards/" + encode(id));
+async function versionedCard(response: Response) {
   const etag = response.headers.get("ETag");
   if (!etag) throw new ApiError(502, "Сервер не передал версию карточки.");
   const card: Card = await response.json();
   return { card, etag };
 }
 
+export async function getCard(id: string) {
+  return versionedCard(await request(projectPath + "/cards/" + encode(id)));
+}
+
 export async function updateCard(
   id: string, patch: Pick<Schema["CardPatch"], "name" | "execution" | "figure">,
   etag: string, key: string,
 ) {
-  await request(projectPath + "/cards/" + encode(id), {
+  const response = await request(projectPath + "/cards/" + encode(id), {
     method: "PATCH",
     headers: { "Idempotency-Key": key, "If-Match": etag, "Content-Type": "application/json" },
     body: JSON.stringify(patch),
   });
+  return versionedCard(response);
 }

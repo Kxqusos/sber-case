@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "./ui";
-import { fieldName, unitName, unitOf, type CardField, type Decision, type PdfAddress } from "@/lib/review";
+import { markingParts } from "@/lib/tools";
+import { fieldName, isRequirement, unitName, unitOf, type CardField, type Decision, type PdfAddress } from "@/lib/review";
 
 export type Decide = (item: Decision, region?: PdfAddress) => Promise<boolean>;
 type Props = {
@@ -8,6 +9,7 @@ type Props = {
   issue?: string;
   busy: boolean;
   source?: string;
+  callout?: string;
   selection?: PdfAddress;
   submit: Decide;
   cancel: () => void;
@@ -17,9 +19,15 @@ const decimal = (n: string) => n.trim().replace(",", ".").replace("−", "-").re
 const valid = (n: string) => /^-?(0|[1-9]\d*)(\.\d+)?$/.test(n);
 
 /** Manual changes need a real source and an explanation, even on model failure. */
-export function CorrectionForm({ field, issue, source, selection, submit, cancel, busy }: Props) {
+export function CorrectionForm({ field, issue, source, callout, selection, submit, cancel, busy }: Props) {
   const initial = field.accepted ?? field.proposed;
-  const [value, setValue] = useState(initial?.value ?? field.raw_value ?? "");
+  const [value, setValue] = useState(() => {
+    if (callout) {
+      const [size, tolerance] = markingParts(callout);
+      if (tolerance !== "—") return size + "-" + tolerance;
+    }
+    return initial?.value ?? field.raw_value ?? "";
+  });
   const [lower, setLower] = useState(initial?.lower ?? "");
   const [upper, setUpper] = useState(initial?.upper ?? "");
   const [scope, setScope] = useState(initial?.scope ?? field.scope ?? "");
@@ -50,8 +58,12 @@ export function CorrectionForm({ field, issue, source, selection, submit, cancel
     <form className="review-correction" onSubmit={save}>
       <fieldset className="card-form" disabled={busy}>
         <label>{fieldName(key)}{unit && ", " + unitName(unit)}
-          <input required inputMode={number ? "decimal" : "text"} value={value} maxLength={number ? 100 : 4000}
-            onChange={(e) => setValue(e.target.value)} />
+          {isRequirement(key) ? (
+            <textarea required value={value} rows={5} maxLength={4000} onChange={(e) => setValue(e.target.value)} />
+          ) : (
+            <input required inputMode={number ? "decimal" : "text"} value={value} maxLength={number ? 100 : 4000}
+              onChange={(e) => setValue(e.target.value)} />
+          )}
         </label>
         {invalid && <small role="alert">Проверьте значение. {key === "contact_patch" ? "Допустимо от 0 до 100 %." : "Введите число в указанных единицах."}</small>}
         {key === "length" && (
@@ -61,7 +73,7 @@ export function CorrectionForm({ field, issue, source, selection, submit, cancel
           </div>
         )}
         {toleranceError && <small role="alert">Проверьте формат и порядок отклонений.</small>}
-        {key === "contact_patch" && <label>Поверхность и количество сфер
+        {key === "contact_patch" && <label>К каким поверхностям относится требование
           <input value={scope} maxLength={300} onChange={(e) => setScope(e.target.value)} />
         </label>}
         <label>Основание исправления

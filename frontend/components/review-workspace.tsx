@@ -15,7 +15,7 @@ import { useWorkspace } from "./workspace";
 type Tab = "review" | "tools" | "details" | "history" | "report";
 type Props = {
   initial: Version;
-  renderDetails: (version: Version, reload: () => void, edit: boolean) => ReactNode;
+  renderDetails: (version: Version, reload: () => void, edit: boolean, rerun: (saved: Version) => void) => ReactNode;
 };
 
 /** One source of truth for card versions across the drawing, history and stock tabs. */
@@ -81,7 +81,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
     setManual(false);
   }
 
-  async function submit(command: ReviewCommand, area?: PdfAddress): Promise<boolean> {
+  async function submit(command: ReviewCommand, area?: PdfAddress, version = current): Promise<boolean> {
     if (sending || stale) return false;
     setSending(true);
     setError("");
@@ -96,7 +96,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
           } };
         }
       }
-      await submitReview(current, command, commandKey({ etag, command }));
+      await submitReview(version, command, commandKey({ etag: version.etag, command }));
       await refresh();
       if (command.path !== "manual-review") setSelection(undefined);
       setManual(command.path === "manual-review");
@@ -112,6 +112,16 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
 
   function extract() {
     return submit({ path: "extractions", body: { document_version_id: card.drawing_version_id, pages: [page] } }, selection);
+  }
+
+  function rerun(saved: Version) {
+    // Do not race a user in another tab by re-reading an unrelated version before POST.
+    setCurrent(saved);
+    open("review");
+    setPage(1);
+    void submit({ path: "extractions", body: {
+      document_version_id: saved.card.drawing_version_id, pages: [1],
+    } }, undefined, saved);
   }
 
   function enterManual() {
@@ -140,6 +150,9 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
           {(tab === "tools" || tab === "report") && <button className="review-outline" onClick={() => open("review")}>
             <Icon name="arrow-left1" />К сверке
           </button>}
+          {tab === "review" && allow("edit") && !manual && (
+            <button type="button" className="link" disabled={busy} onClick={() => open("details", true)}>Сменить исполнение</button>
+          )}
           {tab === "review" && (manual && allow("extract") ? (
             <button className="review-outline" disabled={busy} onClick={extract}>
               <Icon name="refresh-cw" />{selection ? "Сверить область" : "Повторить анализ"}
@@ -179,7 +192,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
       {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onHistory={() => open("history")} />}
       {tab === "history" && <ReviewHistory card={card} />}
-      {tab === "details" && renderDetails(current, reload, edit && !busy)}
+      {tab === "details" && renderDetails(current, reload, edit && !busy, rerun)}
     </div>
   );
 }

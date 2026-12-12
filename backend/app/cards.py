@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import Connection, text
 
 from app.documents import get_source
+from app.drawing import check_variant
 from app.http import CATALOG, USER, Access, Limit, Problem, command, missing, paginate, utc
 
 router = APIRouter()
@@ -268,11 +269,12 @@ def merge_inputs(db, row, fields, patch):
 
 @router.post("/cards", operation_id="createCard", status_code=201)
 def create(project_id: str, db: Access, request: Request, draft: Draft):
-    get_source(db, project_id, draft.drawing_version_id)
+    document = get_source(db, project_id, draft.drawing_version_id)
     if draft.catalog_snapshot_id not in (None, CATALOG["id"]):
         raise missing()
 
     def execute():
+        check_variant(document["drawing_layout"], draft.execution, draft.figure)
         fields = merge_inputs(
             db,
             {**draft.model_dump(), "project_id": project_id},
@@ -309,7 +311,7 @@ def create(project_id: str, db: Access, request: Request, draft: Draft):
 
 
 def get_row(db: Connection, project: str, id: str, *, lock=False):
-    query = """SELECT c.*,d.sha256 AS drawing_sha256 FROM cards c
+    query = """SELECT c.*,d.drawing_layout FROM cards c
            JOIN documents d ON c.project_id=d.project_id AND c.drawing_version_id=d.version_id
            WHERE c.project_id=:project AND c.id=:id"""
     if lock:
@@ -361,6 +363,11 @@ def change(project_id: str, card_id: str, db: Access, request: Request, patch: P
             if inputs:
                 modified.update(selected_tool=None, check_run_id=None)
         elif inputs:
+            check_variant(
+                current["drawing_layout"],
+                changes.get("execution", current["execution"]),
+                changes.get("figure", current["figure"]),
+            )
             # Raw draft values survive. Proposals and approvals refer to the former figure.
             modified.update(
                 fields=[

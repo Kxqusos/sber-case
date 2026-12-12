@@ -1,6 +1,5 @@
 """Private PDF render and model boundary tests. No network, server or sample files required."""
 
-import hashlib
 import json
 import socket
 import time
@@ -10,8 +9,12 @@ import pytest
 from PIL import Image, ImageDraw
 
 from app import vision
+from app.dimensions import Dimension
+from app.drawing import Drawing
+from app.layout import Span
 from app.pdf import InvalidDocument
 from app.render import render_region
+from app.variants import Variant
 
 PAGE = {"page": 1, "bbox": [0, 0, 1, 1]}
 MANUAL = {"page": 2, "bbox": [0.1, 0.2, 0.4, 0.5], "id": "source-2"}
@@ -118,22 +121,39 @@ def test_reject_unsupported_numbers_and_preserve_decimals():
 
 def test_layout_uses_actual_readings_keeps_arrows_and_alternate(monkeypatch, drawing):
     monkeypatch.setenv("MODEL_SOCKET", "/test.sock")
-    monkeypatch.setattr(vision, "SHAFT_LAYOUT", hashlib.sha256(drawing.read_bytes()).hexdigest())
     readings = {
         "length1": "42,8-0,3",
         "length2": "100,5-0,1",
         "table": "рис. 1 / рис. 2",
-        "material": "Сталь A42",
+        "material": "A42",
         "thread1": "M8-5H",
         "thread2": "М8-5Н",
         "mass": "4.15",
         "contact_patch": "Пятно контакта 75%",
     }
 
+    marks = {
+        name: Span(text, [n / 10, 0.1, 0.08, 0.03])
+        for n, (name, text) in enumerate(readings.items())
+    }
+    sheet = Drawing(
+        1,
+        {
+            "material": [marks["material"]],
+            "mass": [marks["mass"]],
+            "contact_patch": [marks["contact_patch"]],
+            "thread": [marks["thread1"], marks["thread2"]],
+        },
+        [Variant("00", "1", "A", marks["table"]), Variant("01", "2", "A-01", marks["table"])],
+        {
+            "1": Dimension(length=marks["length1"], end=marks["table"]),
+            "2": Dimension(length=marks["length2"], reference=marks["table"]),
+        },
+    )
+    monkeypatch.setattr(vision.drawing, "analyze", lambda *_: sheet)
+
     def read(_path, _page, bbox, _edge, **_args):
-        if bbox in vision.END_VIEWS.values():
-            return b"image", "test section"
-        return b"image", next(readings[k] for k, v in vision.BOXES.items() if bbox == v)
+        return b"image", next(s.text for s in marks.values() if s.bbox == bbox)
 
     def infer(_image, text, field, _deadline):
         value = {

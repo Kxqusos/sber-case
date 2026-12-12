@@ -18,6 +18,7 @@ type ViewerProps = {
   sourceId?: string;
   caption: string;
   verified: boolean;
+  initialZoom?: number;
   onSelect?: (region?: PdfAddress) => void;
   selection?: PdfAddress;
 };
@@ -43,7 +44,7 @@ export function DrawingViewer(props: ViewerProps) {
   const { version, page, goTo, caption, verified, highlight, selection, onSelect } = props;
   const [revision, retry] = useState(0);
   const [state, setState] = useState<{ page: number; revision: number; sheet?: Sheet; error?: string }>();
-  const [zoom, setZoom] = useState(100);
+  const [zoom, setZoom] = useState(props.initialZoom ?? 100);
   const [selecting, setSelecting] = useState(false);
   const [rubberband, setRubberband] = useState<Box>();
   const [fragment, setFragment] = useState<string>();

@@ -72,9 +72,13 @@ export async function submitReview({ card, etag }: Version, command: ReviewComma
 }
 
 const names: Record<string, string> = {
-  length: "Габаритная длина", contact_patch: "Контроль прилегания сфер", thread: "Резьбовые отверстия",
+  length: "Габаритная длина", contact_patch: "Контроль прилегания", thread: "Резьбовые отверстия",
   material: "Материал", mass: "Масса", shaft_end: "Конец вала",
+  diameter: "Размер ØД", coating: "Покрытие поверхности Л", nitriding: "Азотирование",
+  substitutes: "Материалы-заменители", casting_accuracy: "Точность отливки",
+  prohibited_defects: "Запрет дефектов", allowed_defects: "Допустимые дефекты",
 };
+const longFields = new Set(["nitriding", "substitutes", "casting_accuracy", "prohibited_defects", "allowed_defects"]);
 const units: Record<string, string> = { length: "mm", contact_patch: "%", mass: "kg" };
 const labels: Record<string, string> = { mm: "мм", kg: "кг" };
 
@@ -82,8 +86,21 @@ export function fieldName(field: string) {
   return names[field] ?? field;
 }
 
+export function isRequirement(field: string) {
+  return longFields.has(field);
+}
+
+export function readingSource(value: CardField["proposed"]) {
+  switch (value?.source) {
+    case "import": return "Из PDF";
+    case "model": return "Локальная модель";
+    case "manual": return "Ручной ввод";
+    default: return "Данные карточки";
+  }
+}
+
 export function unitOf(field: CardField) {
-  return units[field.field] ?? field.proposed?.unit ?? field.unit ?? null;
+  return units[field.field] ?? field.accepted?.unit ?? field.proposed?.unit ?? field.unit ?? null;
 }
 
 export function unitName(unit: string | null) {

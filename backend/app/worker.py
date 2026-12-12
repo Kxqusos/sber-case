@@ -7,7 +7,7 @@ import time
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import review_worker
+from app import drawing, review_worker
 from app.db import engine, storage
 from app.pdf import InvalidDocument, render_preview
 
@@ -51,6 +51,7 @@ def run_once() -> bool:
     try:
         try:
             pages = render_preview(storage / f"{ver}.pdf", attempt)
+            layout = drawing.describe(storage / f"{ver}.pdf")
         except InvalidDocument as exc:
             error = {"code": "invalid_document", "message": str(exc), "retryable": False}
         except OSError:
@@ -70,9 +71,9 @@ def run_once() -> bool:
             if changed.rowcount and not error:
                 attempt.replace(storage / f"{ver}.png")
                 db.execute(
-                    text("""UPDATE documents SET pages=:pages
+                    text("""UPDATE documents SET pages=:pages, drawing_layout=:layout
                     WHERE project_id=:project_id AND version_id=:version_id"""),
-                    {**job, "pages": pages},
+                    {**job, "pages": pages, "layout": json.dumps(layout)},
                 )
     finally:
         attempt.unlink(missing_ok=True)
