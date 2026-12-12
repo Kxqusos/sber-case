@@ -7,9 +7,14 @@ if ! id tech-model-link >/dev/null 2>&1; then
 fi
 install -d -o root -g tech-model-link -m 750 /etc/tech-control-model
 cd /etc/tech-control-model
-if [[ ! -s key ]]; then
-  ssh-keygen -q -t ed25519 -N '' -C tech-control-worker -f key
-  chown tech-model-link:tech-model-link key
-  chmod 600 key
+case ${1:-qwen} in
+  qwen) key=key ;;
+  wemm) key=wemm-key ;;
+  *) exit 64 ;;
+esac
+if [[ ! -s $key ]]; then
+  ssh-keygen -q -t ed25519 -N '' -C tech-control-worker -f "$key"
+  chown tech-model-link:tech-model-link "$key"
+  chmod 600 "$key"
 fi
-cat key.pub
+cat "$key.pub"

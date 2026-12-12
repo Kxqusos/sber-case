@@ -6,6 +6,7 @@ from fastapi import APIRouter, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import Connection, text
 
+from app import rules
 from app.documents import get_source
 from app.drawing import check_variant
 from app.http import CATALOG, USER, Access, Limit, Problem, command, missing, paginate, utc
@@ -79,7 +80,7 @@ def detail(row):
     card.update(
         drawing_version_id=row["drawing_version_id"],
         catalog_snapshot_id=row["catalog_snapshot_id"],
-        ruleset_id="demo-rules" if checked else None,
+        ruleset_id="demo-rules" if checked else row.get("applied_ruleset"),
         fields=row["fields"],
         findings=list(row["findings"]),
         tool_request=row["tool_request"],
@@ -101,6 +102,9 @@ def detail(row):
                     actions.append("search_tool")
         if row["stage"] in ("review", "processing"):
             blockers = ["rules_unavailable"]
+            blockers.extend(
+                code for code in row.get("rule_blockers") or [] if code in rules.BLOCKERS
+            )
             if row["open_findings"]:
                 blockers.append("open_findings")
             if not row["fields"] or any(not f["confirmed"] for f in row["fields"]):
@@ -201,6 +205,22 @@ def save_version(
         .mappings()
         .one()
     )
+    if check_run:
+        statuses = {entry["status"] for entry in check_run["results"] if entry.get("rule_code")}
+        updated = {
+            **updated,
+            "applied_ruleset": check_run["ruleset_id"],
+            "rule_blockers": [
+                code for code in rules.BLOCKERS if code.removeprefix("rule_") in statuses
+            ],
+        }
+    elif updated["check_run_id"] and updated["check_run_id"] == row["check_run_id"]:
+        # A PDF job or display-name change preserves the exact previous run.
+        updated = {
+            **updated,
+            "applied_ruleset": row.get("applied_ruleset"),
+            "rule_blockers": row.get("rule_blockers"),
+        }
     snapshot(db, updated, event_type, event=event, system=system, check_run=check_run)
     return updated
 
@@ -270,6 +290,8 @@ def merge_inputs(db, row, fields, patch):
 @router.post("/cards", operation_id="createCard", status_code=201)
 def create(project_id: str, db: Access, request: Request, draft: Draft):
     document = get_source(db, project_id, draft.drawing_version_id)
+    if document.get("kind", "drawing") != "drawing":
+        raise Problem(422, "invalid_document", "Выберите чертёж детали.")
     if draft.catalog_snapshot_id not in (None, CATALOG["id"]):
         raise missing()
 
@@ -311,8 +333,10 @@ def create(project_id: str, db: Access, request: Request, draft: Draft):
 
 
 def get_row(db: Connection, project: str, id: str, *, lock=False):
-    query = """SELECT c.*,d.drawing_layout FROM cards c
+    query = """SELECT c.*,d.drawing_layout, v.snapshot->>'ruleset_id' AS applied_ruleset,
+                      v.snapshot->'blockers' AS rule_blockers FROM cards c
            JOIN documents d ON c.project_id=d.project_id AND c.drawing_version_id=d.version_id
+           LEFT JOIN card_versions v ON v.project_id=c.project_id AND v.card_id=c.id AND v.version=c.version
            WHERE c.project_id=:project AND c.id=:id"""
     if lock:
         query += " FOR UPDATE OF c"

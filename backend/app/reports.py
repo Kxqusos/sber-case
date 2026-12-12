@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 
+from app import rules
 from app.cards import Label, get_row, require_edit
 from app.db import engine, storage
 from app.decisions import Input
@@ -104,6 +105,21 @@ def report_inputs(job, report_id, created_at):
         if card["catalog_snapshot_id"]:
             catalog = metadata(db, project, card["catalog_snapshot_id"])
             source["as_of"] = catalog["as_of"] if catalog["row_count"] else None
+        # A previous export may have advanced the card version. Never substitute
+        # the latest available check for the specific, immutable run referenced here.
+        if card["check_run_id"] and card["ruleset_id"] == rules.RULESET_ID:
+            run = db.scalar(
+                text("""SELECT check_run FROM card_versions WHERE project_id=:project
+                  AND card_id=:card AND version<=:version AND check_run->>'id'=:run"""),
+                {**params, "run": card["check_run_id"]},
+            )
+            if (
+                run
+                and run["input_version"] == card["input_version"]
+                and run["ruleset_id"] == card["ruleset_id"]
+            ):
+                source["ruleset"] = rules.profile()
+                source["rules"] = [r for r in run["results"] if r.get("rule_code")]
         rows = db.execute(
             text("""SELECT card_id || '-' || version AS id,version,event,
               CAST(snapshot->>'updated_at' AS timestamptz) AS updated_at,
@@ -114,6 +130,8 @@ def report_inputs(job, report_id, created_at):
         ).mappings()
         events = [history_entry(e) for e in rows]
         links = set()
+        for result in source.get("rules", []):
+            links.update(result["evidence_ids"])
         for field in card["fields"]:
             for item in (field, field.get("accepted"), field.get("proposed")):
                 links.update((item or {}).get("evidence_ids", []))
@@ -143,7 +161,7 @@ def generate(job):
         "revision": card["revision"],
         "input_version": card["input_version"],
         "check_run_id": card["check_run_id"],
-        "template_version": "draft-v1",
+        "template_version": "draft-v2",
         "author_id": USER["id"],
         "created_at": created_at,
         "sha256": hashlib.sha256(pdf).hexdigest(),

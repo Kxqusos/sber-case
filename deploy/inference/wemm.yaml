@@ -1,0 +1,76 @@
+name: tech-control-embedding
+
+services:
+  wemm:
+    image: ${LLAMA_IMAGE:?Set a verified CUDA server image digest}
+    pull_policy: never
+    network_mode: none
+    user: "${MODEL_UID}:${MODEL_GID}"
+    gpus: all
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    environment:
+      HOME: /tmp
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      CUDA_CACHE_PATH: /tmp/cuda
+    volumes:
+      - type: bind
+        source: /srv/models/wemm-omni-09
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+      - /opt/tech-control-models/embeddings:/run/inference
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -S /run/inference/wemm.sock ]; then
+          rm -- /run/inference/wemm.sock
+        fi
+        exec /app/llama-server "$$@"
+      - llama-server
+    command:
+      - --model
+      - /models/language-Q6_K.gguf
+      - --mmproj
+      - /models/mmproj.gguf
+      - --alias
+      - wemm-omni-09
+      - --host
+      - /run/inference/wemm.sock
+      - --offline
+      - --no-webui
+      - --log-disable
+      - --embedding
+      - --pooling
+      - last
+      - --embd-normalize
+      - "-1"
+      - --image-min-tokens
+      - "64"
+      - --image-max-tokens
+      - "8192"
+      - --n-gpu-layers
+      - "99"
+      - --parallel
+      - "1"
+      - --ctx-size
+      - "4096"
+      - --batch-size
+      - "4096"
+      - --ubatch-size
+      - "4096"
+    healthcheck:
+      test: ["CMD", "curl", "--unix-socket", "/run/inference/wemm.sock", "-fsS", "http://localhost/health"]
+      start_period: 35s
+      timeout: 5s
+      interval: 10s
+      retries: 4
+    logging:
+      driver: none

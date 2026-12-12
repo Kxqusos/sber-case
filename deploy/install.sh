@@ -12,6 +12,8 @@ install -d -m 700 "$target/deploy"
 install -d -m 755 "$target/inference"
 install -m 600 compose.yaml "$target/compose.yaml"
 install -m 600 deploy/compose.yaml "$target/deploy/compose.yaml"
+install -d -m 700 "$target/deploy/postgres"
+install -m 600 deploy/postgres/Dockerfile deploy/postgres/.dockerignore "$target/deploy/postgres/"
 install -m 644 deploy/gateway.conf "$target/deploy/gateway.conf"
 install -m 755 deploy/deploy.sh /usr/local/sbin/tech-control-deploy
 if [[ ! -s $target/.env ]]; then

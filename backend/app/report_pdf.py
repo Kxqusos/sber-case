@@ -40,6 +40,8 @@ NAMES = {
     "casting_accuracy": "Точность отливки",
     "prohibited_defects": "Запрет дефектов",
     "allowed_defects": "Допустимые дефекты",
+    "execution": "Исполнение",
+    "ruleset": "Выпуск",
 }
 UNITS = {"mm": "мм", "kg": "кг", "pcs": "шт.", "set": "компл."}
 ACTIONS = {
@@ -51,6 +53,8 @@ ACTIONS = {
 }
 BLOCKERS = {
     "rules_unavailable": "Утверждённый профиль стандартов недоступен.",
+    "rule_failed": "Есть расхождения по учебным правилам.",
+    "rule_needs_review": "Часть проверок требует уточнения.",
     "open_findings": "Остались открытые замечания.",
     "unconfirmed_fields": "Не все поля подтверждены.",
     "tool_selection_required": "Позиция склада не подтверждена.",
@@ -310,6 +314,41 @@ def render_draft(card: dict, source: dict, evidence: dict[str, dict], events: li
         story.append(_table(["Выноска", "Заявка", "Позиция", "Остаток"], [19, 16, 49, 16], [row]))
     else:
         story.append(_p("Потребность не указана. Позиция не выбрана."))
+
+    if source.get("rules") and source.get("ruleset"):
+        profile = source["ruleset"]
+        section("Учебные проверки ЕСКД")
+        story.append(
+            _p(
+                f"{profile['name']} · {profile['edition']} · {profile['id']}. "
+                "Результаты относятся только к отдельным признакам.",
+                9,
+                MUTED,
+                spaceAfter=7,
+            )
+        )
+        labels = {
+            "passed": "Проверено",
+            "needs_review": "Уточнить",
+            "failed": "Расхождение",
+            "unavailable": "Недоступно",
+        }
+        registry = {rule["code"]: rule for rule in profile["rules"]}
+        rows = []
+        for result in source["rules"]:
+            rule = registry.get(result["rule_code"])
+            reference = f"{rule['edition']}\n{rule['clause']}" if rule else "Редакция недоступна"
+            rows.append(
+                [
+                    NAMES.get(result["field"], result["field"]),
+                    reference,
+                    labels.get(result["status"], "Уточнить"),
+                    result["message"] + " " + links(result["evidence_ids"]),
+                ]
+            )
+        story.append(
+            _table(["Поле", "Ориентир", "Результат", "Наблюдение"], [19, 26, 17, 38], rows)
+        )
 
     section("Пределы проверки")
     checks = []

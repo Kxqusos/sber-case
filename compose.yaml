@@ -17,7 +17,9 @@ x-app: &app
 
 services:
   db:
-    image: postgres:17-alpine
+    image: tech-control-postgres:17-vector-1.0.0
+    build: ./deploy/postgres
+    pull_policy: never
     environment:
       POSTGRES_USER: techcontrol
       POSTGRES_DB: techcontrol

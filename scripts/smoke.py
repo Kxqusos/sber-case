@@ -55,6 +55,9 @@ def run(client: httpx.Client) -> None:
     project = f"{API}/projects/{projects[0]['id']}"
     cards = f"{project}/cards"
     body(client.get(cards), "CardSummaryPage")
+    profiles = body(client.get(f"{project}/rulesets"), "RulesetPage")["items"]
+    check(profiles and profiles[0]["rules"], "Нет учебного профиля")
+    body(client.get(f"{project}/search/status"), "SearchStatus")
 
     pdf = PdfWriter()
     pdf.add_blank_page(width=595, height=842)
@@ -214,6 +217,28 @@ def run(client: httpx.Client) -> None:
         "check",
     )
     reviewed = body(client.get(detail), "Card")
+    checks = body(client.get(f"{detail}/checks"), "CheckRunPage")["items"]
+    check(
+        reviewed["ruleset_id"] == profiles[0]["id"] == checks[0]["ruleset_id"]
+        and any(r.get("rule_code") for r in checks[0]["results"]),
+        "Сверка не связана с правилами",
+    )
+    result = body(
+        client.post(
+            f"{project}/search",
+            json={
+                "query": "Обозначение",
+                "card_id": card["id"],
+                "document_version_id": version_id,
+                "mode": "hybrid",
+            },
+        ),
+        "SearchResult",
+    )
+    check(
+        not result["items"] and result["answer"]["status"] == "insufficient",
+        "Для пустого листа нельзя придумывать ответ",
+    )
     length = next(f for f in reviewed["fields"] if f["field"] == "length")
     check(
         length["confirmed"] and length["accepted"]["value"] == "12.5",

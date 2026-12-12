@@ -199,3 +199,10 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
   .review-passport dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .review-title > .link { font-size: 13px; }
 }
+@media (max-width: 1330px) {
+  .review-subheader > small { display: none; }
+}
+@media (max-width: 1020px) {
+  .review-subheader nav { flex-wrap: wrap; gap: 0 4px; }
+  .review-subheader button { padding-inline: 8px; }
+}

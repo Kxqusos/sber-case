@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.3.0
+  version: 1.4.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -29,6 +29,8 @@ tags:
     description: Склад и производственные справочники
   - name: Rules
     description: Профили правил
+  - name: Search
+    description: Локальный поиск по исходным документам с указанием фрагментов
   - name: Cards
     description: Карточки и редакции
   - name: Review
@@ -817,6 +819,64 @@ paths:
                 $ref: '#/components/schemas/CatalogRowPage'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/search/status:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Search]
+      operationId: getSearchStatus
+      summary: Получить состояние индекса доступных документов проекта
+      responses:
+        '200':
+          description: Состояние корпуса и локального векторного индекса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchStatus'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/search:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      tags: [Search]
+      operationId: searchDocuments
+      summary: Найти до пяти фрагментов и при необходимости запросить ответ с основаниями
+      description: Чтение без изменения данных. Текст вопроса передаётся в теле запроса. Для cookie обязателен разрешённый Origin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '200':
+          description: Использованный метод поиска, найденные источники и ответ.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResult'
         '401':
           $ref: '#/components/responses/SessionRequired'
         '403':
@@ -2829,6 +2889,9 @@ components:
           minimum: 1
         filename:
           $ref: '#/components/schemas/Name'
+        searchable:
+          type: boolean
+          description: Версия допускается к индексации. Синтетические образцы исключены.
         media_type:
           type: string
           enum:
@@ -3201,6 +3264,96 @@ components:
             type: string
         evidence_id:
           $ref: '#/components/schemas/Id'
+
+    SearchMode:
+      type: string
+      enum: [text, vector, hybrid]
+    SearchStatus:
+      type: object
+      additionalProperties: false
+      required: [index_version, model_version, extension, model_configured, documents, indexed, failed, failed_vectors, chunks, vectors]
+      properties:
+        index_version: {type: string}
+        model_version: {type: string}
+        extension: {type: boolean}
+        model_configured: {type: boolean}
+        documents: {type: integer, minimum: 0}
+        indexed: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        failed_vectors: {type: integer, minimum: 0}
+        chunks: {type: integer, minimum: 0}
+        vectors: {type: integer, minimum: 0}
+    SearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: {type: string, minLength: 1, maxLength: 500}
+        mode:
+          $ref: '#/components/schemas/SearchMode'
+          default: text
+        card_id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        answer: {type: boolean, default: true}
+    SearchItem:
+      type: object
+      additionalProperties: false
+      required: [evidence_id, document_version_id, filename, text, address, execution, figure, score, kind, metadata]
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        filename:
+          $ref: '#/components/schemas/Name'
+        text: {type: string}
+        address:
+          $ref: '#/components/schemas/PdfAddress'
+        execution: {type: [string, 'null']}
+        figure: {type: [string, 'null']}
+        score: {type: number}
+        kind: {type: string}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+    SearchAnswer:
+      type: object
+      additionalProperties: false
+      required: [status, text, evidence_ids]
+      properties:
+        status:
+          type: string
+          enum: [grounded, insufficient, conflict, unavailable]
+        text: {type: string, minLength: 1}
+        evidence_ids:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Id'
+    SearchResult:
+      type: object
+      additionalProperties: false
+      required: [mode, used_mode, warning, index_version, items, answer]
+      properties:
+        mode:
+          $ref: '#/components/schemas/SearchMode'
+        used_mode:
+          $ref: '#/components/schemas/SearchMode'
+        warning: {type: [string, 'null']}
+        index_version: {type: string}
+        items:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/SearchItem'
+        answer:
+          anyOf:
+            - $ref: '#/components/schemas/SearchAnswer'
+            - type: 'null'
 
     Rule:
       type: object

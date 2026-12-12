@@ -15,6 +15,12 @@ services:
 
   backend:
     <<: *api
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
+      MODEL_SOCKET: /run/inference/qwen.sock
+      EMBEDDING_SOCKET: /run/inference/wemm.sock
+    volumes:
+      - ./inference:/run/inference:ro
     restart: unless-stopped
 
   worker:
@@ -22,6 +28,7 @@ services:
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
       MODEL_SOCKET: /run/inference/qwen.sock
+      EMBEDDING_SOCKET: /run/inference/wemm.sock
     volumes:
       - ./inference:/run/inference:ro
     restart: unless-stopped

@@ -99,9 +99,10 @@ def _clause_type(text: str) -> str | None:
     return None
 
 
-def _requirements(words: list[Span], found):
+def requirements(words: list[Span]) -> list[Span]:
     # A paragraph starts at an item number. Indented а), б), в) stay in the
     # same block. A new numbered line at the left margin ends the current item.
+    clauses = []
     numbers = [word for word in words if _ITEM.match(word.text)]
     for item in numbers[:128]:
         unit = item.h
@@ -131,10 +132,8 @@ def _requirements(words: list[Span], found):
                 first = word
             last_y = line[0].cy
         if paragraph and paragraph[0] == item:
-            clause = combine(paragraph, padding=0.13)
-            field = _clause_type(clause.text)
-            if field:
-                found[field].append(clause)
+            clauses.append(combine(paragraph, padding=0.13))
+    return clauses
 
 
 def _threads(words: list[Span]) -> list[Span]:
@@ -184,7 +183,10 @@ def detect(spans: list[Span]) -> dict[str, list[Span]]:
     words = list({(s.text, tuple(s.bbox)): s for s in spans if s.rotation == 0}.values())
     found = defaultdict(list)
     _title(words, found)
-    _requirements(words, found)
+    for clause in requirements(words):
+        field = _clause_type(clause.text)
+        if field:
+            found[field].append(clause)
     if threads := _threads(words):
         found["thread"] = threads
     return dict(found)

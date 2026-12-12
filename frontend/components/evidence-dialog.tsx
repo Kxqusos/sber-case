@@ -17,7 +17,7 @@ export function EvidenceDialog({ id, close }: { id: string; close: () => void })
   return (
     <dialog className="evidence-dialog" aria-label="Источник" ref={ref} onClose={close}>
       <div className="review-between">
-        <h2>{address?.type === "pdf" ? `Чертёж · Лист ${address.page}` : "Источник"}</h2>
+        <h2>{address?.type === "pdf" ? `Источник · Лист ${address.page}` : "Источник"}</h2>
         <button aria-label="Закрыть фрагмент" onClick={() => ref.current?.close()}><Icon name="x" /></button>
       </div>
       {error ? <Failure error={error} retry={retry} /> : !address || !value ?
@@ -25,7 +25,7 @@ export function EvidenceDialog({ id, close }: { id: string; close: () => void })
           <>
             {unavailable ? <p role="alert">Фрагмент недоступен. Откройте оригинал.</p> : (
               <Image unoptimized src={projectPath + "/evidence/" + encodeURIComponent(id) + "/image"}
-                width={1200} height={600} alt="Увеличенный фрагмент чертежа" onError={() => setUnavailable(true)} />
+                width={1200} height={600} alt="Увеличенный фрагмент документа" onError={() => setUnavailable(true)} />
             )}
             <div className="review-between">
               <small>{[value.figure && "Рис. " + value.figure, value.execution && "Исполнение " + value.execution].filter(Boolean).join(" · ")}</small>

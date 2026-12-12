@@ -7,7 +7,7 @@ import time
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import drawing, review_worker
+from app import drawing, retrieval, review_worker
 from app.db import engine, storage
 from app.pdf import InvalidDocument, render_preview
 
@@ -83,7 +83,7 @@ def run_once() -> bool:
 def main():
     while True:
         try:
-            if not run_once():
+            if not run_once() and not retrieval.run_once():
                 time.sleep(0.5)
         except (SQLAlchemyError, OSError):
             logging.getLogger(__name__).error("Worker dependency unavailable. Retrying.")

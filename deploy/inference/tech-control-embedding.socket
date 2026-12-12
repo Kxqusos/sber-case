@@ -1,0 +1,14 @@
+[Unit]
+Description=Private WeMM socket for search and indexing
+
+[Socket]
+ListenStream=/opt/tech-control/inference/wemm.sock
+# UID of service in backend/Dockerfile. No account is needed on the VM.
+ExecStartPost=/usr/bin/chown 10001 /opt/tech-control/inference/wemm.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=6
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

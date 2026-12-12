@@ -11,7 +11,11 @@ from app.http import USER, Access, Limit, Problem, command, missing, paginate, u
 from app.pdf import MAX_BYTES
 
 router = APIRouter()
-SOURCES = """SELECT d.*, j.id AS job_id, j.status, j.attempt, j.error, j.updated_at
+SOURCES = """SELECT d.*, j.id AS job_id, j.status, j.attempt, j.error, j.updated_at,
+    j.status='succeeded' AND NOT EXISTS (
+        SELECT FROM cards c WHERE c.project_id=d.project_id
+        AND c.drawing_version_id=d.version_id AND c.sample
+    ) AS searchable
     FROM documents d JOIN jobs j USING (project_id, version_id)
     WHERE d.project_id=:project"""
 
@@ -20,9 +24,10 @@ def version(row):
     return {
         "id": row["version_id"],
         "document_id": row["id"],
-        "kind": "drawing",
+        "kind": row["kind"],
         "revision": 1,
         "media_type": "application/pdf",
+        "searchable": row["searchable"],
         "created_at": utc(row["created_at"]),
         "updated_at": utc(row["updated_at"]),
         "as_of": None,
@@ -45,7 +50,7 @@ def document(row):
     return {
         "id": row["id"],
         "name": row["filename"],
-        "kind": "drawing",
+        "kind": row["kind"],
         "current_version_id": row["version_id"] if row["status"] == "succeeded" else None,
         "latest_version": version(row),
         "updated_at": utc(row["updated_at"]),

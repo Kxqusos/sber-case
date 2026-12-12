@@ -2,20 +2,39 @@
 
 import { useCallback, useState } from "react";
 import { Inventory } from "@/components/inventory";
+import { RuleCatalogue } from "@/components/rules";
+import { DocumentSearch } from "@/components/document-search";
 import "@/styles/sources.css";
-import { contentUrl, listDocuments } from "@/lib/api";
+import { contentUrl, listDocuments, type Schema } from "@/lib/api";
 import { useRequest } from "@/components/requests";
-import { dateTime, Failure, fileInfo, NewCardLink, Pager, Tile } from "@/components/ui";
+import { dateTime, Failure, fileInfo, Icon, NewCardLink, Pager, Tile } from "@/components/ui";
 import { useWorkspace } from "@/components/workspace";
 
 const statusNames = {
   queued: "В очереди", running: "Обработка", retry_wait: "Ожидает повтора",
   succeeded: "Загружен", failed: "Ошибка", cancelled: "Отменён",
 };
+const tabs = [
+  ["documents", "Документы"],
+  ["stock", "Склад инструмента"],
+  ["rules", "Правила проверки"],
+  ["search", "Поиск по документам"],
+] as const;
+type SourceTab = typeof tabs[number][0];
+type FileVersion = Schema["DocumentVersion"];
 
 export default function Sources() {
   const { project } = useWorkspace();
-  const [inventory, setInventory] = useState(false);
+  const [tab, setTab] = useState<SourceTab>("documents");
+  const [document, setDocument] = useState<FileVersion>();
+  const back = () => setTab("documents");
+  if (tab === "rules") return (
+    <>
+      <button className="back" onClick={back}><Icon name="sources-back" />Все источники</button>
+      <h1 className="rules-title">Правила проверки</h1>
+      <RuleCatalogue back={back} />
+    </>
+  );
   return (
     <>
       <div className="page-title">
@@ -23,15 +42,19 @@ export default function Sources() {
         <NewCardLink />
       </div>
       <nav className="sources-tabs" aria-label="Виды источников">
-        <button aria-current={!inventory ? "page" : undefined} onClick={() => setInventory(false)}>Чертежи</button>
-        <button aria-current={inventory ? "page" : undefined} onClick={() => setInventory(true)}>Склад инструмента</button>
+        {tabs.map(([id, label]) => (
+          <button key={id} aria-current={tab === id ? "page" : undefined}
+            onClick={() => { setTab(id); setDocument(undefined); }}>{label}</button>
+        ))}
       </nav>
-      {inventory ? <Inventory /> : <Documents />}
+      {tab === "documents" && <Documents search={(file) => { setDocument(file); setTab("search"); }} />}
+      {tab === "stock" && <Inventory />}
+      {tab === "search" && <DocumentSearch key={document?.id} document={document} />}
     </>
   );
 }
 
-function Documents() {
+function Documents({ search }: { search: (file: FileVersion) => void }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const load = useCallback(() => listDocuments(cursors.at(-1)), [cursors]);
   const { value, error, retry } = useRequest(load);
@@ -54,16 +77,19 @@ function Documents() {
                 <Tile />
                 <span>
                   <strong>{file.filename}</strong>
-                  <small>{fileInfo(file.size_bytes, file.pages)}</small>
+                  <small>{file.kind === "equipment" ? "Оборудование" : file.kind === "drawing" ? "Чертёж" : "Склад"}　·　{fileInfo(file.size_bytes, file.pages)}</small>
                 </span>
               </span>
               <span className={`badge ${file.status}`}>{statusNames[file.status]}</span>
               <time dateTime={file.updated_at}>{dateTime(file.updated_at)} МСК</time>
-              {file.status === "succeeded" && (
+              {file.status === "succeeded" && <span className="source-actions">
+                {file.media_type === "application/pdf" && file.searchable !== false && (
+                  <button className="link" onClick={() => search(file)}>Найти в документе</button>
+                )}
                 <a className="link" target="_blank" rel="noopener noreferrer" href={contentUrl(file.id)}>
                   {file.media_type === "application/pdf" ? "Скачать PDF" : "Скачать XLSX"}
                 </a>
-              )}
+              </span>}
             </div>
           ))}
           <Pager cursors={cursors} change={setCursors} next={value.next_cursor}>

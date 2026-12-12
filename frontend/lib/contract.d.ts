@@ -404,6 +404,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/search/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** Получить состояние индекса доступных документов проекта */
+        get: operations["getSearchStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Найти до пяти фрагментов и при необходимости запросить ответ с основаниями
+         * @description Чтение без изменения данных. Текст вопроса передаётся в теле запроса. Для cookie обязателен разрешённый Origin.
+         */
+        post: operations["searchDocuments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/rulesets": {
         parameters: {
             query?: never;
@@ -996,6 +1039,8 @@ export interface components {
             kind: components["schemas"]["DocumentKind"];
             revision: number;
             filename: components["schemas"]["Name"];
+            /** @description Версия допускается к индексации. Синтетические образцы исключены. */
+            searchable?: boolean;
             /** @enum {string} */
             media_type: "application/pdf" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
             size_bytes: number;
@@ -1130,6 +1175,58 @@ export interface components {
                 [key: string]: string;
             };
             evidence_id: components["schemas"]["Id"];
+        };
+        /** @enum {string} */
+        SearchMode: "text" | "vector" | "hybrid";
+        SearchStatus: {
+            index_version: string;
+            model_version: string;
+            extension: boolean;
+            model_configured: boolean;
+            documents: number;
+            indexed: number;
+            failed: number;
+            failed_vectors: number;
+            chunks: number;
+            vectors: number;
+        };
+        SearchRequest: {
+            query: string;
+            /** @default text */
+            mode: components["schemas"]["SearchMode"];
+            card_id?: components["schemas"]["Id"];
+            document_version_id?: components["schemas"]["Id"];
+            execution?: components["schemas"]["Execution"];
+            /** @default true */
+            answer: boolean;
+        };
+        SearchItem: {
+            evidence_id: components["schemas"]["Id"];
+            document_version_id: components["schemas"]["Id"];
+            filename: components["schemas"]["Name"];
+            text: string;
+            address: components["schemas"]["PdfAddress"];
+            execution: string | null;
+            figure: string | null;
+            score: number;
+            kind: string;
+            metadata: {
+                [key: string]: string;
+            };
+        };
+        SearchAnswer: {
+            /** @enum {string} */
+            status: "grounded" | "insufficient" | "conflict" | "unavailable";
+            text: string;
+            evidence_ids: components["schemas"]["Id"][];
+        };
+        SearchResult: {
+            mode: components["schemas"]["SearchMode"];
+            used_mode: components["schemas"]["SearchMode"];
+            warning: string | null;
+            index_version: string;
+            items: components["schemas"]["SearchItem"][];
+            answer: components["schemas"]["SearchAnswer"] | null;
         };
         Rule: {
             code: string;
@@ -2609,6 +2706,66 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSearchStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние корпуса и локального векторного индекса. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchStatus"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    searchDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Использованный метод поиска, найденные источники и ответ. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResult"];
+                };
+            };
             401: components["responses"]["SessionRequired"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

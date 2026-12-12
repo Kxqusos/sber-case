@@ -1,0 +1,499 @@
+{
+  "split": "check",
+  "top": 5,
+  "neighbours": 12,
+  "rrf_k": 60,
+  "index": {
+    "documents": 5,
+    "indexed": 5,
+    "failed": 0,
+    "chunks": 439,
+    "vectors": 439,
+    "failed_vectors": 0,
+    "index_version": "pdf-2",
+    "model_version": "wemm-omni-0.9b@ebd81b29209c/q6k+mmproj/b13209/last-1024-rgb-v1",
+    "extension": true,
+    "model_configured": true
+  },
+  "corpus_sha256": "c0fe328c8905c417961ce632cd6c93395d6f5c8be414eeed62b2d25dc6039965",
+  "summary": {
+    "text": {
+      "hits": 10,
+      "total": 11,
+      "hit_ids": [
+        "E01",
+        "E02",
+        "E03",
+        "E04",
+        "E05",
+        "E06",
+        "E07",
+        "E08",
+        "E09",
+        "E11"
+      ],
+      "unavailable_ids": []
+    },
+    "vector": {
+      "hits": 5,
+      "total": 11,
+      "hit_ids": [
+        "E02",
+        "E05",
+        "E07",
+        "E09",
+        "E11"
+      ],
+      "unavailable_ids": []
+    },
+    "hybrid": {
+      "hits": 11,
+      "total": 11,
+      "hit_ids": [
+        "E01",
+        "E02",
+        "E03",
+        "E04",
+        "E05",
+        "E06",
+        "E07",
+        "E08",
+        "E09",
+        "E10",
+        "E11"
+      ],
+      "unavailable_ids": []
+    }
+  },
+  "results": [
+    {
+      "id": "E01",
+      "text": {
+        "ms": 12.8,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-03": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 127.5,
+        "used_mode": "vector",
+        "status": "miss",
+        "ranks": {
+          "Вал 2/таблица исполнений/-03": [
+            null
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 126.1,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-03": [
+            3
+          ]
+        }
+      }
+    },
+    {
+      "id": "E02",
+      "text": {
+        "ms": 14.1,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-02": [
+            2
+          ],
+          "Вал 2/таблица исполнений/-03": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 133.6,
+        "used_mode": "vector",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-02": [
+            2
+          ],
+          "Вал 2/таблица исполнений/-03": [
+            4
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 130.0,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-02": [
+            2
+          ],
+          "Вал 2/таблица исполнений/-03": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E03",
+      "text": {
+        "ms": 12.0,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-01": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 119.8,
+        "used_mode": "vector",
+        "status": "miss",
+        "ranks": {
+          "Вал 2/таблица исполнений/-01": [
+            null
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 111.1,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/таблица исполнений/-01": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "id": "E04",
+      "text": {
+        "ms": 7.0,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/требования/2": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 110.2,
+        "used_mode": "vector",
+        "status": "miss",
+        "ranks": {
+          "Вал 2/требования/2": [
+            null
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 108.9,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Вал 2/требования/2": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E05",
+      "text": {
+        "ms": 13.1,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Корпус 1/требования/9б": [
+            2
+          ]
+        }
+      },
+      "vector": {
+        "ms": 124.6,
+        "used_mode": "vector",
+        "status": "hit",
+        "ranks": {
+          "Корпус 1/требования/9б": [
+            2
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 127.8,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Корпус 1/требования/9б": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E06",
+      "text": {
+        "ms": 6.2,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Корпус 2/требования/9б": [
+            1
+          ],
+          "Корпус 2/требования/10": [
+            2
+          ]
+        }
+      },
+      "vector": {
+        "ms": 120.9,
+        "used_mode": "vector",
+        "status": "miss",
+        "ranks": {
+          "Корпус 2/требования/9б": [
+            null
+          ],
+          "Корпус 2/требования/10": [
+            null
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 207.0,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Корпус 2/требования/9б": [
+            1
+          ],
+          "Корпус 2/требования/10": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "id": "E07",
+      "text": {
+        "ms": 24.4,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Корпус 2/основная надпись": [
+            2
+          ],
+          "Корпус 2/требования/1": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 119.1,
+        "used_mode": "vector",
+        "status": "hit",
+        "ranks": {
+          "Корпус 2/основная надпись": [
+            5
+          ],
+          "Корпус 2/требования/1": [
+            2
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 121.5,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Корпус 2/основная надпись": [
+            2
+          ],
+          "Корпус 2/требования/1": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E08",
+      "text": {
+        "ms": 9.3,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Корпус 1/требования/3": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 129.1,
+        "used_mode": "vector",
+        "status": "miss",
+        "ranks": {
+          "Корпус 1/требования/3": [
+            null
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 118.9,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Корпус 1/требования/3": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E09",
+      "text": {
+        "ms": 13.0,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Оборудование/стр.11/табл.5/52": [
+            2
+          ],
+          "Оборудование/стр.11/табл.5/53": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 131.0,
+        "used_mode": "vector",
+        "status": "hit",
+        "ranks": {
+          "Оборудование/стр.11/табл.5/52": [
+            2
+          ],
+          "Оборудование/стр.11/табл.5/53": [
+            1
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 129.9,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Оборудование/стр.11/табл.5/52": [
+            2
+          ],
+          "Оборудование/стр.11/табл.5/53": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E10",
+      "text": {
+        "ms": 12.5,
+        "used_mode": "text",
+        "status": "miss",
+        "ranks": {
+          "Корпус 2/основная надпись": [
+            1
+          ],
+          "Оборудование/стр.3/масса отливок": [
+            null
+          ]
+        }
+      },
+      "vector": {
+        "ms": 120.3,
+        "used_mode": "vector",
+        "status": "miss",
+        "ranks": {
+          "Корпус 2/основная надпись": [
+            null
+          ],
+          "Оборудование/стр.3/масса отливок": [
+            1
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 119.2,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Корпус 2/основная надпись": [
+            1
+          ],
+          "Оборудование/стр.3/масса отливок": [
+            3
+          ]
+        }
+      }
+    },
+    {
+      "id": "E11",
+      "text": {
+        "ms": 9.7,
+        "used_mode": "text",
+        "status": "hit",
+        "ranks": {
+          "Оборудование/стр.7/табл.5/9": [
+            1
+          ]
+        }
+      },
+      "vector": {
+        "ms": 102.8,
+        "used_mode": "vector",
+        "status": "hit",
+        "ranks": {
+          "Оборудование/стр.7/табл.5/9": [
+            5
+          ]
+        }
+      },
+      "hybrid": {
+        "ms": 117.8,
+        "used_mode": "hybrid",
+        "status": "hit",
+        "ranks": {
+          "Оборудование/стр.7/табл.5/9": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "E12",
+      "text": {
+        "ms": 11.6,
+        "used_mode": "text",
+        "status": "no_expected_source",
+        "returned": 5
+      },
+      "vector": {
+        "ms": 165.5,
+        "used_mode": "vector",
+        "status": "no_expected_source",
+        "returned": 5
+      },
+      "hybrid": {
+        "ms": 128.8,
+        "used_mode": "hybrid",
+        "status": "no_expected_source",
+        "returned": 5
+      }
+    }
+  ]
+}

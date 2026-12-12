@@ -18,3 +18,13 @@
   .inventory td:first-child, .inventory td:last-child { width: 24%; font-size: 12px; }
   .sources-tabs button { padding-inline: 5px; font-size: 13px; }
 }
+.source-actions { display: flex; align-items: center; gap: 16px; justify-self: end; }
+.source-actions .link { font-size: 13px; }
+@media (min-width: 941px) {
+  .document { grid-template-columns: minmax(0, 1fr) 125px 165px 250px; }
+}
+@media (max-width: 680px) {
+  .source-actions { grid-column: 1 / -1; flex-wrap: wrap; justify-self: start; }
+  .document time { grid-column: 1 / -1; }
+  .sources-tabs { gap: 2px 6px; }
+}

@@ -49,6 +49,7 @@ export function getReviewJob(id: string, signal?: AbortSignal) {
 
 export type ReviewCommand =
   | { path: "extractions"; body: Schema["ExtractionRequest"] }
+  | { path: "checks"; body: Schema["CheckRequest"] }
   | { path: "decisions"; body: Schema["DecisionBatch"] }
   | { path: "manual-review"; body?: never };
 
@@ -77,6 +78,7 @@ const names: Record<string, string> = {
   diameter: "Размер ØД", coating: "Покрытие поверхности Л", nitriding: "Азотирование",
   substitutes: "Материалы-заменители", casting_accuracy: "Точность отливки",
   prohibited_defects: "Запрет дефектов", allowed_defects: "Допустимые дефекты",
+  execution: "Исполнение", ruleset: "Выпуск",
 };
 const longFields = new Set(["nitriding", "substitutes", "casting_accuracy", "prohibited_defects", "allowed_defects"]);
 const units: Record<string, string> = { length: "mm", contact_patch: "%", mass: "kg" };

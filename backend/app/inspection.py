@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from app import evidence, vision
+from app import evidence, rules, vision
 from app.decisions import FIELDS, UNITS, ensure_fields, same, validate_value
 from app.http import utc
 
@@ -153,8 +153,8 @@ def merge(db, row, regions, readings):
     return {"fields": fields, "findings": findings}
 
 
-def check(row, fields, findings):
-    """Recheck confirmed decisions. Always report that no approved standards profile is loaded."""
+def check(row, fields, findings, *, db):
+    """Keep engineering decisions separate from training checks and release authority."""
     stamp = utc(datetime.now(UTC))
     confirmed = {f["field"] for f in fields if f["confirmed"]}
     for issue in findings:
@@ -176,16 +176,7 @@ def check(row, fields, findings):
                 else "Проверьте значение и его основание.",
             }
         )
-    results.append(
-        {
-            "field": "ruleset",
-            "code": "rules_unavailable",
-            "basis": "standard",
-            "status": "unavailable",
-            "evidence_ids": [],
-            "message": "Утверждённый профиль стандартов недоступен.",
-        }
-    )
+    results.extend(rules.evaluate(row, fields, rules.sources(db, row, fields)))
     model = next(
         (
             f["proposed"]["model_version"]
@@ -200,7 +191,7 @@ def check(row, fields, findings):
         "version": row["version"] + 1,
         "input_version": row["input_version"],
         "updated_at": stamp,
-        "ruleset_id": None,
+        "ruleset_id": rules.RULESET_ID,
         "catalog_snapshot_id": row["catalog_snapshot_id"],
         "status": "unavailable",
         "results": results,

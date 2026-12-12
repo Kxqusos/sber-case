@@ -85,7 +85,7 @@ def complete_card(db, row, job, error, readings, report):
         if not error:
             if kind == "extract":
                 changes.update(inspection.merge(db, row, job["regions"], readings))
-            run = inspection.check(row, changes["fields"], changes["findings"])
+            run = inspection.check(row, changes["fields"], changes["findings"], db=db)
             changes["check_run_id"] = run["id"]
             result["check_run_id"] = run["id"]
         links = [

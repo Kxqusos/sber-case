@@ -10,7 +10,10 @@ import { dateTime, Failure, Icon, numberOf, plural } from "./ui";
 import { useWorkspace } from "./workspace";
 import "@/styles/report.css";
 
-type Props = { card: Card; etag: string; reload: () => void; onBack: () => void; onHistory?: () => void };
+type Props = {
+  card: Card; etag: string; reload: () => void; onBack: () => void;
+  onHistory?: () => void; onChecks: () => void;
+};
 type Report = Schema["Report"];
 
 function ReportIcon({ name, size }: { name: string; size: number }) {
@@ -104,7 +107,7 @@ function StockSource({ cardId, search, row }: { cardId: string; search: Schema["
 }
 
 /** Preview current values separately from immutable, previously generated files. */
-export function ReportPanel({ card, etag, reload, onBack, onHistory }: Props) {
+export function ReportPanel({ card, etag, reload, onBack, onHistory, onChecks }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const key = useCommandKey();
@@ -148,7 +151,8 @@ export function ReportPanel({ card, etag, reload, onBack, onHistory }: Props) {
         <div className="report-warning">
           <Icon name="circle-alert" />
           <div><strong>Доступен черновик PDF</strong>
-            <p>Профиль стандартов не утверждён. В учебном проекте выпуск листа заблокирован.</p>
+            <p>Учебная проверка не подтверждает соответствие ГОСТ. Выпуск листа заблокирован.</p>
+            <button type="button" className="link" onClick={onChecks}>Результаты проверки правил</button>
           </div>
         </div>
         <div>
