@@ -3,11 +3,9 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Path, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import Connection, text
 
-from app.db import storage
 from app.documents import get_source
 from app.http import CATALOG, USER, Access, Limit, Problem, command, missing, paginate, utc
 
@@ -25,6 +23,7 @@ class InputField(BaseModel):
     raw_value: str | None = Field(max_length=4000, pattern="^[^\\x00]*$")
     unit: Label | None = None
     scope: Label | None = None
+    evidence_ids: list[Label] | None = Field(default=None, min_length=1, max_length=24)
 
 
 class Draft(BaseModel):
@@ -45,6 +44,8 @@ class Patch(BaseModel):
     name: Label | None = None
     execution: Label | None = None
     figure: Label | None = None
+    tool_request: dict | None = None
+    fields: list[InputField] | None = Field(default=None, max_length=100)
 
 
 def summary(row):
@@ -66,7 +67,7 @@ def summary(row):
                 "open_findings",
             )
         },
-        "latest_job": None,
+        "latest_job": row["latest_job"],
         "updated_at": utc(row["updated_at"]),
     }
 
@@ -79,13 +80,35 @@ def detail(row):
         catalog_snapshot_id=row["catalog_snapshot_id"],
         ruleset_id="demo-rules" if checked else None,
         fields=row["fields"],
-        findings=[],
-        tool_request=None,
-        selected_tool=None,
-        check_run_id=f"check-{row['id']}" if checked else None,
+        findings=list(row["findings"]),
+        tool_request=row["tool_request"],
+        selected_tool=row["selected_tool"],
+        check_run_id=f"check-{row['id']}" if checked else row["check_run_id"],
         blockers=[] if checked else ["not_checked"],
-        available_actions=["edit"] if row["stage"] == "draft" and not row["sample"] else [],
+        available_actions=[],
     )
+    if not row["sample"]:
+        actions = card["available_actions"]
+        actions.append("history")
+        if row["stage"] == "processing":
+            actions.append("manual_review")
+        elif row["stage"] in ("review", "draft") and not active(row):
+            actions.extend(["edit", "extract", "manual_review", "export_draft"])
+            if row["stage"] == "review":
+                actions.extend(["decide", "check"])
+                if row["catalog_snapshot_id"]:
+                    actions.append("search_tool")
+        if row["stage"] in ("review", "processing"):
+            blockers = ["rules_unavailable"]
+            if row["open_findings"]:
+                blockers.append("open_findings")
+            if not row["fields"] or any(not f["confirmed"] for f in row["fields"]):
+                blockers.append("unconfirmed_fields")
+            if not row["selected_tool"]:
+                blockers.append("tool_selection_required")
+            if active(row):
+                blockers.append("job_pending")
+            card["blockers"] = blockers
     if row["sample"]:
         for field in ("material", "length", "mass")[: row["open_findings"]]:
             card["findings"].append(
@@ -115,19 +138,70 @@ def etag(row):
     return f'"{row["id"]}-v{row["version"]}"'
 
 
-def snapshot(db: Connection, row):
+def snapshot(
+    db: Connection, row, event_type="created", *, event=None, system=False, check_run=None
+):
     data = detail(row)
+    actor = None if system else USER["id"]
+    metadata = {"event_type": event_type, "actor_id": actor, "evidence_ids": [], **(event or {})}
     db.execute(
-        text("""INSERT INTO card_versions(project_id,card_id,version,snapshot)
-        VALUES (:project,:card,:version,:snapshot)"""),
+        text("""INSERT INTO card_versions(project_id,card_id,version,snapshot,event,check_run)
+        VALUES (:project,:card,:version,:snapshot,:event,:run)"""),
         {
             "project": row["project_id"],
             "card": row["id"],
             "version": row["version"],
             "snapshot": json.dumps(data),
+            "event": json.dumps(metadata),
+            "run": json.dumps(check_run) if check_run else None,
         },
     )
     return data
+
+
+def active(row):
+    return (row["latest_job"] or {}).get("status") in ("queued", "running", "retry_wait")
+
+
+def require_edit(row, request: Request, *, manual=False):
+    if row["author_id"] != USER["id"]:
+        raise Problem(403, "forbidden", "Вы не можете изменить эту карточку.")
+    expected = request.headers.get("if-match")
+    if not expected:
+        raise Problem(428, "precondition_required", "Передайте метку актуальной версии.")
+    if expected != etag(row):
+        raise Problem(412, "version_conflict", "Карточка изменилась. Сравните изменения.")
+    if row["sample"] or row["stage"] not in ("draft", "review", "processing"):
+        raise Problem(409, "invalid_stage", "Доступен только просмотр.")
+    if active(row) and not (manual and row["latest_job"]["type"] == "extract"):
+        raise Problem(409, "job_pending", "Дождитесь завершения задания.")
+
+
+def save_version(
+    db, row, changes, event_type, *, inputs=False, event=None, system=False, check_run=None
+):
+    """Update a locked current row and append its immutable representation together."""
+    state = {**row, **changes}
+    for key in ("fields", "latest_job", "findings", "selected_tool", "tool_request"):
+        if state[key] is not None:
+            state[key] = json.dumps(state[key])
+    state["delta"] = int(inputs)
+    state["count"] = sum(f["state"] == "open" for f in changes.get("findings", row["findings"]))
+    updated = (
+        db.execute(
+            text("""UPDATE cards SET
+        stage=:stage, name=:name, execution=:execution, figure=:figure,
+        latest_job=:latest_job, fields=:fields, findings=:findings, open_findings=:count,
+        selected_tool=:selected_tool, tool_request=:tool_request, check_run_id=:check_run_id,
+        version=version+1,input_version=input_version+:delta,updated_at=clock_timestamp()
+        WHERE project_id=:project_id AND id=:id AND version=:version RETURNING *"""),
+            state,
+        )
+        .mappings()
+        .one()
+    )
+    snapshot(db, updated, event_type, event=event, system=system, check_run=check_run)
+    return updated
 
 
 @router.get("/cards", operation_id="listCards")
@@ -158,6 +232,40 @@ def cards(
     return paginate(db, query, params, limit, cursor, summary)
 
 
+def merge_inputs(db, row, fields, patch):
+    from app.evidence import get_linked
+
+    entries = {(f["field"], f.get("scope")): f for f in fields}
+    seen = set()
+    changed = set()
+    for raw in patch:
+        key = raw["field"], raw.get("scope")
+        if key in seen:
+            raise Problem(422, "invalid_field", "Поле в одной области указано несколько раз.")
+        seen.add(key)
+        if raw.get("evidence_ids"):
+            get_linked(db, row, raw["evidence_ids"])
+        previous = entries.get(key, {})
+        original = {
+            k: previous[k]
+            for k in ("field", "raw_value", "scope", "unit", "evidence_ids")
+            if k in previous
+        }
+        current = original | raw
+        if current == original:
+            continue
+        if not current.get("evidence_ids"):
+            current.pop("evidence_ids", None)
+        for k in ("proposed", "reading_status"):
+            if k in previous:
+                current[k] = previous[k]
+        entries[key] = {**current, "confirmed": False}
+        changed.add(key[0])
+    if len(entries) > 100:
+        raise Problem(422, "invalid_field", "Превышено допустимое число полей.")
+    return list(entries.values()), changed
+
+
 @router.post("/cards", operation_id="createCard", status_code=201)
 def create(project_id: str, db: Access, request: Request, draft: Draft):
     get_source(db, project_id, draft.drawing_version_id)
@@ -165,11 +273,12 @@ def create(project_id: str, db: Access, request: Request, draft: Draft):
         raise missing()
 
     def execute():
-        fields = [
-            dict(item.model_dump(exclude_unset=True), confirmed=False) for item in draft.fields
-        ]
-        if len({(i.field, i.scope) for i in draft.fields}) != len(fields):
-            raise Problem(422, "invalid_field", "Поле в одной области указано несколько раз.")
+        fields = merge_inputs(
+            db,
+            {**draft.model_dump(), "project_id": project_id},
+            [],
+            [item.model_dump(exclude_unset=True) for item in draft.fields],
+        )[0]
         number = db.scalar(text("SELECT nextval('series_number')"))
         params = {
             **draft.model_dump(),
@@ -200,9 +309,11 @@ def create(project_id: str, db: Access, request: Request, draft: Draft):
 
 
 def get_row(db: Connection, project: str, id: str, *, lock=False):
-    query = "SELECT * FROM cards WHERE project_id=:project AND id=:id"
+    query = """SELECT c.*,d.sha256 AS drawing_sha256 FROM cards c
+           JOIN documents d ON c.project_id=d.project_id AND c.drawing_version_id=d.version_id
+           WHERE c.project_id=:project AND c.id=:id"""
     if lock:
-        query += " FOR UPDATE"
+        query += " FOR UPDATE OF c"
     row = db.execute(text(query), {"project": project, "id": id}).mappings().first()
     if not row:
         raise missing()
@@ -231,42 +342,63 @@ def historical_card(project_id: str, card_id: str, version: Annotated[int, Path(
 @router.patch("/cards/{card_id}", operation_id="updateCard")
 def change(project_id: str, card_id: str, db: Access, request: Request, patch: Patch):
     changes = patch.model_dump(exclude_unset=True)
-    if not changes or None in changes.values():
+    if not changes or any(v is None and k != "tool_request" for k, v in changes.items()):
         raise Problem(422, "invalid_field", "Укажите изменённые значения карточки.")
     current = get_row(db, project_id, card_id, lock=True)
-    if current["author_id"] != USER["id"]:
-        raise Problem(403, "forbidden", "Вы не можете изменить эту карточку.")
 
     def execute():
-        expected = request.headers.get("if-match")
-        if not expected:
-            raise Problem(428, "precondition_required", "Передайте метку актуальной версии.")
-        if expected != etag(current):
-            raise Problem(412, "version_conflict", "Карточка изменилась. Сравните изменения.")
-        if current["sample"] or current["stage"] != "draft":
-            raise Problem(409, "invalid_stage", "Доступен только просмотр.")
-        new = {**current, **changes}
-        affects_input = any(new[k] != current[k] for k in ("execution", "figure"))
-        row = (
-            db.execute(
-                text("""UPDATE cards SET name=:name,execution=:execution,
-            figure=:figure,version=version+1,input_version=input_version+:delta,updated_at=now()
-            WHERE project_id=:project_id AND id=:id RETURNING *"""),
-                {**new, "delta": int(affects_input)},
+        require_edit(current, request)
+        modified = changes.copy()
+        inputs = any(modified.get(k, current[k]) != current[k] for k in ("execution", "figure"))
+        if "tool_request" in modified:
+            from app.inventory import validate_request
+
+            if len(modified) > 1:
+                raise Problem(422, "invalid_field", "Сохраните заявку отдельно от реквизитов.")
+            tool = validate_request(db, current, modified["tool_request"])
+            inputs = tool != current["tool_request"]
+            modified["tool_request"] = tool
+            if inputs:
+                modified.update(selected_tool=None, check_run_id=None)
+        elif inputs:
+            # Raw draft values survive. Proposals and approvals refer to the former figure.
+            modified.update(
+                fields=[
+                    {
+                        **{k: f[k] for k in ("field", "raw_value", "scope", "unit") if k in f},
+                        "confirmed": False,
+                    }
+                    for f in current["fields"]
+                ],
+                tool_request=None,
+                selected_tool=None,
+                check_run_id=None,
+                findings=[],
+                latest_job=None,
             )
-            .mappings()
-            .one()
-        )
-        return 200, snapshot(db, row), {"ETag": etag(row)}
+        if "fields" in changes:
+            from app.inspection import compare
+
+            previous = modified.get("fields") if inputs else current["fields"]
+            state = {**current, **modified}
+            merged, touched = merge_inputs(db, state, previous, changes["fields"])
+            modified["fields"] = merged
+            if touched:
+                inputs = True
+                issues = [f for f in state["findings"] if f["field"] not in touched]
+                for field in merged:
+                    prop = field.get("proposed")
+                    if prop and field["field"] in touched:
+                        reading = {**prop, "field": field["field"]}
+                        issue = compare(
+                            field, reading, prop["evidence_ids"], current["version"] + 1
+                        )
+                        if issue:
+                            issues.append(issue)
+                modified.update(check_run_id=None, findings=issues)
+                if "thread" in touched:
+                    modified.update(selected_tool=None, tool_request=None)
+        updated = save_version(db, current, modified, "updated", inputs=inputs)
+        return 200, detail(updated), {"ETag": etag(updated)}
 
     return command(db, request, changes, execute)
-
-
-@router.get("/cards/{card_id}/reports/{id}/content", operation_id="downloadReport")
-def sample_report(project_id: str, card_id: str, id: str, db: Access):
-    row = get_row(db, project_id, card_id)
-    if not row["sample"] or row["stage"] != "issued" or id != "demo-report":
-        raise missing()
-    return FileResponse(
-        storage / f"{card_id}-report.pdf", media_type="application/pdf", filename="demo-report.pdf"
-    )

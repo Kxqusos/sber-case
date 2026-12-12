@@ -1,0 +1,85 @@
+import { useCallback, useState } from "react";
+import { dateTime, Failure, Pager, Status } from "./ui";
+import { useRequest } from "./requests";
+import { useWorkspace } from "./workspace";
+import { EvidenceDialog } from "./evidence-dialog";
+import type { Card } from "@/lib/api";
+import { fieldName, formatValue, getHistory, getVersion, type Decision } from "@/lib/review";
+
+const titles: Record<string, string> = {
+  created: "Создан черновик", updated: "Изменены данные карточки",
+  extraction_started: "Запущено распознавание", extraction_completed: "Подготовлены предложения",
+  extraction_failed: "Распознавание не удалось", manual_review: "Открыта ручная проверка",
+  decisions: "Сохранено решение", check_started: "Запущена сверка", check_completed: "Сверка выполнена",
+  check_failed: "Сверка не завершена", tool_selected: "Выбран инструмент",
+  report_started: "Начата подготовка листа", report_completed: "Подготовлен черновик листа",
+  report_failed: "Лист не сформирован",
+};
+
+function decisionText(item: Decision) {
+  if (item.action === "request_clarification") return item.question;
+  if (item.action === "dismiss" || item.action === "reopen") return item.reason;
+  const label = item.action === "correct" ? "Исправлено" : "Подтверждено";
+  return `${label} · ${fieldName(item.field)} · ${formatValue(item.value, item.unit)}${item.reason ? " · " + item.reason : ""}`;
+}
+
+function Snapshot({ id, version }: { id: string; version: number }) {
+  const load = useCallback(() => getVersion(id, version), [id, version]);
+  const { value, error, retry } = useRequest(load);
+  if (error) return <Failure error={error} retry={retry} />;
+  if (!value) return <small role="status">Загружаем версию…</small>;
+  return (
+    <div className="review-snapshot">
+      <Status stage={value.stage} />
+      <strong>{value.name} · Исполнение {value.execution} · Рис. {value.figure}</strong>
+      {value.fields.map((field) => (
+        <div key={field.field + (field.scope ?? "")}>
+          {fieldName(field.field)} · {formatValue(field.raw_value, field.unit)}
+          {field.accepted && <> → {formatValue(field.accepted.value, field.accepted.unit)}</>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Browse immutable versions without replacing the live editing context. */
+export function ReviewHistory({ card }: { card: Card }) {
+  const { user } = useWorkspace();
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [open, setOpen] = useState<number>();
+  const [source, setSource] = useState<string>();
+  const load = useCallback(() => getHistory(card.id, cursors.at(-1)), [card, cursors]);
+  const { value, error, retry } = useRequest(load);
+  return (
+    <section className="panel review-history">
+      <h2>История проверки</h2>
+      {error ? <Failure error={error} retry={retry} /> : !value ? <p className="notice" role="status">Загружаем историю…</p> : (
+        <>
+          {!value.items.length && <p className="notice">Пока нет записей.</p>}
+          {value.items.map((entry) => (
+            <article key={entry.id}>
+              <time dateTime={entry.occurred_at}>{dateTime(entry.occurred_at)} МСК</time>
+              <div>
+                <h3>{titles[entry.event_type] ?? "Изменение проверки"}</h3>
+                <small>{entry.actor_id === null ? "Система" : entry.actor_id === user.id ? user.display_name : entry.actor_id}</small>
+                {entry.reason && <p>{entry.reason}</p>}
+                {entry.decisions?.map((decision, i) => <p key={i}>{decisionText(decision)}</p>)}
+                {!!entry.evidence_ids?.length && <div className="history-links">
+                  {entry.evidence_ids.map((id, i) => (
+                    <button className="link" key={id} onClick={() => setSource(id)}>Источник {i + 1}</button>
+                  ))}
+                </div>}
+                {open === entry.version && <Snapshot id={card.id} version={entry.version} />}
+              </div>
+              <button className="link" aria-expanded={open === entry.version} onClick={() => setOpen(open === entry.version ? undefined : entry.version)}>
+                {open === entry.version ? "Скрыть" : "Версия " + entry.version}
+              </button>
+            </article>
+          ))}
+          <Pager cursors={cursors} change={setCursors} next={value.next_cursor}>Сначала новые</Pager>
+        </>
+      )}
+      {source && <EvidenceDialog id={source} close={() => setSource(undefined)} />}
+    </section>
+  );
+}

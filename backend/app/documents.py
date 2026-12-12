@@ -141,7 +141,40 @@ def job(project_id: str, id: str, db: Access, response: Response):
         .first()
     )
     if not row:
-        raise missing()
+        review = (
+            db.execute(
+                text("""SELECT id,card_id,document_version_id,attempt,status,result,error,kind,updated_at,next_attempt_at
+                    FROM review_jobs WHERE project_id=:project AND id=:id
+                    UNION ALL
+                    SELECT id,card_id,document_version_id,attempt,status,result,error,kind,updated_at,next_attempt_at
+                    FROM report_jobs WHERE project_id=:project AND id=:id"""),
+                {"project": project_id, "id": id},
+            )
+            .mappings()
+            .first()
+        )
+        if not review:
+            raise missing()
+        response.headers["ETag"] = f'"{id}-{review["attempt"]}-{review["status"]}"'
+        return {
+            **{
+                k: review[k]
+                for k in (
+                    "id",
+                    "card_id",
+                    "document_version_id",
+                    "attempt",
+                    "status",
+                    "result",
+                    "error",
+                )
+            },
+            "type": review["kind"],
+            "updated_at": utc(review["updated_at"]),
+            "next_attempt_at": utc(review["next_attempt_at"])
+            if review["next_attempt_at"]
+            else None,
+        }
     response.headers["ETag"] = f'"{id}-{row["attempt"]}-{row["status"]}"'
     result = None
     if row["status"] == "succeeded":

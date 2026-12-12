@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.1.0
+  version: 1.2.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -482,6 +482,96 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/document-versions/{id}/pages/{page}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+      - name: page
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags:
+        - Documents
+      summary: Открыть лист чертежа по номеру, начиная с 1
+      operationId: getDrawingPage
+      responses:
+        '200':
+          description: Изображение и метаданные исходного PDF.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            X-Filename:
+              description: Имя исходного PDF в UTF-8 с процентным кодированием.
+              required: true
+              schema:
+                type: string
+            X-Page-Count:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            image/png:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/evidence/{id}/image:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Evidence
+      summary: Открыть выделенный фрагмент PDF по идентификатору основания
+      operationId: getEvidenceImage
+      responses:
+        '200':
+          description: Изображение и метаданные исходного PDF.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            X-Filename:
+              description: Имя исходного PDF в UTF-8 с процентным кодированием.
+              required: true
+              schema:
+                type: string
+            X-Page-Count:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            image/png:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         '503':
           $ref: '#/components/responses/Unavailable'
 

@@ -9,10 +9,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
-from app import cards, documents
+from app import cards, documents, evidence, inventory, pages, reports, review
 from app.db import DB, demo_mode, demo_seed, engine, origins, storage
 from app.demo import seed
-from app.http import CATALOG, PROJECT, USER, Access, Limit, Problem, fingerprint, missing
+from app.http import PROJECT, USER, Access, Limit, Problem, fingerprint, missing
 from app.pdf import MAX_BYTES
 
 
@@ -139,18 +139,11 @@ def current_project(project_id: str, db: Access):
     return PROJECT
 
 
-@project.get("/catalog-snapshots", operation_id="listCatalogSnapshots")
-def snapshots(project_id: str, db: Access, limit: Limit = 25):
-    return {"items": [CATALOG], "next_cursor": None}
-
-
-@project.get("/catalog-snapshots/{id}", operation_id="getCatalogSnapshot")
-def catalog(project_id: str, id: str, db: Access):
-    if CATALOG["id"] != id:
-        raise missing()
-    return CATALOG
-
-
+project.include_router(inventory.router)
+project.include_router(evidence.router)
+project.include_router(pages.router)
+project.include_router(reports.router)
+project.include_router(review.router)
 project.include_router(documents.router)
 project.include_router(cards.router)
 api.include_router(project)

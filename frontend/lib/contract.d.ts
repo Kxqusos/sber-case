@@ -219,6 +219,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/document-versions/{id}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+                page: number;
+            };
+            cookie?: never;
+        };
+        /** Открыть лист чертежа по номеру, начиная с 1 */
+        get: operations["getDrawingPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/evidence/{id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /** Открыть выделенный фрагмент PDF по идентификатору основания */
+        get: operations["getEvidenceImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/document-versions/{id}/evidence": {
         parameters: {
             query?: never;
@@ -2179,6 +2224,77 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getDrawingPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+                page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Изображение и метаданные исходного PDF. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    /** @description Имя исходного PDF в UTF-8 с процентным кодированием. */
+                    "X-Filename": string;
+                    "X-Page-Count": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": components["schemas"]["BinaryFile"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getEvidenceImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Изображение и метаданные исходного PDF. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    /** @description Имя исходного PDF в UTF-8 с процентным кодированием. */
+                    "X-Filename": string;
+                    "X-Page-Count": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": components["schemas"]["BinaryFile"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };
     };

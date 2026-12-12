@@ -1,0 +1,20 @@
+.sources-tabs, .inventory-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.sources-tabs { border-bottom: 1px solid #cad7db; margin-bottom: 20px; }
+.sources-tabs button { font-weight: 500; padding: 10px 12px; border-bottom: 3px solid transparent; }
+.sources-tabs button[aria-current] { border-color: var(--primary); color: var(--primary); }
+.inventory { overflow: hidden; }
+.inventory-toolbar { margin: 0 22px 18px; }
+.inventory-toolbar select { width: min(100%, 260px); }
+.inventory-toolbar > input { width: 145px; }
+.inventory table { border-collapse: collapse; width: 100%; }
+.inventory :is(td, th) { padding: 16px 22px; text-align: left; }
+.inventory th { background: var(--subtle); font-size: 13px; font-weight: 500; color: var(--muted); }
+.inventory td { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.inventory td:first-child, .inventory td:last-child { font: 13px/18px var(--mono); width: 170px; }
+.inventory :is(td, th):last-child { text-align: right; }
+@media (max-width: 680px) {
+  .inventory-toolbar { margin-inline: 14px; }
+  .inventory :is(td, th) { padding: 12px; font-size: 12px; }
+  .inventory td:first-child, .inventory td:last-child { width: 24%; font-size: 12px; }
+  .sources-tabs button { padding-inline: 5px; font-size: 13px; }
+}

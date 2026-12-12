@@ -8,6 +8,13 @@ const sizes = {
   "clipboard-check": 17, "cloud-upload": 25, database: 17, database1: 15,
   "file-text": 21, layers: 23, plus: 17, "scan-search": 21, search: 18,
   "shield-check": 17, wrench: 21, x: 19,
+  "review-arrow-left": 18, pencil: 17, "review-scan-search": 17, "review-wrench": 17,
+  "review-file-text": 17, history: 17, user: 15, "file-text1": 18, minus: 16,
+  "review-plus": 16, scan: 18, maximize2: 17, crosshair: 16, "circle-check": 16,
+  "review-check": 17, "circle-alert": 18, check1: 18, "refresh-cw": 17,
+  "review-crosshair": 16, "circle-check1": 18, info: 18, crosshair1: 16,
+  "active-review-scan-search": 17, "active-review-wrench": 17, "arrow-left1": 17,
+  "active-report": 17,
 };
 
 /** Local SVGs retain the dimensions exported from the design. */

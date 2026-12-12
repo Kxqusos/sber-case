@@ -1,0 +1,185 @@
+import Link from "next/link";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ApiError, getCard } from "@/lib/api";
+import {
+  createEvidence, getReviewJob, submitReview, type PdfAddress, type ReviewCommand, type Version,
+} from "@/lib/review";
+import { message, useCommandKey } from "./requests";
+import { ReviewHistory } from "./review-history";
+import { ReviewSheet } from "./review-sheet";
+import { ReportPanel } from "./report-panel";
+import { ToolPanel } from "./tool-panel";
+import { Icon, numberOf, Status } from "./ui";
+import { useWorkspace } from "./workspace";
+
+type Tab = "review" | "tools" | "details" | "history" | "report";
+type Props = {
+  initial: Version;
+  renderDetails: (version: Version, reload: () => void, edit: boolean) => ReactNode;
+};
+
+/** One source of truth for card versions across the drawing, history and stock tabs. */
+export function ReviewWorkspace({ initial, renderDetails }: Props) {
+  const { user } = useWorkspace();
+  const [current, setCurrent] = useState(initial);
+  const [tab, setTab] = useState<Tab>("review");
+  const [edit, setEdit] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [page, setPage] = useState(1);
+  const [selection, setSelection] = useState<PdfAddress>();
+  const [retry, setRetry] = useState(0);
+  const evidenceKey = useCommandKey();
+  const commandKey = useCommandKey();
+  const { card, etag } = current;
+  const job = card.latest_job;
+  const pending = !!job && ["queued", "running", "retry_wait"].includes(job.status);
+  const allow = (action: string) => card.available_actions.includes(action);
+
+  const refresh = useCallback(async () => {
+    const next = await getCard(card.id);
+    // A previous poll must not undo the switch to manual mode.
+    setCurrent((prev) => prev.card.version > next.card.version ? prev : next);
+    setStale(false);
+  }, [card.id]);
+
+  function reload() {
+    setError("");
+    setEdit(false);
+    setRetry((n) => n + 1);
+    void refresh().catch((e) => setError(message(e)));
+  }
+
+  useEffect(() => {
+    if (!job || !(pending || job.status === "failed")) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const updated = await getReviewJob(job.id, controller.signal);
+        if (controller.signal.aborted) return;
+        if (["queued", "running", "retry_wait"].includes(updated.status)) {
+          timer = setTimeout(poll, 1200);
+          return;
+        }
+        if (pending) await refresh();
+        if (updated.error && !controller.signal.aborted) setError(updated.error.message);
+      } catch (e) {
+        if (!controller.signal.aborted) setError(message(e));
+      }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [job, pending, refresh, retry]);
+
+  function open(next: Tab, editing = false) {
+    setTab(next);
+    setEdit(editing);
+    setSelection(undefined);
+    setManual(false);
+  }
+
+  async function submit(command: ReviewCommand, area?: PdfAddress): Promise<boolean> {
+    if (sending || stale) return false;
+    setSending(true);
+    setError("");
+    try {
+      if (area) {
+        const saved = await createEvidence(card, area, evidenceKey({ etag, area }));
+        if (command.path === "extractions") {
+          command = { path: "extractions", body: { document_version_id: card.drawing_version_id, evidence_ids: [saved.id] } };
+        } else if (command.path === "decisions") {
+          command = { path: "decisions", body: {
+            items: command.body.items.map((item) => ({ ...item, evidence_ids: [saved.id] })),
+          } };
+        }
+      }
+      await submitReview(current, command, commandKey({ etag, command }));
+      await refresh();
+      if (command.path !== "manual-review") setSelection(undefined);
+      setManual(command.path === "manual-review");
+      return true;
+    } catch (e) {
+      setError(message(e));
+      setStale(e instanceof ApiError && e.status === 412);
+      return false;
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function extract() {
+    return submit({ path: "extractions", body: { document_version_id: card.drawing_version_id, pages: [page] } }, selection);
+  }
+
+  function enterManual() {
+    if (card.stage === "draft" || card.stage === "processing") void submit({ path: "manual-review" });
+    else setManual(true);
+  }
+
+  const busy = sending || pending || stale;
+  const tabs = [
+    { id: "review", text: "Сверка", icon: "review-scan-search" },
+    { id: "tools", text: "Инструмент", icon: "review-wrench" },
+    { id: "report", text: "Лист сверки", icon: "review-file-text" },
+    { id: "history", text: "История", icon: "history" },
+    { id: "details", text: "Карточка", icon: "pencil" },
+  ] as const;
+
+  return (
+    <div className="review-workspace">
+      <header className="review-header">
+        <div className="review-title">
+          <Link className="review-outline" aria-label="Все проверки" href="/"><Icon name="review-arrow-left" /></Link>
+          <div className="review-title-main">
+            <div><h1>{card.name}</h1><Status stage={card.stage} /></div>
+            <small>{numberOf(card.series_id)}　/　Исполнение {card.execution}　/　Редакция {String(card.revision).padStart(2, "0")}</small>
+          </div>
+          {(tab === "tools" || tab === "report") && <button className="review-outline" onClick={() => open("review")}>
+            <Icon name="arrow-left1" />К сверке
+          </button>}
+          {tab === "review" && (manual && allow("extract") ? (
+            <button className="review-outline" disabled={busy} onClick={extract}>
+              <Icon name="refresh-cw" />{selection ? "Сверить область" : "Повторить анализ"}
+            </button>
+          ) : allow("manual_review") && (
+            <button className="review-outline" disabled={sending || stale || (pending && job?.type !== "extract")} onClick={enterManual}>
+              <Icon name="pencil" />Ручной режим
+            </button>
+          ))}
+        </div>
+        <div className="review-subheader">
+          <nav aria-label="Разделы проверки">
+            {tabs.map(({ id, text, icon }) => (
+              <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => open(id)}
+                disabled={sending || (id === "tools" && (card.stage === "draft" || card.stage === "processing"))}>
+                <Icon name={id === "tools" && tab === "tools" ? "active-review-wrench" :
+                  id === "report" && tab === "report" ? "active-report" :
+                  id === "review" && tab !== "review" ? "active-review-scan-search" : icon} />{text}
+              </button>
+            ))}
+          </nav>
+          <small><Icon name="user" />{card.author_id === user.id ? user.display_name : card.author_id} · {
+            new Date(card.updated_at).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" })
+          }</small>
+        </div>
+      </header>
+      {error && <div className="review-error" role="alert">
+        {error}
+        <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
+      </div>}
+      {tab === "review" && <ReviewSheet card={card} busy={busy} manual={manual} setManual={setManual}
+        page={page} setPage={setPage} selection={selection} setSelection={setSelection}
+        extract={extract} editCard={() => open("details", true)} tools={() => open("tools")}
+        decide={(item, region) => submit({ path: "decisions", body: { items: [item] } }, region)} />}
+      {tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
+        onBack={() => open("review")} onReport={() => open("report")} />}
+      {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
+        onBack={() => open("review")} onHistory={() => open("history")} />}
+      {tab === "history" && <ReviewHistory card={card} />}
+      {tab === "details" && renderDetails(current, reload, edit && !busy)}
+    </div>
+  );
+}

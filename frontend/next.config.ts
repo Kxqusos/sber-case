@@ -6,6 +6,7 @@ const config: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   devIndicators: false,
+  agentRules: false,
   // Leave room for multipart headers above the API's 50 MB file limit.
   experimental: { proxyClientMaxBodySize: "51mb" },
   async rewrites() {

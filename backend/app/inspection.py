@@ -1,0 +1,191 @@
+"""Pure checks and publication of readings after a successful, fenced extraction."""
+
+from copy import deepcopy
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from app import evidence, vision
+from app.decisions import FIELDS, UNITS, ensure_fields, same, validate_value
+from app.http import utc
+
+
+def source_link(db, row, regions, source, *, related=False):
+    address = evidence.Region(type="pdf", page=source["page"], bbox=source["bbox"])
+    x, y, w, h = address.bbox
+    for area in regions:
+        if area["page"] != address.page:
+            continue
+        if id_ := area.get("id"):
+            if area["bbox"] == address.bbox and source.get("evidence_id", id_) == id_:
+                return id_
+            continue
+        if source.get("evidence_id"):
+            continue
+        left, top, width, height = area["bbox"]
+        if x >= left and y >= top and x + w <= left + width and y + h <= top + height:
+            figure = source.get("figure") if related else row["figure"]
+            data = evidence.EvidenceInput(
+                address=address,
+                figure=figure,
+                execution=row["execution"] if figure in (None, row["figure"]) else None,
+            )
+            raw = source.get("raw_text")
+            if raw is not None and (not isinstance(raw, str) or len(raw) > 4000 or "\x00" in raw):
+                raise ValueError
+            return evidence.insert(db, row["project_id"], row["drawing_version_id"], data, raw)[
+                "id"
+            ]
+    raise ValueError
+
+
+def discrepancy(field, reading):
+    value = reading["value"]
+    raw = field["raw_value"]
+    if value is None:
+        return (
+            "insufficient_evidence",
+            "Не удалось однозначно прочитать запись. Проверьте фрагмент вручную.",
+        )
+    if not raw:
+        if reading["field"] == "contact_patch":
+            return (
+                "missing_requirement",
+                "В карточке нет условия прилегания. Проверьте требование на чертеже.",
+            )
+        return None
+    if same(raw, value) and field.get("unit") in (None, reading["unit"]):
+        return None
+    if reading.get("other_figure") and same(raw, reading.get("other_value")):
+        return (
+            "execution_mismatch",
+            f"Значение в карточке относится к рисунку {reading['other_figure']}. Сверьте исполнение и размер.",
+        )
+    return "value_mismatch", "Значение или единица в карточке отличается от записи на чертеже."
+
+
+def compare(field, reading, links, version):
+    problem = discrepancy(field, reading)
+    if not problem:
+        return None
+    code, message = problem
+    return {
+        "id": uuid4().hex,
+        "field": field["field"],
+        "code": code,
+        "message": message,
+        "basis": "drawing",
+        "blocking": True,
+        "state": "open",
+        "updated_at": utc(datetime.now(UTC)),
+        "evidence_ids": links,
+        "version": version,
+    }
+
+
+def merge(db, row, regions, readings):
+    """Preserve raw data and every previous human approval. A quote never becomes a decision."""
+    if not readings or len(readings) > len(FIELDS):
+        raise ValueError
+    fields = ensure_fields(row, (r["field"] for r in readings))
+    findings = deepcopy(row["findings"])
+    seen = set()
+    for reading in readings:
+        key = reading["field"]
+        matches = [f for f in fields if f["field"] == key]
+        if (
+            key not in FIELDS
+            or key in seen
+            or len(matches) != 1
+            or reading["unit"] != UNITS.get(key)
+        ):
+            raise ValueError
+        seen.add(key)
+        field = matches[0]
+        if field["confirmed"]:
+            continue
+        value = reading["value"]
+        if value is not None:
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or len(value) > 4000
+                or "\x00" in value
+            ):
+                raise ValueError
+            validate_value(key, value, reading["unit"], reading.get("lower"), reading.get("upper"))
+        primary = source_link(db, row, regions, reading)
+        proposed_ids = [primary]
+        alternate = []
+        for related in reading.get("related", []):
+            link = source_link(db, row, regions, related, related=True)
+            if related.get("figure", row["figure"]) != row["figure"]:
+                alternate.append(link)
+            elif link not in proposed_ids:
+                proposed_ids.append(link)
+        if reading.get("other_figure") and not alternate:
+            raise ValueError
+        status = "read" if value is not None else "needs_review"
+        proposed = {
+            k: reading[k] for k in ("value", "unit", "lower", "upper", "scope") if k in reading
+        }
+        proposed.update(
+            evidence_ids=proposed_ids,
+            source="model",
+            model_version=reading["model_version"],
+            reading_status=status,
+        )
+        field.update(proposed=proposed, reading_status=status)
+        findings = [f for f in findings if f["field"] != key]
+        issue = compare(field, reading, proposed_ids + alternate, row["version"] + 1)
+        if issue:
+            findings.append(issue)
+    return {"fields": fields, "findings": findings}
+
+
+def check(row, fields, findings):
+    """Recheck confirmed decisions. Always report that no approved standards profile is loaded."""
+    stamp = utc(datetime.now(UTC))
+    confirmed = {f["field"] for f in fields if f["confirmed"]}
+    for issue in findings:
+        if issue["state"] == "open" and issue["field"] in confirmed:
+            issue.update(state="resolved", updated_at=stamp, version=row["version"] + 1)
+    findings.sort(key=lambda i: (i["state"] != "open", not i["blocking"]))
+    results = []
+    for f in fields:
+        value = f.get("accepted") if f["confirmed"] else f.get("proposed")
+        results.append(
+            {
+                "field": f["field"],
+                "code": "has_confirmation",
+                "basis": "drawing",
+                "status": "passed" if f["confirmed"] else "needs_review",
+                "evidence_ids": (value or {}).get("evidence_ids", []),
+                "message": "Подтверждено технологом."
+                if f["confirmed"]
+                else "Проверьте значение и его основание.",
+            }
+        )
+    results.append(
+        {
+            "field": "ruleset",
+            "code": "rules_unavailable",
+            "basis": "standard",
+            "status": "unavailable",
+            "evidence_ids": [],
+            "message": "Утверждённый профиль стандартов недоступен.",
+        }
+    )
+    model = next((f["proposed"]["model_version"] for f in fields if f.get("proposed")), None)
+    return {
+        "id": uuid4().hex,
+        "card_id": row["id"],
+        "version": row["version"] + 1,
+        "input_version": row["input_version"],
+        "updated_at": stamp,
+        "ruleset_id": None,
+        "catalog_snapshot_id": row["catalog_snapshot_id"],
+        "status": "unavailable",
+        "results": results,
+        "model_version": model,
+        "prompt_version": vision.PROMPT_VERSION if model else None,
+    }

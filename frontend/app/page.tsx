@@ -18,7 +18,9 @@ function result(card: CardSummary) {
     case "cancelled": return "Задание отменено";
   }
   if (card.open_findings) return plural(card.open_findings, "замечание", "замечания", "замечаний");
-  return card.stage === "draft" ? "Не начата" : "Без замечаний";
+  if (card.stage === "draft") return "Не начата";
+  if (card.stage === "review") return "Нет открытых замечаний";
+  return "Без замечаний";
 }
 
 export default function Registry() {

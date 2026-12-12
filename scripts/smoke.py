@@ -5,6 +5,7 @@
 """Проверка демостенда через Next.js. Оставляет один учебный PDF и черновик."""
 
 import argparse
+import hashlib
 import time
 from io import BytesIO
 from pathlib import Path
@@ -42,7 +43,9 @@ def run(client: httpx.Client) -> None:
         )
         error = next(validator.iter_errors(data), None)
         if error:
-            raise SystemExit(f"{schema} — нарушено правило {error.validator} в {error.json_path}")
+            raise SystemExit(
+                f"{schema} — нарушено правило {error.validator} в {error.json_path}"
+            )
         return data
 
     user = body(client.post(f"{API}/demo/session"), "User")
@@ -65,11 +68,16 @@ def run(client: httpx.Client) -> None:
     )
     accepted = body(upload, "ImportAccepted", 202)
     location = upload.headers.get("location")
-    check(location == f"{project}/jobs/{accepted['job_id']}", "Неверный Location задания")
+    check(
+        location == f"{project}/jobs/{accepted['job_id']}", "Неверный Location задания"
+    )
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         job = body(client.get(location), "Job")
-        check(job["id"] == accepted["job_id"] and job["type"] == "import", "Получено чужое задание")
+        check(
+            job["id"] == accepted["job_id"] and job["type"] == "import",
+            "Получено чужое задание",
+        )
         if job["status"] == "succeeded":
             break
         check(job["status"] not in {"failed", "cancelled"}, "Сбой импорта PDF")
@@ -90,9 +98,24 @@ def run(client: httpx.Client) -> None:
         content.status_code == 200 and content.content == stream.getvalue(),
         "Исходный PDF не совпал",
     )
+    sheet = client.get(f"{version}/pages/1")
+    check(
+        sheet.status_code == 200 and sheet.headers.get("x-filename") == "smoke.pdf",
+        "Ошибка листа",
+    )
+    check(
+        sheet.content.startswith(b"\x89PNG") and sheet.headers["x-page-count"] == "1",
+        "Нет листа",
+    )
+    body(client.get(f"{version}/pages/2"), "ApiError", 404)
 
     name = f"Тест {uuid4().hex[:12]}"
-    draft = {"name": name, "drawing_version_id": version_id, "execution": "00", "figure": "1"}
+    draft = {
+        "name": name,
+        "drawing_version_id": version_id,
+        "execution": "00",
+        "figure": "1",
+    }
     headers = {"Idempotency-Key": str(uuid4())}
     created = client.post(cards, headers=headers, json=draft)
     card = body(created, "CardCreated", 201)
@@ -107,7 +130,9 @@ def run(client: httpx.Client) -> None:
     data = body(current, "Card")
     check(all(data[k] == v for k, v in draft.items()), "Поля черновика не сохранились")
     etag = current.headers.get("etag")
-    check(etag and etag == created.headers.get("etag"), "Неверная метка версии черновика")
+    check(
+        etag and etag == created.headers.get("etag"), "Неверная метка версии черновика"
+    )
     headers = {"If-Match": etag, "Idempotency-Key": str(uuid4())}
     patch = {"name": f"{name} v2"}
     updated = client.patch(detail, headers=headers, json=patch)
@@ -120,17 +145,115 @@ def run(client: httpx.Client) -> None:
     headers["Idempotency-Key"] = str(uuid4())
     stale = client.patch(detail, headers=headers, json={"name": name})
     body(stale, "ApiError", 412)
-    check(body(client.get(detail), "Card") == changed, "Устаревшая запись изменила карточку")
+    check(
+        body(client.get(detail), "Card") == changed,
+        "Устаревшая запись изменила карточку",
+    )
+
+    # Exercise the manual path in CI. It needs no inference host, secret or real drawing.
+    def write_headers() -> dict:
+        return {
+            "Idempotency-Key": str(uuid4()),
+            "If-Match": client.get(detail).headers["etag"],
+        }
+
+    def wait_for(response: httpx.Response, kind: str) -> dict:
+        task = body(response, "CardJobAccepted", 202)
+        path = response.headers["location"]
+        check(path == f"{project}/jobs/{task['job_id']}", "Неверная ссылка на задание")
+        for _ in range(75):
+            job = body(client.get(path), "Job")
+            check(job["type"] == kind, "Неверный тип задания")
+            if job["status"] == "succeeded":
+                return job["result"]
+            check(
+                job["status"] not in {"failed", "cancelled"}, f"Ошибка задания {kind}"
+            )
+            time.sleep(0.4)
+        raise SystemExit(f"Превышено время ожидания {kind}")
+
+    manual = body(
+        client.post(f"{detail}/manual-review", headers=write_headers()), "Card"
+    )
+    check(manual["stage"] == "review", "Не открыт ручной режим")
+    region = {"type": "pdf", "page": 1, "bbox": [0.2, 0.1, 0.4, 0.3]}
+    evidence = body(
+        client.post(
+            f"{version}/evidence",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={"address": region, "execution": "00", "figure": "1"},
+        ),
+        "Evidence",
+        201,
+    )
+    crop = client.get(f"{project}/evidence/{evidence['id']}/image")
+    check(
+        crop.status_code == 200 and crop.content.startswith(b"\x89PNG"),
+        "Ошибка фрагмента",
+    )
+    change = {
+        "field": "length",
+        "action": "correct",
+        "reason": "Синтетический тест",
+        "value": "12.5",
+        "lower": "-0.2",
+        "unit": "mm",
+        "evidence_ids": [evidence["id"]],
+    }
+    wait_for(
+        client.post(
+            f"{detail}/decisions", headers=write_headers(), json={"items": [change]}
+        ),
+        "check",
+    )
+    reviewed = body(client.get(detail), "Card")
+    length = next(f for f in reviewed["fields"] if f["field"] == "length")
+    check(
+        length["confirmed"] and length["accepted"]["value"] == "12.5",
+        "Решение не сохранено",
+    )
+    result = wait_for(
+        client.post(
+            f"{detail}/reports", headers=write_headers(), json={"mode": "draft"}
+        ),
+        "report",
+    )
+    draft = body(client.get(f"{detail}/reports"), "ReportPage")["items"][0]
+    check(
+        draft["mode"] == "draft" and draft["id"] == result["report_id"],
+        "Ошибка статуса PDF",
+    )
+    check(
+        draft["content_url"] == f"{detail}/reports/{draft['id']}/content",
+        "Ошибка ссылки на PDF",
+    )
+    pdf = client.get(draft["content_url"])
+    check(
+        pdf.status_code == 200 and pdf.content.startswith(b"%PDF-"),
+        "Ошибка скачивания PDF",
+    )
+    check(
+        hashlib.sha256(pdf.content).hexdigest() == draft["sha256"],
+        "Неверный хеш черновика",
+    )
+    body(client.get(f"{detail}/history"), "HistoryEventPage")
+    check(
+        body(client.get(detail), "Card")["stage"] == "review", "Черновик изменил стадию"
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--base-url", default="http://localhost:3000", help="Адрес интерфейса без /api/v1"
+        "--base-url",
+        default="http://localhost:3000",
+        help="Адрес интерфейса без /api/v1",
     )
     origin = parser.parse_args().base_url.rstrip("/")
     with httpx.Client(
         base_url=origin, headers={"Origin": origin}, trust_env=False, timeout=15
     ) as client:
         run(client)
-    print("OK — сессия, реестр, импорт и превью PDF, черновик, повтор команды и защита версии.")
+    print(
+        "OK — реестр, PDF, версии, ручная сверка, история и черновик с проверкой SHA-256."
+    )

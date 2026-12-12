@@ -111,7 +111,7 @@ def command(
             "project": PROJECT["id"],
             "user": USER["id"],
             "action": request.scope["route"].operation_id,
-            "target": body.get("id") or body["document_id"],
+            "target": body.get("id") or body.get("card_id") or body["document_id"],
             "version": body.get("version"),
         },
     )

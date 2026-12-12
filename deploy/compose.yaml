@@ -19,6 +19,11 @@ services:
 
   worker:
     <<: *api
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
+      MODEL_SOCKET: /run/inference/qwen.sock
+    volumes:
+      - ./inference:/run/inference:ro
     restart: unless-stopped
 
   frontend:

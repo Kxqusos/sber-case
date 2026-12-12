@@ -1,4 +1,4 @@
-"""Claim a drawing import in PostgreSQL, then render outside the transaction."""
+"""Claim imports and reviews in PostgreSQL, then run expensive work outside a transaction."""
 
 import json
 import logging
@@ -7,6 +7,7 @@ import time
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import review_worker
 from app.db import engine, storage
 from app.pdf import InvalidDocument, render_preview
 
@@ -43,7 +44,7 @@ def claim():
 def run_once() -> bool:
     job = claim()
     if not job:
-        return False
+        return review_worker.run_once()
     ver = job["version_id"]
     attempt = storage / f"{ver}-{job['attempt']}.tmp"
     error = None
@@ -84,7 +85,7 @@ def main():
             if not run_once():
                 time.sleep(0.5)
         except (SQLAlchemyError, OSError):
-            logging.getLogger(__name__).error("Import dependency unavailable. Retrying.")
+            logging.getLogger(__name__).error("Worker dependency unavailable. Retrying.")
             time.sleep(3)
 
 

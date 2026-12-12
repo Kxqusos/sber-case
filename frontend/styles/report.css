@@ -1,0 +1,43 @@
+.report-sheet { min-width: 0; padding: 38px clamp(22px, 4vw, 58px); min-height: 704px; }
+.report-brand, .report-brand strong, .sheet-name, .report-panel footer, .report-nav {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.report-brand, .sheet-name, .report-panel footer { justify-content: space-between; }
+.report-brand { border-bottom: 2px solid #122b34; padding-bottom: 14px; color: var(--muted); }
+.report-brand strong { font-size: 16px; color: #075846; gap: 8px; }
+.report-brand span, .report-sheet footer small { font: 12px/18px var(--mono); }
+.sheet-name { margin: 22px 0 4px; }
+.sheet-name h2 { font-size: 24px; line-height: 32px; }
+.report-sheet table { width: 100%; margin-top: 20px; border-collapse: collapse; table-layout: fixed; }
+.report-sheet th, .report-sheet td {
+  border-bottom: 1px solid var(--line); padding: 12px 12px 12px 0;
+  text-align: left; font-size: 13px; font-weight: 400; vertical-align: middle; color: var(--muted);
+}
+.report-sheet thead th { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.report-sheet thead th:first-child { width: 27%; }
+.report-sheet thead th:nth-child(2) { width: 41%; }
+.report-sheet td:nth-child(2) { font-size: 14px; font-weight: 500; color: var(--ink); }
+.report-sheet td:last-child { padding-right: 0; font-size: 12px; }
+.report-sheet td small { display: block; font-size: 12px; font-weight: 400; }
+.source-ref { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.report-sheet .report-summary { margin: 16px 0 6px; color: var(--warning); font-weight: 500; }
+.report-summary, .report-summary + p, .report-issue p, .report-warning p { font-size: 13px; line-height: 19px; }
+.report-sheet footer { margin-top: 26px; font-weight: 500; }
+.report-warning, .report-issue { display: flex; gap: 12px; align-items: flex-start; }
+.report-issue, .report-warning { padding: 15px 0; }
+.report-issue { border-bottom: 1px solid var(--line); }
+.report-issue strong, .report-warning strong { font-size: 14px; }
+.report-issue p, .report-warning p { margin-top: 3px; }
+.report-warning { padding-inline: 14px; background: #fff1d8; border-radius: 10px; }
+.report-warning strong { color: var(--warning); }
+.report-warning p { color: var(--text); }
+.report-nav { justify-content: space-between; font-size: 13px; }
+.report-panel .review-panel footer { margin-top: auto; padding-top: 18px; border-top: 1px solid var(--line); }
+.draft-list { display: grid; gap: 12px; max-height: 205px; overflow: auto; }
+.draft-list .link { font-size: 13px; }
+@media (max-width: 700px) {
+  .report-sheet { padding: 20px 14px; min-height: 0; }
+  .report-sheet th, .report-sheet td, .report-sheet td:nth-child(2) { font-size: 12px; padding-right: 6px; }
+  .report-sheet thead th { font-size: 10px; }
+  .sheet-name h2 { font-size: 20px; }
+}

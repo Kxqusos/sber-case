@@ -1,6 +1,6 @@
 import type { components } from "./contract";
 
-type Schema = components["schemas"];
+export type Schema = components["schemas"];
 export type User = Schema["User"];
 export type Project = Schema["Project"];
 export type Stage = Schema["Stage"];
@@ -16,7 +16,7 @@ export type Page<T> = { items: T[]; next_cursor: string | null };
 const root = "/api/v1";
 const encode = encodeURIComponent;
 // Set only after the workspace has opened the user's project in the browser.
-let projectPath: string;
+export let projectPath: string;
 
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -24,7 +24,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, init?: RequestInit): Promise<Response> {
+export async function request(path: string, init?: RequestInit): Promise<Response> {
   const timeout = AbortSignal.timeout(60_000);
   const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
   let response: Response;
@@ -47,7 +47,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-async function json<T>(path: string, init?: RequestInit): Promise<T> {
+export async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await request(path, init);
   return response.json();
 }

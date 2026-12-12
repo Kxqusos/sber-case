@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import { useParams } from "next/navigation";
+import { ReviewWorkspace } from "@/components/review-workspace";
+import "@/styles/review.css";
 import { useCallback, useState } from "react";
 import { ApiError, contentUrl, getCard, listSnapshots, previewUrl, updateCard, type Card } from "@/lib/api";
 import { CardFields, clean } from "@/components/card-fields";
@@ -17,6 +19,12 @@ export default function DetailPage() {
   const load = useCallback(() => getCard(id), [id]);
   const { value, error, retry } = useRequest(load);
 
+  if (value && value.card.available_actions.length) {
+    return <ReviewWorkspace key={id} initial={value} renderDetails={(current, reload, edit) => (
+      <CardDetail key={current.etag} {...current} reload={reload} edit={edit} />
+    )} />;
+  }
+
   return (
     <>
       <BackLink />
@@ -27,9 +35,9 @@ export default function DetailPage() {
   );
 }
 
-function CardDetail({ card, etag, reload }: { card: Card; etag: string; reload: () => void }) {
+function CardDetail({ card, etag, reload, edit = false }: { card: Card; etag: string; reload: () => void; edit?: boolean }) {
   const [unavailable, setUnavailable] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(edit);
   const [details, setDetails] = useState(clean(card));
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -37,7 +45,7 @@ function CardDetail({ card, etag, reload }: { card: Card; etag: string; reload: 
   const commandKey = useCommandKey();
   const snapshots = useRequest(listSnapshots);
   const snapshot = snapshots.value?.find((item) => item.id === card.catalog_snapshot_id);
-  const canEdit = card.stage === "draft" && card.available_actions.includes("edit");
+  const canEdit = card.available_actions.includes("edit");
   const valid = Object.values(clean(details)).every(Boolean);
   const changed = JSON.stringify(clean(details)) !== JSON.stringify(clean(card));
 
@@ -59,10 +67,10 @@ function CardDetail({ card, etag, reload }: { card: Card; etag: string; reload: 
 
   return (
     <>
-      <div className="card-title">
+      {!card.available_actions.length && <div className="card-title">
         <h1>{card.name}</h1>
         <Status stage={card.stage} />
-      </div>
+      </div>}
       <p>{numberOf(card.series_id)}　·　Редакция {card.revision}　·　Версия {card.version}</p>
       <div className="detail">
         <section className="panel preview">
@@ -110,7 +118,7 @@ function CardDetail({ card, etag, reload }: { card: Card; etag: string; reload: 
               </dl>
               {!!card.fields.length && (
                 <>
-                  <h3>Исходные значения без проверки</h3>
+                  <h3>Исходные значения</h3>
                   <dl>
                     {card.fields.map(({ field, raw_value, unit, scope }) => (
                       <div className="field-value" key={`${field}-${scope}`}>
@@ -136,7 +144,7 @@ function CardDetail({ card, etag, reload }: { card: Card; etag: string; reload: 
             </>
           )}
           <p>{canEdit
-            ? "Сохранены исходные данные. Автоматическая сверка и выпуск листа пока недоступны."
+            ? "При смене исполнения или рисунка потребуется повторить сверку."
             : "Учебная карточка для просмотра. Исходный файл содержит демонстрационные данные."}</p>
         </section>
       </div>
