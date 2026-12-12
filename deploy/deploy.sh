@@ -34,12 +34,24 @@ compose() {
 activate() {
   compose "$1" up -d --wait --wait-timeout 120 --no-build --pull never || return 1
   compose "$1" exec -T worker python -c 'from app.db import engine; engine.connect().close()' || return 1
-  # The entry point must be protected. The internal API must reject anonymous requests.
+  # Test the session cookie through the frontend without publishing its port.
+  compose "$1" exec -T frontend node -e '
+    (async () => {
+      const base = "http://127.0.0.1:3000/api/v1";
+      const anon = await fetch(base + "/me");
+      if (anon.status !== 401) throw Error("Anonymous access to API");
+      const login = await fetch(base + "/demo/session", {
+        method: "POST", headers: { Origin: process.argv[1] }
+      });
+      if (!login.ok) throw Error("Login failed");
+      const cookie = login.headers.get("set-cookie").split(";")[0];
+      const projects = await fetch(base + "/projects", { headers: { cookie } });
+      if (!projects.ok || !(await projects.json()).items.length) throw Error("No project");
+    })()
+  ' "$(sed -n 's/^APP_ORIGIN=//p' .env)" || return 1
   local ip
   ip=$(sed -n 's/^ZT_IP=//p' .env)
-  for url in "http://$ip:8080/" "http://127.0.0.1:3000/api/v1/me"; do
-    [[ $(curl -sS -m 8 -o /dev/null -w '%{http_code}' "$url") == 401 ]] || return 1
-  done
+  [[ $(curl -sS -m 8 -o /dev/null -w '%{http_code}' "http://$ip:8080/") == 401 ]]
 }
 
 compose candidate.env config --quiet
