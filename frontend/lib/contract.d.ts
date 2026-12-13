@@ -527,7 +527,12 @@ export interface paths {
         /** Найти проверки в реестре */
         get: operations["listCards"];
         put?: never;
-        /** Создать карточку и первую редакцию */
+        /**
+         * Создать паспорт детали и при необходимости запустить разбор чертежа
+         * @description При start_analysis=true первая редакция и одно задание извлечения с листа 1
+         *     создаются в одной транзакции. Повтор с тем же ключом и телом возвращает исходный ответ.
+         *     При start_analysis=false или без этого поля сохраняется черновик без задания.
+         */
         post: operations["createCard"];
         delete?: never;
         options?: never;
@@ -749,6 +754,33 @@ export interface paths {
         get: operations["getProcessPlan"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Предложить заготовку и способ выполнения шагов предварительного маршрута
+         * @description Локальная проработка без изменения карточки, подтверждения операций и резервирования.
+         *     Требуется разрешённый Origin. Idempotency-Key и If-Match не нужны.
+         *     Сверяйте version и equipment_version_id с показанным маршрутом.
+         */
+        post: operations["proposeProcessPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1271,6 +1303,39 @@ export interface components {
             needs: string[];
             machines: components["schemas"]["MachineMatch"][];
         };
+        /** @description Размер партии в штуках задаётся отдельно от потребности в инструменте. null означает, что партия не задана. */
+        BatchSize: number | null;
+        PlanProposalRequest: {
+            /** @description Версия паспорта из текущего ProcessPlan. */
+            version: number;
+            equipment_version_id?: components["schemas"]["Id"] | null;
+        };
+        PlanProposal: {
+            card_id: components["schemas"]["Id"];
+            version: number;
+            input_version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            /**
+             * @description generated — предложение локальной модели, fallback — результат правил, insufficient — недостаточно оснований.
+             * @enum {string}
+             */
+            status: "generated" | "fallback" | "insufficient";
+            /** @description Идентификатор модели, если её предложение использовано. */
+            model: string | null;
+            prompt_version: string;
+            blank: {
+                title: string;
+                reason: string;
+                evidence_ids: components["schemas"]["Id"][];
+            } | null;
+            steps: {
+                /** @description Номер шага из ProcessPlan.operations с сохранением ведущих нулей. */
+                number: string;
+                method: string;
+                rationale: string;
+                evidence_ids: components["schemas"]["Id"][];
+            }[];
+        };
         /** @description Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство. */
         ProcessPlan: {
             card_id: components["schemas"]["Id"];
@@ -1286,6 +1351,15 @@ export interface components {
             equipment_version_id: components["schemas"]["Id"] | null;
             operations: components["schemas"]["ProcessOperation"][];
             warnings: string[];
+            batch_size: components["schemas"]["BatchSize"];
+            /**
+             * @description Длина подтверждена инженером, предложена по чертежу для предварительной сверки или отсутствует.
+             * @enum {string}
+             */
+            length_basis: "confirmed" | "proposed" | "missing";
+            /** @description Совпадения по однозначной предложенной маркировке. Без выбора инструмента и проверки количества. */
+            tool_previews: components["schemas"]["ToolMatch"][];
+            /** @description Совпадения по подтверждённой выноске резьбы. */
             tool_matches: components["schemas"]["ToolMatch"][];
             selected_tool: components["schemas"]["SelectedTool"] | null;
             catalog_snapshot_id: components["schemas"]["Id"] | null;
@@ -1601,8 +1675,15 @@ export interface components {
             /** @constant */
             selection_confirmed: false;
         };
-        /** @description Новая серия и первая редакция. Пока профиль не задан, разрешены только изучение документа и черновик. */
+        /**
+         * @description При создании паспорта запустить извлечение данных с первого листа.
+         * @default false
+         */
+        StartAnalysis: boolean;
+        /** @description Новая серия и первая редакция паспорта детали. По умолчанию создаётся черновик. */
         CardCreate: {
+            start_analysis?: components["schemas"]["StartAnalysis"];
+            batch_size?: components["schemas"]["BatchSize"];
             name: components["schemas"]["Name"];
             drawing_version_id: components["schemas"]["Id"];
             execution: components["schemas"]["Execution"];
@@ -1613,8 +1694,9 @@ export interface components {
             fields?: components["schemas"]["FieldInput"][];
             tool_request?: components["schemas"]["ToolRequest"] | null;
         };
-        /** @description Обновить только переданные поля. Элементы fields изменяют указанные коды и сохраняют остальные. При изменении потребности сбросить подтверждение выбора без повторного чтения PDF. */
+        /** @description Обновить только переданные поля. Элементы fields изменяют указанные коды и сохраняют остальные. При изменении потребности сбросить подтверждение выбора без повторного чтения PDF. Размер партии меняет только версию паспорта. Заявку на инструмент изменяйте отдельной командой. */
         CardPatch: {
+            batch_size?: components["schemas"]["BatchSize"];
             name?: components["schemas"]["Name"];
             drawing_version_id?: components["schemas"]["Id"];
             execution?: components["schemas"]["Execution"];
@@ -1631,8 +1713,8 @@ export interface components {
             revision: number;
             version: number;
             input_version: number;
-            /** @constant */
-            stage: "draft";
+            /** @enum {string} */
+            stage: "draft" | "processing";
         };
         JobSummary: {
             id: components["schemas"]["Id"];
@@ -1640,6 +1722,8 @@ export interface components {
             status: components["schemas"]["JobState"];
         };
         CardSummary: {
+            /** @description Предзаполненный учебный пример для просмотра. */
+            sample?: boolean;
             id: components["schemas"]["Id"];
             series_id: components["schemas"]["Id"];
             revision: number;
@@ -1657,6 +1741,9 @@ export interface components {
         };
         /** @description Результат чтения текущей или исторической версии. Для issued предусмотрены report_id и content_url. Изменяемые поля задаются только через команды. */
         Card: {
+            batch_size?: components["schemas"]["BatchSize"];
+            /** @description Предзаполненный учебный пример для просмотра. */
+            sample?: boolean;
             id: components["schemas"]["Id"];
             series_id: components["schemas"]["Id"];
             revision: number;
@@ -3049,31 +3136,18 @@ export interface operations {
                  *       "execution": "00",
                  *       "figure": "1",
                  *       "catalog_snapshot_id": "s15",
-                 *       "ruleset_id": "rules1",
-                 *       "fields": [
-                 *         {
-                 *           "field": "length",
-                 *           "raw_value": "199,6",
-                 *           "unit": "mm"
-                 *         },
-                 *         {
-                 *           "field": "contact_patch",
-                 *           "raw_value": null,
-                 *           "unit": "%"
-                 *         },
-                 *         {
-                 *           "field": "material",
-                 *           "raw_value": "38Х2МЮА",
-                 *           "unit": null
-                 *         }
-                 *       ]
+                 *       "batch_size": 20,
+                 *       "start_analysis": true
                  *     }
                  */
                 "application/json": components["schemas"]["CardCreate"];
             };
         };
         responses: {
-            /** @description Ресурс создан. */
+            /**
+             * @description Паспорт создан. Location указывает на карточку, ETag соответствует возвращённой версии.
+             *     При stage=processing получите latest_job через GET по адресу Location.
+             */
             201: {
                 headers: {
                     "Cache-Control": components["headers"]["PrivateCache"];
@@ -3087,9 +3161,9 @@ export interface operations {
                      *       "id": "c1",
                      *       "series_id": "series1",
                      *       "revision": 1,
-                     *       "version": 1,
+                     *       "version": 2,
                      *       "input_version": 1,
-                     *       "stage": "draft"
+                     *       "stage": "processing"
                      *     }
                      */
                     "application/json": components["schemas"]["CardCreated"];
@@ -3132,6 +3206,8 @@ export interface operations {
                      *       "name": "Вал 1",
                      *       "execution": "00",
                      *       "figure": "1",
+                     *       "batch_size": 20,
+                     *       "sample": false,
                      *       "author_id": "u1",
                      *       "assignee_id": null,
                      *       "open_findings": 2,
@@ -3298,7 +3374,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CardCreated"];
+                    "application/json": components["schemas"]["CardCreated"] & {
+                        /** @constant */
+                        stage?: "draft";
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -3728,6 +3807,70 @@ export interface operations {
             401: components["responses"]["SessionRequired"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    proposeProcessPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Разрешённый источник запроса. */
+                Origin: string;
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 3,
+                 *       "equipment_version_id": "eq1"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PlanProposalRequest"];
+            };
+        };
+        responses: {
+            /** @description Предложение для проверки инженером с привязкой к версии данных и источникам. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanProposal"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Изменилась версия паспорта или доступные ведомости. Обновите маршрут перед повтором запроса. */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "version_conflict",
+                     *         "message": "Данные изменились. Обновите паспорт детали.",
+                     *         "request_id": "rq1",
+                     *         "retryable": false
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };

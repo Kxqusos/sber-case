@@ -10,7 +10,7 @@ from decimal import Decimal
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
-from app import drawing
+from app import drawing, stock
 from app.layout import SYMBOLS, Span
 from app.pdf import InvalidDocument
 from app.render import read_region
@@ -323,8 +323,56 @@ def _literal(page: int, key: str, span: Span) -> dict:
     }
 
 
-def _read_mark(path: Path, page: int, span: Span, key: str, deadline: float) -> dict:
+def _text_mark(page: int, span: Span, key: str) -> dict:
+    """Only parse complete, geometrically identified marks. Keep the original arrow and text."""
+    result = {
+        **_fragment(page, span),
+        "source": "import",
+        "field": key,
+        "unit": UNITS[key],
+        "value": None,
+    }
+    quote = span.text.strip()
+    if not quote or len(quote) > 500:
+        return result
+    numeric = r"[0-9]+(?:[.,][0-9]+)?"
+    value = None
+    if key == "length":
+        match = re.fullmatch(rf"({numeric})(?:\s*[+−-]\s*{numeric}){{0,2}}(?:\s*мм)?", quote)
+        if match:
+            value = match[1]
+    elif (key == "mass" and re.fullmatch(numeric, quote)) or (
+        key == "material" and re.fullmatch(r"(?=.*[0-9])[A-Za-zА-Яа-яЁё0-9-]{1,80}", quote)
+    ):
+        value = quote
+    elif key == "thread":
+        # A hole count may be above or below the mark. It is not a request for tools.
+        holes = r"[1-9][0-9]*\s*отв(?:ерсти[яйе])?\.?"
+        mark = re.fullmatch(rf"({holes}\s*)?([МM]\S+?)(\s+{holes})?", quote, re.IGNORECASE)
+        if mark and not (mark[1] and mark[3]) and stock.marking(mark[2]):
+            value = quote = mark[2]
+    elif key == "contact_patch" and quote.count("%") == 1:
+        match = re.search(rf"(?<![0-9.,+−–-])({numeric})\s*%", quote)
+        if (
+            match
+            and not re.search(r"[0-9]\s*[–−+-]\s*$", quote[: match.start()])
+            and re.search(r"прилеган|пятно\s+контакта", quote, re.IGNORECASE)
+        ):
+            value = match[1]
+    elif key == "shaft_end" and re.fullmatch(
+        r"(?:(?:поверхност[а-яё]*\s+)?шлицев|шлицевой\s+конец)[.,;]?", quote, re.IGNORECASE
+    ):
+        value = "шлицевой"
+    if value is not None:
+        normalized = _normalize({"field": key, "value": value, "quote": quote}, quote)
+        result.update(normalized, raw_text=span.text)
+    return result
+
+
+def _read_mark(path: Path, page: int, span: Span, key: str, deadline: float | None) -> dict:
     """A failed reading on one fragment should not discard other legible marks."""
+    if deadline is None:
+        return _text_mark(page, span, key)
     region = _fragment(page, span)
     target = SURFACE_REQUEST if key == "shaft_end" else key
     try:
@@ -365,7 +413,7 @@ def _merge_choices(items: list[dict]) -> dict:
 
 
 def _layout(
-    path: Path, sheet: drawing.Drawing, execution: str, figure: str, deadline: float
+    path: Path, sheet: drawing.Drawing, execution: str, figure: str, deadline: float | None
 ) -> list[dict]:
     page = sheet.page
     result = []
@@ -437,10 +485,25 @@ def _layout(
     return result
 
 
+def _offline(path: Path, execution: str, figure: str, regions: list[dict]) -> list[dict]:
+    if (
+        len(regions) != 1
+        or regions[0].get("id")
+        or regions[0]["page"] != 1
+        or regions[0]["bbox"] != FULL_PAGE
+    ):
+        raise VisionError("model_unavailable")
+    sheet = drawing.analyze(path, 1)
+    if sheet.kind == "unknown" and not (sheet.views or sheet.variants):
+        raise VisionError("model_unavailable")
+    readings = _layout(path, sheet, execution, figure, None)
+    if not any(item["value"] is not None for item in readings):
+        raise VisionError("model_unavailable")
+    return readings
+
+
 def extract(path: Path, *, execution: str, figure: str, regions: list[dict]) -> list[dict]:
     """Select evidence from each requested page, never from a filename or template hash."""
-    if not os.getenv("MODEL_SOCKET"):
-        raise VisionError("model_unavailable")
     deadline = time.monotonic() + 120
     target = (
         "recognizable fields for execution "
@@ -449,6 +512,8 @@ def extract(path: Path, *, execution: str, figure: str, regions: list[dict]) -> 
         + json.dumps(figure[:80])
     )
     try:
+        if not os.getenv("MODEL_SOCKET"):
+            return _offline(path, execution, figure, regions)
         by_field: dict[str, list[dict]] = {}
         for region in regions:
             proposals = []

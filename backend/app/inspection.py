@@ -60,7 +60,7 @@ def discrepancy(field, reading):
         if reading["field"] == "contact_patch":
             return (
                 "missing_requirement",
-                "В карточке нет условия прилегания. Проверьте требование на чертеже.",
+                "В исходных данных нет условия прилегания. Сверьте его с требованием на чертеже.",
             )
         return None
     if same(raw, value, reading["field"]) and field.get("unit") in (None, reading["unit"]):
@@ -68,7 +68,7 @@ def discrepancy(field, reading):
     if reading.get("other_figure") and same(raw, reading.get("other_value")):
         return (
             "execution_mismatch",
-            f"Значение в карточке относится к рисунку {reading['other_figure']}. Сверьте исполнение и размер.",
+            f"Значение из заказа относится к рисунку {reading['other_figure']}. Сверьте исполнение и размер.",
         )
     return "value_mismatch", "Значение или единица в карточке отличается от записи на чертеже."
 
@@ -148,7 +148,17 @@ def merge(db, row, regions, readings):
         field.update(proposed=proposed, reading_status=status)
         findings = [f for f in findings if f["field"] != key]
         issue = compare(field, reading, proposed_ids + alternate, row["version"] + 1)
-        if issue:
+        # A missing requirement only counts if the input explicitly requested
+        # that check. Automatically created PDF fields are not an order.
+        if issue and (
+            issue["code"] != "missing_requirement"
+            or any(item["field"] == key and not item.get("proposed") for item in row["fields"])
+            and any(item.get("raw_value") for item in row["fields"])
+            or any(
+                i["code"] == "missing_requirement" and i["field"] == key and i["state"] == "open"
+                for i in row["findings"]
+            )
+        ):
             findings.append(issue)
     return {"fields": fields, "findings": findings}
 

@@ -202,6 +202,7 @@ def test_upgrade_preserves_early_cards(api, postgres, monkeypatch):
 
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
     from sqlalchemy import create_engine
     from sqlalchemy.schema import CreateSchema, DropSchema
 
@@ -231,11 +232,11 @@ def test_upgrade_preserves_early_cards(api, postgres, monkeypatch):
         with engine.begin() as conn:
             assert (
                 conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-                == "0007"
+                == ScriptDirectory.from_config(config).get_current_head()
             )
             assert conn.exec_driver_sql(
-                "SELECT stage,version,sample,latest_job,findings FROM cards"
-            ).one() == ("issued", 1, True, None, [])
+                "SELECT stage,version,sample,latest_job,findings,batch_size FROM cards"
+            ).one() == ("issued", 1, True, None, [], None)
             assert conn.exec_driver_sql("SELECT snapshot FROM card_versions").scalar_one() == {
                 "stage": "issued",
                 "version": 1,

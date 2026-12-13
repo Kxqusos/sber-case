@@ -18,7 +18,7 @@ function result(card: CardSummary) {
     case "cancelled": return "Задание отменено";
   }
   if (card.open_findings) return plural(card.open_findings, "замечание", "замечания", "замечаний");
-  if (card.stage === "draft") return "Не начата";
+  if (card.stage === "draft") return "Анализ не начат";
   if (card.stage === "review") return "Нет открытых замечаний";
   return "Без замечаний";
 }
@@ -39,12 +39,12 @@ export default function Registry() {
     <>
       <div className="page-title">
         <div>
-          <h1>Проверки</h1>
-          <p>{project.name} &nbsp; / &nbsp; Технологическая подготовка производства</p>
+          <h1>Детали</h1>
+          <p>{project.name} &nbsp; / &nbsp; Паспорта деталей и предварительные маршруты</p>
         </div>
         <NewCardLink />
       </div>
-      <section className="panel registry" aria-label="Реестр проверок">
+      <section className="panel registry" aria-label="Реестр деталей">
         <div className="toolbar">
           <label className="search">
             <Icon name="search" />
@@ -69,19 +69,19 @@ export default function Registry() {
           <span>Статус</span><span>Автор</span><span>Изменено, МСК</span>
         </div>
         {error ? <Failure error={error} retry={retry} /> : !value ? (
-          <p className="notice" role="status">Загружаем проверки…</p>
+          <p className="notice" role="status">Загружаем детали…</p>
         ) : !value.items.length ? (
           <div className="notice">
             <Tile />
             {filtered || start ? (
               <>
-                <strong>Проверки не найдены</strong>
+                <strong>Детали не найдены</strong>
                 <button className="link" onClick={() => setFilters(initialFilters)}>Сбросить фильтры</button>
               </>
             ) : (
               <>
-                <strong>В проекте пока нет проверок</strong>
-                <Link className="link" href="/cards/new">Создать первую проверку</Link>
+                <strong>В проекте пока нет деталей</strong>
+                <Link className="link" href="/cards/new">Загрузить первый чертёж</Link>
               </>
             )}
           </div>
@@ -93,7 +93,7 @@ export default function Registry() {
                   <Tile />
                   <span>
                     <strong>{card.name}</strong>
-                    <small>{numberOf(card.series_id)}{card.revision > 1 && ` · ред. ${card.revision}`}</small>
+                    <small>{numberOf(card.series_id)}{card.revision > 1 && ` · ред. ${card.revision}`}{card.sample && " · Учебный пример"}</small>
                   </span>
                 </span>
                 <span className="execution" data-label="Исполнение">{card.execution}</span>
@@ -107,7 +107,7 @@ export default function Registry() {
             <Pager cursors={cursors} next={value.next_cursor}
               change={(cursors) => setFilters({ ...filters, cursors })}>
               {start + 1}–{start + value.items.length}
-              {!value.next_cursor && ` из ${plural(start + value.items.length, "проверки", "проверок", "проверок")}`}
+              {!value.next_cursor && ` из ${plural(start + value.items.length, "детали", "деталей", "деталей")}`}
             </Pager>
           </>
         )}

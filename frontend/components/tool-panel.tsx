@@ -205,13 +205,13 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
           <div className={`stock-callout${confirmed ? " done" : ""}`}>
             <Icon name={confirmed ? "circle-check1" : "info"} />
             <div><strong>{confirmed ? "Выбор подтверждён" : "Подтвердите применимость"}</strong>
-              <p>{confirmed ? "Позиция внесена в карточку. Остаток не изменён." :
+              <p>{confirmed ? "Позиция внесена в паспорт. Остаток не изменён." :
                 "Проверьте тип отверстия и условия обработки. Остаток на складе не изменится."}</p></div>
           </div>
         )}
         {!picked && !reset && data && <p>Выберите одну позицию из таблицы.</p>}
         {error && <p role="alert">{error}</p>}
-        {stale && <button className="link" onClick={() => { setStale(false); setError(""); reload(); }}>Обновить карточку</button>}
+        {stale && <button className="link" onClick={() => { setStale(false); setError(""); reload(); }}>Обновить паспорт</button>}
         <footer>
           <small>{picked ? (confirmed ? "Сохранено" : "Выбрано " + quantity + " " + label) : "Позиция не выбрана"}</small>
           {confirmed && onReport ? <button className="button" onClick={onReport}>К листу сверки<Icon name="arrow-right" /></button> :

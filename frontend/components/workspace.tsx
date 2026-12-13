@@ -33,7 +33,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
         <Link href="/" className="brand"><span><Icon name="layers" /></span>ТехКонтроль</Link>
         <nav aria-label="Основные разделы">
           <Link href="/" aria-current={!sources ? "page" : undefined}>
-            <Icon name={sources ? "sources-clipboard" : "clipboard-check"} />Проверки
+            <Icon name={sources ? "sources-clipboard" : "clipboard-check"} />Детали
           </Link>
           <Link href="/sources" aria-current={sources ? "page" : undefined}>
             <Icon name={sources ? "sources-database" : "database"} />Источники

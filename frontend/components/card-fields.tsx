@@ -14,8 +14,26 @@ export function clean(details: Details): Details {
 export function validDetails(details: Details, analysis: Props["analysis"]) {
   const data = clean(details);
   const variants = analysis.layout?.variants;
-  return !analysis.loading && Object.values(data).every(Boolean) &&
+  return !analysis.loading && Object.values(data).every((value) => !!value && value.length <= 300) &&
     (!variants?.length || variants.some((v) => v.execution === data.execution && v.figure === data.figure));
+}
+
+export function validBatchSize(value: string) {
+  return !value || (/^[1-9]\d{0,6}$/.test(value) && Number(value) <= 1_000_000);
+}
+
+export function BatchSize({ value, change }: { value: string; change: (value: string) => void }) {
+  const valid = validBatchSize(value);
+  return (
+    <label>
+      Размер партии, шт.
+      <input inputMode="numeric" placeholder="Необязательно" aria-label="Размер партии, шт."
+        aria-invalid={!valid} aria-describedby="batch-size-note" value={value}
+        onChange={(event) => change(event.target.value)} />
+      {valid ? <small id="batch-size-note">Число деталей в заказе. Потребность в инструменте задаётся отдельно.</small>
+        : <small role="alert" id="batch-size-note">Введите целое число от 1 до 1 000 000 или оставьте поле пустым.</small>}
+    </label>
+  );
 }
 
 type Props = {
@@ -115,7 +133,8 @@ export function CardFields({ value, change, version, analysis }: Props) {
         ) : <small>{variants.length
           ? custom ? "Укажите пару исполнения и рисунка из таблицы на чертеже." :
             "На листе найдена таблица исполнений. Выберите строку по заданию."
-          : "Таблица исполнений не найдена. Проверьте обозначение, исполнение и рисунок по оригиналу."}</small>}
+          : base && !manual ? "Таблица не найдена. Приняты базовое исполнение 00 и рисунок 1. Если в задании указаны другие данные, выберите «Указать вручную»." :
+            "Таблица исполнений не найдена. Проверьте обозначение, исполнение и рисунок по оригиналу."}</small>}
       </div>}
     </div>
   );

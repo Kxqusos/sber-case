@@ -12,7 +12,7 @@ import { ProcessPlan } from "./process-plan";
 import { CardRules } from "./rules";
 import { DocumentSearch } from "./document-search";
 import { ToolPanel } from "./tool-panel";
-import { Icon, numberOf, Status } from "./ui";
+import { Icon, numberOf, Status, Tile } from "./ui";
 import { useWorkspace } from "./workspace";
 
 type Tab = "review" | "tools" | "plan" | "details" | "history" | "report" | "rules" | "search";
@@ -25,7 +25,8 @@ type Props = {
 export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const { user } = useWorkspace();
   const [current, setCurrent] = useState(initial);
-  const [tab, setTab] = useState<Tab>("review");
+  const [tab, setTab] = useState<Tab>(initial.card.stage === "draft" ? "review" : "plan");
+  const [focus, setFocus] = useState<string>();
   const [edit, setEdit] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -59,18 +60,25 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
     if (!job || !(pending || job.status === "failed")) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let retries = 0;
     const poll = async () => {
       try {
         const updated = await getReviewJob(job.id, controller.signal);
         if (controller.signal.aborted) return;
         if (["queued", "running", "retry_wait"].includes(updated.status)) {
+          retries = 0;
           timer = setTimeout(poll, 1200);
           return;
         }
         if (pending) await refresh();
         if (updated.error && !controller.signal.aborted) setError(updated.error.message);
       } catch (e) {
-        if (!controller.signal.aborted) setError(message(e));
+        if (controller.signal.aborted) return;
+        if (e instanceof ApiError && [0, 429, 502, 503, 504].includes(e.status) && retries < 3) {
+          timer = setTimeout(poll, 2000 * 2 ** retries++);
+          return;
+        }
+        setError(message(e));
       }
     };
     void poll();
@@ -79,6 +87,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
 
   function open(next: Tab, editing = false) {
     setTab(next);
+    setFocus(undefined);
     setEdit(editing);
     setSelection(undefined);
     setManual(false);
@@ -120,7 +129,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   function rerun(saved: Version) {
     // Do not race a user in another tab by re-reading an unrelated version before POST.
     setCurrent(saved);
-    open("review");
+    open("plan");
     setPage(1);
     void submit({ path: "extractions", body: {
       document_version_id: saved.card.drawing_version_id, pages: [1],
@@ -134,27 +143,31 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
 
   const busy = sending || pending || stale;
   const tabs = [
+    { id: "plan", text: "Паспорт и маршрут", icon: "arrow-down-up" },
     { id: "review", text: "Сверка", icon: "review-scan-search" },
     { id: "tools", text: "Инструмент", icon: "review-wrench" },
-    { id: "plan", text: "Маршрут", icon: "arrow-down-up" },
     { id: "report", text: "Лист сверки", icon: "review-file-text" },
     { id: "rules", text: "Правила", icon: "clipboard-check1" },
     { id: "search", text: "Поиск", icon: "search" },
     { id: "history", text: "История", icon: "history" },
-    { id: "details", text: "Карточка", icon: "pencil" },
+    { id: "details", text: "Параметры", icon: "pencil" },
   ] as const;
 
   return (
     <div className="review-workspace">
       <header className="review-header">
         <div className="review-title">
-          <Link className="review-outline" aria-label="Все проверки" href="/"><Icon name="review-arrow-left" /></Link>
+          <Link className="review-outline" aria-label="Все детали" href="/"><Icon name="review-arrow-left" /></Link>
           <div className="review-title-main">
             <div><h1>{card.name}</h1><Status stage={card.stage} /></div>
-            <small>{numberOf(card.series_id)}　/　Исполнение {card.execution}　/　Редакция {String(card.revision).padStart(2, "0")}</small>
+            <small>{numberOf(card.series_id)}　/　Исполнение {card.execution}　/　Рис. {card.figure}
+              {card.batch_size != null && "　/　Партия " + card.batch_size.toLocaleString("ru-RU") + " шт."}</small>
           </div>
-          {["tools", "plan", "report", "rules", "search"].includes(tab) && <button className="review-outline" onClick={() => open("review")}>
-            <Icon name="arrow-left1" />К сверке
+          {tab === "plan" && allow("edit") && <button className="review-outline" disabled={busy} onClick={() => open("details", true)}>
+            <Icon name="pencil" />Изменить параметры
+          </button>}
+          {["tools", "report", "rules", "search"].includes(tab) && <button className="review-outline" onClick={() => open("plan")}>
+            <Icon name="arrow-left1" />К паспорту
           </button>}
           {tab === "review" && allow("edit") && !manual && (
             <button type="button" className="link" disabled={busy} onClick={() => open("details", true)}>Сменить исполнение</button>
@@ -189,15 +202,20 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         {error}
         <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
       </div>}
-      {tab === "review" && <ReviewSheet card={card} busy={busy} manual={manual} setManual={setManual}
+      {tab === "review" && <ReviewSheet card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
         page={page} setPage={setPage} selection={selection} setSelection={setSelection}
         extract={extract} editCard={() => open("details", true)} tools={() => open("tools")}
         decide={(item, region) => submit({ path: "decisions", body: { items: [item] } }, region)} />}
       {tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onReport={() => open("report")} />}
-      {tab === "plan" && (pending ? <p className="panel notice" role="status">Дождитесь завершения задания…</p> :
+      {tab === "plan" && (pending ? <section className="panel notice" role="status">
+        <Tile icon="scan-search" />
+        <h2>{job?.type === "extract" ? "Читаем чертёж и собираем паспорт" : "Обновляем данные детали"}</h2>
+        <p>Исполнение {card.execution} · Рис. {card.figure}. После обработки появится предварительный маршрут.</p>
+        <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
+      </section> :
         <ProcessPlan key={card.id + ":" + card.version} card={card} reload={reload}
-          review={() => open("review")} tools={() => open("tools")} />)}
+          review={(field) => { open("review"); setFocus(field); }} tools={() => open("tools")} />)}
       {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}
       {tab === "rules" && <CardRules card={card} busy={busy}

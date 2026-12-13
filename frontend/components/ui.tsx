@@ -38,11 +38,11 @@ export function Status({ stage }: { stage: Stage }) {
 }
 
 export function BackLink() {
-  return <Link href="/" className="back"><Icon name="arrow-left" />Все проверки</Link>;
+  return <Link href="/" className="back"><Icon name="arrow-left" />Все детали</Link>;
 }
 
 export function NewCardLink() {
-  return <Link className="button" href="/cards/new"><Icon name="plus" />Новая проверка</Link>;
+  return <Link className="button" href="/cards/new"><Icon name="plus" />Новая деталь</Link>;
 }
 
 export function Failure({ error, retry }: { error: string; retry: () => void }) {

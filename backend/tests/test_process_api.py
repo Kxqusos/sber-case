@@ -231,8 +231,10 @@ def test_plan_keeps_scoped_evidence_and_never_approves_tools(client, draft, conf
     assert length in links and links <= {length, thread}
     assert "Grade-Q" not in response.text
     assert plan["selected_tool"] is None and plan["catalog_snapshot_id"] == "s15"
+    assert plan["length_basis"] == "proposed"
     if confirm_thread:
         assert thread in links
+        assert plan["tool_previews"] == []
         assert {r["row_number"] for r in plan["tool_matches"]} == {10, 11, 13}
         assert all(
             r["quantity_check"] == "not_checked" and r["shortage"] is None
@@ -240,6 +242,11 @@ def test_plan_keeps_scoped_evidence_and_never_approves_tools(client, draft, conf
         )
     else:
         assert plan["tool_matches"] == []
+        assert {r["row_number"] for r in plan["tool_previews"]} == {10, 11, 13}
+        assert all(
+            r["quantity_check"] == "not_checked" and r["shortage"] is None
+            for r in plan["tool_previews"]
+        )
     after = client.get(card)
     assert before.headers["etag"] == after.headers["etag"]
     assert before.json() == after.json()
@@ -281,3 +288,219 @@ def test_conflicting_manual_values_and_cross_execution_clauses_are_excluded(clie
     assert control["surface"] == "8 сфер Ø23,5H6" and "80 %" in control["reason"]
     assert any("Покрытие" in warning for warning in plan["warnings"])
     assert "Хтв.24" not in str(plan) and "Азотировать" not in str(plan)
+
+
+def provisional_fields(db, draft, lengths=("125−0,2",), threads=("М5-6Н",)):
+    from app.evidence import EvidenceInput, insert
+
+    root, _, drawing = draft
+    fields = []
+    for key, value, texts in (("length", "125", lengths), ("thread", "M5-6H", threads)):
+        ids = []
+        for i, raw in enumerate(texts):
+            region = EvidenceInput(
+                address={"type": "pdf", "page": 1, "bbox": [0.2, 0.2 + i * 0.1, 0.3, 0.08]},
+                execution="03",
+                figure="2",
+            )
+            ids.append(insert(db, root.split("/")[-1], drawing, region, raw)["id"])
+        proposed = {"value": value, "evidence_ids": ids, "reading_status": "read"}
+        if key == "length":
+            proposed.update(unit="mm", lower="-0.2")
+        fields.append({"field": key, "confirmed": False, "proposed": proposed})
+    set_readings(db, drawing, "shaft", fields)
+
+
+@pytest.mark.parametrize("case", ["findings", "mismatched", "ambiguous"])
+def test_suspect_dimensions_and_thread_callouts_do_not_drive_screening(client, draft, case):
+    from app.db import engine
+    from app.inventory import import_snapshot
+
+    _, card, drawing = draft
+    with engine.begin() as db:
+        import_snapshot(db, workbook(), AS_OF)
+        if case == "findings":
+            provisional_fields(db, draft)
+            issues = [{"state": "open", "field": k} for k in ("length", "thread")]
+            db.execute(
+                text("UPDATE cards SET findings=:issues WHERE drawing_version_id=:drawing"),
+                {"drawing": drawing, "issues": json.dumps(issues)},
+            )
+        elif case == "mismatched":
+            provisional_fields(db, draft, ("145−0,2",), ("М52-6Н",))
+        else:
+            provisional_fields(db, draft, ("125 или 145",), ("М5-6Н", "М8-6Н"))
+    plan = client.get(card + "/process-plan").json()
+    assert plan["length_basis"] == "missing"
+    assert plan["tool_previews"] == plan["tool_matches"] == []
+    assert plan["selected_tool"] is None
+
+
+@pytest.mark.parametrize("lengths", [("125−0,2", "140−0,2"), ("125+0,2",), ("125",), ("",)])
+def test_auto_screen_requires_unambiguous_dimension_and_signed_deviation(client, draft, lengths):
+    from app.db import engine
+
+    _, card, _ = draft
+    with engine.begin() as db:
+        provisional_fields(db, draft, lengths=lengths)
+    plan = client.get(card + "/process-plan").json()
+    assert plan["length_basis"] == "missing"
+
+
+def test_proposal_preserves_card_and_only_uses_the_selected_register(client, draft, monkeypatch):
+    from app import plan_model
+    from app.db import engine
+    from app.equipment import import_equipment
+    from app.retrieval import run_once
+
+    root, card, drawing = draft
+    with engine.begin() as db:
+        provisional_fields(db, draft)
+        db.execute(
+            text("UPDATE cards SET batch_size=57 WHERE drawing_version_id=:drawing"),
+            {"drawing": drawing},
+        )
+    first, _ = import_equipment(equipment_pdf(second="120"), "first.pdf")
+    second, _ = import_equipment(equipment_pdf(second="400"), "second.pdf")
+    for version in (first, second):
+        assert run_once(document_version_id=version, text_only=True)
+    before = client.get(card)
+    url = card + "/process-plan"
+    plan = client.get(url, params={"equipment_version_id": second}).json()
+    assert plan["length_basis"] == "proposed" and plan["batch_size"] == 57
+
+    def choose(current, menus):
+        assert current == plan and current["equipment_version_id"] == second
+        return {key: next(iter(options)) for key, options in menus.items()}
+
+    monkeypatch.setenv("MODEL_SOCKET", "/test/unused")
+    monkeypatch.setattr(plan_model, "_complete", choose)
+    response = client.post(
+        url + "/proposal", json={"version": plan["version"], "equipment_version_id": second}
+    )
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    proposal = response.json()
+    assert proposal["status"] == "generated" and proposal["model"] and proposal["prompt_version"]
+    for key in ("card_id", "version", "input_version", "equipment_version_id"):
+        assert proposal[key] == plan[key]
+    assert proposal["blank"]["evidence_ids"] == plan["operations"][0]["evidence_ids"]
+    assert [(s["number"], s["evidence_ids"]) for s in proposal["steps"]] == [
+        (op["number"], op["evidence_ids"]) for op in plan["operations"]
+    ]
+    for step in proposal["steps"]:
+        for evidence_id in step["evidence_ids"]:
+            assert (
+                client.get(root + "/evidence/" + evidence_id).json()["document_version_id"]
+                == drawing
+            )
+    after = client.get(card)
+    assert after.headers["etag"] == before.headers["etag"] and after.json() == before.json()
+    with engine.connect() as db:
+        assert (
+            db.scalar(
+                text("SELECT count(*) FROM card_versions WHERE card_id=:id"),
+                {"id": plan["card_id"]},
+            )
+            == 1
+        )
+        assert (
+            db.scalar(
+                text("SELECT count(*) FROM review_jobs WHERE card_id=:id"), {"id": plan["card_id"]}
+            )
+            == 0
+        )
+
+
+def test_proposal_checks_access_version_and_register_before_inference(client, draft, monkeypatch):
+    from app import plan_model
+
+    root, card, drawing = draft
+    url = card + "/process-plan/proposal"
+    monkeypatch.setattr(plan_model, "propose", lambda _: pytest.fail("Unexpected model invocation"))
+    assert (
+        client.post(
+            url, headers={"Origin": "https://other.invalid"}, json={"version": 1}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(url.replace(root, "/api/v1/projects/other"), json={"version": 1}).status_code
+        == 404
+    )
+    assert client.post(url, json={"version": 1, "equipment_version_id": drawing}).status_code == 404
+    for invalid in (
+        {"version": True},
+        {"version": 0},
+        {"version": "1"},
+        {"version": 1, "operations": []},
+    ):
+        assert client.post(url, json=invalid).status_code == 422
+    changed = client.patch(
+        card,
+        json={"batch_size": 8},
+        headers={"Idempotency-Key": str(uuid4()), "If-Match": client.get(card).headers["etag"]},
+    )
+    assert changed.status_code == 200 and changed.json()["input_version"] == 1
+    stale = client.post(url, json={"version": 1})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "version_conflict"
+    client.cookies.clear()
+    assert client.post(url, json={"version": changed.json()["version"]}).status_code == 401
+
+
+@pytest.mark.parametrize("change,status", [("session", 401), ("version", 409), ("register", 409)])
+def test_proposal_discards_model_output_when_access_or_inputs_change(
+    client, draft, monkeypatch, change, status
+):
+    from app import plan_model
+    from app.db import engine
+    from app.equipment import import_equipment
+    from app.http import fingerprint
+
+    _, card, _ = draft
+    with engine.begin() as db:
+        provisional_fields(db, draft)
+    token = fingerprint(client.cookies["session"])
+
+    def while_model_runs(plan):
+        assert plan["operations"]
+        with engine.begin() as db:
+            if change == "session":
+                db.execute(text("DELETE FROM sessions WHERE token_hash=:token"), {"token": token})
+            elif change == "version":
+                db.execute(
+                    text("UPDATE cards SET version=version+1 WHERE id=:card"),
+                    {"card": plan["card_id"]},
+                )
+            else:
+                import_equipment(equipment_pdf(), "added.pdf")
+        return {"model": "do-not-return", "status": "generated"}
+
+    monkeypatch.setattr(plan_model, "propose", while_model_runs)
+    response = client.post(card + "/process-plan/proposal", json={"version": 1})
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == (
+        "session_required" if status == 401 else "version_conflict"
+    )
+    assert "do-not-return" not in response.text
+
+
+def test_proposal_keeps_fallback_separate_from_insufficient_input(client, draft, monkeypatch):
+    from threading import BoundedSemaphore
+
+    from app import plan_model, process_plan
+    from app.db import engine
+
+    _, card, _ = draft
+    url = card + "/process-plan/proposal"
+    monkeypatch.delenv("MODEL_SOCKET", raising=False)
+    empty = client.post(url, json={"version": 1, "equipment_version_id": None}).json()
+    assert empty["status"] == "insufficient" and not empty["steps"] and empty["blank"] is None
+    with engine.begin() as db:
+        provisional_fields(db, draft)
+    fallback = client.post(url, json={"version": 1}).json()
+    assert fallback["status"] == "fallback" and fallback["model"] is None
+    assert fallback["blank"]["evidence_ids"] and fallback["steps"] == []
+
+    monkeypatch.setattr(process_plan, "_slots", BoundedSemaphore(0))
+    monkeypatch.setattr(plan_model, "propose", lambda _: pytest.fail("No free inference slots"))
+    assert client.post(url, json={"version": 1}).json() == fallback

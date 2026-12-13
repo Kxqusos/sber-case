@@ -4,31 +4,12 @@
 .creation form { padding: 28px 27px 36px; }
 .card-form, .guide, .properties { display: flex; flex-direction: column; gap: 20px; }
 .card-form { margin: 0; border: 0; padding: 0; min-width: 0; }
-.card-form > small { max-width: 490px; min-height: 48px; display: flex; align-items: center; }
-.card-form label { display: grid; gap: 7px; font-size: 13px; font-weight: 500; line-height: 18px; min-width: 0; }
+.card-form label { display: grid; align-content: start; gap: 7px; font-size: 13px; font-weight: 500; line-height: 18px; min-width: 0; }
+.card-form input[aria-invalid="true"] { border-color: var(--danger); }
+.snapshot-failure .notice { align-items: flex-start; text-align: left; padding: 0; font-size: 13px; gap: 6px; }
 .fields { display: grid; grid-template-columns: 350fr 290fr; gap: 16px; padding-block: 1px; }
-.card-form .training {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  min-height: 48px;
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 20px;
-  cursor: pointer;
-}
-.training small { display: block; margin-top: 3px; }
-.training input {
-  flex: none;
-  appearance: none;
-  padding: 0;
-  margin: 0;
-  width: 19px;
-  height: 19px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-.training input:checked { background: var(--primary) url("/icons/check.svg") no-repeat center; border-color: var(--primary); }
+.create-actions .link { min-height: 40px; }
+.create-actions .link:disabled { color: var(--muted); text-decoration: none; }
 .actions { display: flex; align-items: center; justify-content: space-between; padding-top: 22px; border-top: 1px solid var(--line); }
 .cancel { color: var(--muted); padding: 8px; font-weight: 500; }
 .cancel:hover { color: var(--ink); }
@@ -97,6 +78,7 @@
   .document { padding: 16px; font-size: 13px; }
   .document .tile { display: none; }
   .actions { flex-wrap: wrap; gap: 8px; }
+  .create-actions .button, .create-actions .link { width: 100%; justify-content: center; }
 }
 
 .drawing-layout {
@@ -119,3 +101,6 @@
 }
 .edit-actions .button { min-height: 40px; height: auto; padding-block: 9px; white-space: normal; }
 .edit-actions .link[disabled] { opacity: .6; }
+.baseline { border-top: 1px solid var(--line); padding-top: 14px; }
+.baseline summary { color: var(--primary); font-weight: 500; }
+.baseline p { margin: 8px 0 12px; font-size: 13px; }

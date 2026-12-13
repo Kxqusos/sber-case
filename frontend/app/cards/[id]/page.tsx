@@ -7,7 +7,7 @@ import { useCallback, useState } from "react";
 import { ApiError, contentUrl, getCard, listSnapshots, previewUrl, updateCard, type Card } from "@/lib/api";
 import { useDrawingLayout } from "@/lib/drawing";
 import { fieldName, formatValue, type Version } from "@/lib/review";
-import { CardFields, clean, validDetails } from "@/components/card-fields";
+import { BatchSize, CardFields, clean, validBatchSize, validDetails } from "@/components/card-fields";
 import { message, useCommandKey, useRequest } from "@/components/requests";
 import { BackLink, dateTime, Failure, numberOf, Status } from "@/components/ui";
 
@@ -26,7 +26,7 @@ export default function DetailPage() {
     <>
       <BackLink />
       {error ? <Failure error={error} retry={retry} /> : !value ? (
-        <p role="status" className="notice">Открываем проверку…</p>
+        <p role="status" className="notice">Открываем паспорт детали…</p>
       ) : <CardDetail {...value} reload={retry} />}
     </>
   );
@@ -38,6 +38,7 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
   const [unavailable, setUnavailable] = useState(false);
   const [editing, setEditing] = useState(edit);
   const [details, setDetails] = useState(clean(card));
+  const [batch, setBatch] = useState(card.batch_size?.toString() ?? "");
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -46,8 +47,10 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
   const snapshot = snapshots.value?.find((item) => item.id === card.catalog_snapshot_id);
   const canEdit = card.available_actions.includes("edit");
   const analysis = useDrawingLayout(editing ? card.drawing_version_id : "");
-  const valid = validDetails(details, analysis);
-  const changed = JSON.stringify(clean(details)) !== JSON.stringify(clean(card));
+  const valid = validDetails(details, analysis) && validBatchSize(batch);
+  const batchSize = batch ? Number(batch) : null;
+  const batchChanged = batchSize !== (card.batch_size ?? null);
+  const changed = batchChanged || JSON.stringify(clean(details)) !== JSON.stringify(clean(card));
   const newVariant = clean(details).execution !== card.execution || clean(details).figure !== card.figure;
 
   async function save(event: React.FormEvent) {
@@ -55,7 +58,7 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
     if (!valid || !changed || busy || stale) return;
     setError("");
     setBusy(true);
-    const patch = clean(details);
+    const patch = { ...clean(details), ...(batchChanged && { batch_size: batchSize }) };
     const shouldRun = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "rerun";
     try {
       const saved = await updateCard(card.id, patch, etag, commandKey(patch));
@@ -89,14 +92,15 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
           )}
         </section>
         <section className="panel properties">
-          <h2>Карточка проверки</h2>
+          <h2>{card.sample ? "Учебный пример" : "Реквизиты детали"}</h2>
           {editing ? (
             <form onSubmit={save}>
               <fieldset disabled={busy} className="card-form">
                 <CardFields value={details} change={setDetails} version={card.drawing_version_id} analysis={analysis} />
+                <BatchSize value={batch} change={setBatch} />
                 {newVariant && <p className="variant-change">
                   Смена исполнения или рисунка сбросит предложения, подтверждения и выбор инструмента.
-                  Исходные значения останутся в карточке.
+                  Исходные значения останутся в паспорте.
                 </p>}
                 {error && <p role="alert">{error}</p>}
                 {stale && <button className="link" type="button" onClick={reload}>Загрузить актуальную версию</button>}
@@ -106,6 +110,7 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
                     setError("");
                     setStale(false);
                     setDetails(clean(card));
+                    setBatch(card.batch_size?.toString() ?? "");
                   }}>Отмена</button>
                   <button type="submit" className={newVariant && rerun ? "link" : "button"} disabled={!valid || !changed || busy || stale}>
                     {busy ? "Сохраняем…" : "Сохранить"}
@@ -120,16 +125,17 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
               <dl>
                 <dt>Исполнение</dt><dd>{card.execution}</dd>
                 <dt>Рисунок</dt><dd>{card.figure}</dd>
+                <dt>Размер партии</dt><dd>{card.batch_size ? card.batch_size.toLocaleString("ru-RU") + " шт." : "Не указан"}</dd>
                 <dt>Снимок склада</dt>
                 <dd>{!card.catalog_snapshot_id ? "Не выбран" : snapshot
                   ? snapshot.as_of.split("-").reverse().join(".") : card.catalog_snapshot_id}</dd>
                 <dt>Изменено</dt><dd>{dateTime(card.updated_at)} МСК</dd>
               </dl>
-              {!!card.fields.length && (
+              {card.fields.some((field) => field.raw_value != null) && (
                 <>
                   <h3>Исходные значения</h3>
                   <dl>
-                    {card.fields.map(({ field, raw_value, unit, scope }) => (
+                    {card.fields.filter((item) => item.raw_value != null).map(({ field, raw_value, unit, scope }) => (
                       <div className="field-value" key={`${field}-${scope}`}>
                         <dt>{fieldName(field)}</dt>
                         <dd>{formatValue(raw_value, unit)}</dd>
@@ -152,9 +158,9 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
               {canEdit && <button className="button" onClick={() => setEditing(true)}>Изменить данные</button>}
             </>
           )}
-          {!editing && <p>{canEdit
-            ? "При смене исполнения или рисунка потребуется повторить сверку."
-            : "Учебная карточка для просмотра. Исходный файл содержит демонстрационные данные."}</p>}
+          {!editing && <p>{card.sample ? "Пример доступен для просмотра. Для анализа загрузите свой учебный чертёж."
+            : canEdit ? "Размер партии можно изменить без повторного анализа. При смене исполнения или рисунка потребуется новая сверка."
+            : "Реквизиты доступны только для просмотра."}</p>}
         </section>
       </div>
     </>

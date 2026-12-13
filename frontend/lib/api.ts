@@ -136,7 +136,7 @@ export function createCard(data: CardCreate, key: string) {
 
 async function versionedCard(response: Response) {
   const etag = response.headers.get("ETag");
-  if (!etag) throw new ApiError(502, "Сервер не передал версию карточки.");
+  if (!etag) throw new ApiError(502, "Сервер не передал версию паспорта.");
   const card: Card = await response.json();
   return { card, etag };
 }
@@ -146,7 +146,7 @@ export async function getCard(id: string) {
 }
 
 export async function updateCard(
-  id: string, patch: Pick<Schema["CardPatch"], "name" | "execution" | "figure">,
+  id: string, patch: Pick<Schema["CardPatch"], "name" | "execution" | "figure" | "batch_size">,
   etag: string, key: string,
 ) {
   const response = await request(projectPath + "/cards/" + encode(id), {

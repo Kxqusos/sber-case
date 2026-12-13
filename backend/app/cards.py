@@ -17,6 +17,7 @@ Label = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=300, pattern="^[^\\x00]+$"),
 ]
 Stage = Literal["draft", "processing", "review", "ready", "issued", "archived"]
+BatchSize = Annotated[int, Field(strict=True, ge=1, le=1_000_000)]
 
 
 class InputField(BaseModel):
@@ -34,6 +35,8 @@ class Draft(BaseModel):
     drawing_version_id: Label
     execution: Label
     figure: Label
+    batch_size: BatchSize | None = None
+    start_analysis: bool = Field(default=False, strict=True)
     catalog_snapshot_id: Label | None = None
     fields: list[InputField] = Field(default_factory=list, max_length=100)
     ruleset_id: None = None
@@ -46,6 +49,7 @@ class Patch(BaseModel):
     name: Label | None = None
     execution: Label | None = None
     figure: Label | None = None
+    batch_size: BatchSize | None = None
     tool_request: dict | None = None
     fields: list[InputField] | None = Field(default=None, max_length=100)
 
@@ -61,6 +65,7 @@ def summary(row):
                 "version",
                 "input_version",
                 "stage",
+                "sample",
                 "name",
                 "execution",
                 "figure",
@@ -79,6 +84,7 @@ def detail(row):
     checked = row["stage"] in ("ready", "issued")
     card.update(
         drawing_version_id=row["drawing_version_id"],
+        batch_size=row["batch_size"],
         catalog_snapshot_id=row["catalog_snapshot_id"],
         ruleset_id="demo-rules" if checked else row.get("applied_ruleset"),
         fields=row["fields"],
@@ -195,7 +201,7 @@ def save_version(
     updated = (
         db.execute(
             text("""UPDATE cards SET
-        stage=:stage, name=:name, execution=:execution, figure=:figure,
+        stage=:stage, name=:name, execution=:execution, figure=:figure, batch_size=:batch_size,
         latest_job=:latest_job, fields=:fields, findings=:findings, open_findings=:count,
         selected_tool=:selected_tool, tool_request=:tool_request, check_run_id=:check_run_id,
         version=version+1,input_version=input_version+:delta,updated_at=clock_timestamp()
@@ -315,21 +321,40 @@ def create(project_id: str, db: Access, request: Request, draft: Draft):
         row = (
             db.execute(
                 text("""INSERT INTO cards(project_id,id,series_id,name,execution,figure,
-            author_id,drawing_version_id,catalog_snapshot_id,fields)
+            author_id,drawing_version_id,catalog_snapshot_id,fields,batch_size)
             VALUES (:project,:id,:series,:name,:execution,:figure,
-                :user,:drawing_version_id,:catalog_snapshot_id,:fields) RETURNING *"""),
+                :user,:drawing_version_id,:catalog_snapshot_id,:fields,:batch_size) RETURNING *"""),
                 params,
             )
             .mappings()
             .one()
         )
         snapshot(db, row)
+        if draft.start_analysis:
+            from app.review import enqueue
+
+            # Keep both versions and the first-page job in the create transaction.
+            enqueue(
+                db,
+                row,
+                "extract",
+                "extraction_started",
+                {},
+                regions=[{"page": 1, "bbox": [0, 0, 1, 1]}],
+            )
+            row = get_row(db, project_id, row["id"])
         body = {
             k: row[k] for k in ("id", "series_id", "revision", "version", "input_version", "stage")
         }
         return 201, body, {"ETag": etag(row), "Location": f"{request.url.path}/{row['id']}"}
 
-    return command(db, request, draft.model_dump(), execute)
+    # Preserve the command fingerprint of clients that predate automatic analysis.
+    payload = draft.model_dump()
+    if not draft.start_analysis:
+        del payload["start_analysis"]
+    if draft.batch_size is None:
+        del payload["batch_size"]
+    return command(db, request, payload, execute)
 
 
 def get_row(db: Connection, project: str, id: str, *, lock=False):
@@ -368,13 +393,17 @@ def historical_card(project_id: str, card_id: str, version: Annotated[int, Path(
 @router.patch("/cards/{card_id}", operation_id="updateCard")
 def change(project_id: str, card_id: str, db: Access, request: Request, patch: Patch):
     changes = patch.model_dump(exclude_unset=True)
-    if not changes or any(v is None and k != "tool_request" for k, v in changes.items()):
+    if not changes or any(
+        v is None and k not in ("tool_request", "batch_size") for k, v in changes.items()
+    ):
         raise Problem(422, "invalid_field", "Укажите изменённые значения карточки.")
     current = get_row(db, project_id, card_id, lock=True)
 
     def execute():
         require_edit(current, request)
         modified = changes.copy()
+        # Batch size is planning context. Editing it increments version only,
+        # preserving the checked drawing inputs and the independent tool request.
         inputs = any(modified.get(k, current[k]) != current[k] for k in ("execution", "figure"))
         if "tool_request" in modified:
             from app.inventory import validate_request

@@ -13,6 +13,7 @@ import { useWorkspace } from "./workspace";
 
 type Props = {
   card: Card;
+  initialField?: string;
   busy: boolean;
   manual: boolean;
   setManual: (next: boolean) => void;
@@ -97,10 +98,10 @@ function Comparison({ field, issue }: { field: CardField; issue?: Finding }) {
         </div>
       ) : (
         <div className={isRequirement(field.field) ? "review-values long-values" : "review-values"}>
-          <div className={issue && !missing ? "mismatch" : ""}>
-            <small>В карточке</small><strong>{formatValue(field.raw_value, field.unit)}</strong>
-          </div>
-          <div className={value?.value ? "read" : ""}>
+          {!missing && <div className={issue ? "mismatch" : ""}>
+            <small>В исходных данных</small><strong>{formatValue(field.raw_value, field.unit)}</strong>
+          </div>}
+          <div className={value?.value ? "read" : ""} style={missing ? { gridColumn: "1 / -1" } : undefined}>
             <small>{title}</small><strong>{value?.value ? formatValue(value.value, unit) : "Уточнить"}</strong>
           </div>
         </div>
@@ -114,7 +115,7 @@ function Comparison({ field, issue }: { field: CardField; issue?: Finding }) {
         <small>Отклонения · нижнее {value.lower == null ? "—" : formatValue(value.lower, unit)}
           {" · "}верхнее {value.upper == null ? "—" : formatValue(value.upper, unit)}</small>
       )}
-      {field.confirmed && !issue && <small>Значение подтверждено и сохранено в карточке.</small>}
+      {field.confirmed && !issue && <small>Значение подтверждено и сохранено в паспорте.</small>}
     </>
   );
 }
@@ -147,10 +148,13 @@ function FieldList({ fields, busy, select }: {
 
 /** Present source and draft separately. No proposal is committed until the engineer decides. */
 export function ReviewSheet({
-  card, busy, manual, setManual, page, setPage, selection, setSelection, extract, decide, editCard, tools,
+  card, initialField, busy, manual, setManual, page, setPage, selection, setSelection, extract, decide, editCard, tools,
 }: Props) {
   const { user } = useWorkspace();
-  const [picked, setPicked] = useState<string>();
+  const [picked, setPicked] = useState<string | undefined>(() => {
+    const field = card.fields.find((item) => item.field === initialField);
+    return field ? key(field) : undefined;
+  });
   const [pickedSource, setPickedSource] = useState<string>();
   const [asking, setAsking] = useState(false);
   const issues = card.findings.filter((f) => f.state === "open");
@@ -273,7 +277,7 @@ export function ReviewSheet({
               <Icon name="circle-check1" />
               <div><strong>Поля чертежа подтверждены</strong>
                 <p>{card.selected_tool ? "Инструмент выбран. В разделе «Лист сверки» доступен черновик PDF."
-                  : "Значения сохранены в карточке. Вы можете перейти к выбору инструмента."}</p>
+                  : "Значения сохранены в паспорте. Вы можете перейти к выбору инструмента."}</p>
               </div>
             </div>}
             {active && !overview && (

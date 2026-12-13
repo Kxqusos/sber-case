@@ -7,7 +7,7 @@ import type { Card } from "@/lib/api";
 import { fieldName, formatValue, getHistory, getVersion, readingSource, type Decision } from "@/lib/review";
 
 const titles: Record<string, string> = {
-  created: "Создан черновик", updated: "Изменены данные карточки",
+  created: "Создан черновик", updated: "Изменены данные паспорта",
   extraction_started: "Запущено распознавание", extraction_completed: "Подготовлены предложения",
   extraction_failed: "Распознавание не удалось", manual_review: "Открыта ручная проверка",
   decisions: "Сохранено решение", check_started: "Запущена сверка", check_completed: "Сверка выполнена",

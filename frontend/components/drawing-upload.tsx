@@ -77,7 +77,7 @@ export function DrawingUpload({ onChange }: { onChange: (versionId: string) => v
             <small>{fileInfo(drawing.file.size, drawing.pages)}</small>
             <span className="badge succeeded">Загружен</span>
           </div>
-          <button type="button" className="remove" aria-label="Убрать чертёж из карточки" onClick={clear}><Icon name="x" /></button>
+          <button type="button" className="remove" aria-label="Убрать чертёж" onClick={clear}><Icon name="x" /></button>
         </div>
       ) : busy ? (
         <div role="status" className="upload">

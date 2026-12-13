@@ -123,6 +123,7 @@ def run(client: httpx.Client) -> None:
     draft = {
         "name": name,
         "drawing_version_id": version_id,
+        "batch_size": 25,
         "execution": "00",
         "figure": "1",
     }
@@ -226,10 +227,19 @@ def run(client: httpx.Client) -> None:
     plan = body(client.get(f"{detail}/process-plan"), "ProcessPlan")
     check(
         plan["version"] == reviewed["version"]
+        and plan["batch_size"] == 25
         and plan["part_kind"] == "unknown"
         and not plan["operations"]
         and plan["warnings"],
         "По пустому листу нельзя назначать операции",
+    )
+    proposal = body(
+        client.post(f"{detail}/process-plan/proposal", json={"version": plan["version"]}),
+        "PlanProposal",
+    )
+    check(
+        proposal["status"] == "insufficient" and not proposal["steps"] and not proposal["blank"],
+        "Нет данных для выбора заготовки или операций",
     )
     body(client.get(f"{version}/equipment-review"), "ApiError", 404)
     result = body(

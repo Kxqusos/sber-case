@@ -97,7 +97,7 @@ export function readingSource(value: CardField["proposed"]) {
     case "import": return "Из PDF";
     case "model": return "Локальная модель";
     case "manual": return "Ручной ввод";
-    default: return "Данные карточки";
+    default: return "Данные паспорта";
   }
 }
 

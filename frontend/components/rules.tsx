@@ -130,7 +130,7 @@ function RunAction({ card, busy, run }: CardProps) {
       <button className="button" disabled={busy || (repeated && !reason.trim())}>
         <Icon name="clipboard-check" />{repeated ? "Повторить сверку" : "Проверить по правилам"}
       </button>
-      <small>Используются текущие значения карточки. Повторное распознавание не запускается.</small>
+      <small>Используются текущие значения паспорта. Повторное распознавание не запускается.</small>
     </form>
   );
 }
@@ -170,7 +170,7 @@ function Results({ check, profile, show }: { check: CheckRun; profile: Ruleset; 
   return (
     <>
       <div className="review-between rule-filters">
-        <small>Версия карточки {check.version} · {dateTime(check.updated_at)} МСК</small>
+        <small>Версия паспорта {check.version} · {dateTime(check.updated_at)} МСК</small>
         <select aria-label="Статус проверки правил" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">Все результаты · {results.length}</option>
           {states.map((status) => {
@@ -213,7 +213,7 @@ export function CardRules(props: CardProps) {
         {error ? <Failure error={error} retry={retry} /> :
           !value || pending ? <p className="notice" role="status">{pending ? "Дождитесь завершения задания…" : "Загружаем сверку…"}</p> :
           !check ? <p className="notice">{card.stage === "draft" ?
-            "Откройте ручной режим или начните распознавание на вкладке «Сверка»." : "Для этой карточки пока нет результатов сверки."}</p> :
+            "Откройте ручной режим или начните распознавание на вкладке «Сверка»." : "Для этого паспорта пока нет результатов сверки."}</p> :
           !value.current ? <p className="notice">Данные изменились. Выполните новую сверку.</p> :
           !profile || !check.results.some((item) => item.rule_code) ?
             <p className="notice">В предыдущей сверке профиль правил не применялся. Повторите сверку.</p> :

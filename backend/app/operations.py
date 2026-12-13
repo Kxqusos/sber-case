@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from app.machines import match_machines
 
-PROFILE = "route-study-1"
+PROFILE = "route-study-2"
 LABELS = {
     "material": "Материал",
     "mass": "Масса детали",
@@ -57,20 +57,21 @@ def build_operations(kind, fields, rows):
             scope = reading.get("scope")
             suffix = f" ({scope})" if scope and key != "contact_patch" else ""
             reasons.append(f"{LABELS[key]} — {_display(key, reading)}{suffix}")
-        uncertain = [LABELS[k].lower() for k in present if not fields[k]["confirmed"]]
-        if uncertain:
-            questions.insert(0, "Сверить с чертежом поля «" + "», «".join(uncertain) + "».")
         length = fields.get("length")
         size = None
         if (
             operation == "turning"
             and length
-            and length["confirmed"]
+            and (length["confirmed"] or length.get("preview"))
             and length.get("unit") == "mm"
             and length.get("value")
         ):
             size = Decimal(length["value"])
         machines = match_machines(rows, operation, size) if screen else []
+        if size is not None and not length["confirmed"]:
+            for item in machines:
+                if item["status"] in {"candidate", "exceeds"}:
+                    item["reason"] = "По распознанному размеру. " + item["reason"]
         if (
             rows
             and screen

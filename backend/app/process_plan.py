@@ -1,17 +1,22 @@
 """Read-only planning from a single card revision, drawing, register and stock snapshot."""
 
+import re
 from collections import Counter
+from threading import BoundedSemaphore
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from app import corpus, inventory, machines, operations, retrieval, rules, stock
+from app import corpus, inventory, machines, operations, plan_model, retrieval, rules, stock, vision
 from app.cards import active, get_row
-from app.http import Access, missing
+from app.db import engine
+from app.http import Access, Problem, authorized, missing
 from app.pages import read_layout
 from app.search import Identifier
 
 router = APIRouter()
+_slots = BoundedSemaphore(2)
 
 
 def _registers(db, project):
@@ -60,6 +65,24 @@ def equipment_review(project_id: str, id: str, db: Access):
     source = _select(_registers(db, project_id), id)
     rows = _equipment_rows(db, project_id, source)
     return {"source": source, "conflicts": machines.equipment_conflicts(rows)}
+
+
+def _readable_length(value, texts):
+    """The first link must be the dimension. Other links may identify its table row."""
+    if rules._units(value, texts[0])[0] != "passed":
+        return False
+    if any(re.match(r"^[+−-]?\d", t) for t in texts[1:]):
+        return False
+    raw = vision._canonical(texts[0])
+    try:
+        limits = vision._length_limits(value, value["value"], raw, raw)
+        return limits == {
+            side: vision._decimal(value[side])
+            for side in ("upper", "lower")
+            if value.get(side) is not None
+        }
+    except ValueError:
+        return False
 
 
 def _inputs(db, card, warnings):
@@ -117,6 +140,19 @@ def _inputs(db, card, warnings):
         if result["status"] == "failed" and key in valid:
             del valid[key]
             warnings.append(f"Поле «{operations.LABELS[key]}» исключено. {result['message']}")
+    # Only use a proposal for provisional screening if it can be read back
+    # from the same PDF. A conflict with supplied data still needs a decision.
+    conflicts = {f["field"] for f in card["findings"] if f["state"] == "open"}
+    for key in ("length", "thread"):
+        value = valid.get(key)
+        if not value or value["confirmed"] or not value.get("value") or key in conflicts:
+            continue
+        texts = [(sources[i]["raw_text"] or "").strip() for i in value["evidence_ids"]]
+        if key == "length":
+            value["preview"] = _readable_length(value, texts)
+        else:
+            target = stock.marking(value["value"])
+            value["preview"] = bool(target and all(stock.marking(t) == target for t in texts))
     return valid
 
 
@@ -124,8 +160,11 @@ def _stock(db, card, thread, plan):
     if not thread:
         return
     warnings = plan["warnings"]
-    if not thread["confirmed"] or len(thread["evidence_ids"]) != 1:
-        warnings.append("Для подбора метчиков подтвердите одну выноску резьбы.")
+    preview = not thread["confirmed"]
+    if (preview and not thread.get("preview")) or (
+        not preview and len(thread["evidence_ids"]) != 1
+    ):
+        warnings.append("Выберите выноску резьбы на чертеже для подбора метчиков.")
         return
     target = stock.marking(thread.get("value") or "")
     if not target:
@@ -137,7 +176,7 @@ def _stock(db, card, thread, plan):
         warnings.append("В карточке нет доступного снимка склада.")
         return
     plan["as_of"] = info["as_of"]
-    request = card["tool_request"]
+    request = None if preview else card["tool_request"]
     unit, quantity = "pcs", None
     if request:
         if (
@@ -150,6 +189,7 @@ def _stock(db, card, thread, plan):
             )
             return
         unit, quantity = request["unit"], request["quantity"]
+    matches = plan["tool_previews"] if preview else plan["tool_matches"]
     for row in db.execute(
         text(inventory.ROWS + " AND attributes->>'kind'='tap' ORDER BY row_number"),
         {"project": project, "snapshot": snapshot},
@@ -157,7 +197,7 @@ def _stock(db, card, thread, plan):
         result = stock.classify(row, target, unit, quantity)
         if result and result[0] == "matches":
             match = {**inventory.present(row), **result[1]}
-            plan["tool_matches"].append(match)
+            matches.append(match)
             selected = card["selected_tool"]
             if (
                 selected
@@ -173,8 +213,12 @@ def _stock(db, card, thread, plan):
                 }
             ):
                 plan["selected_tool"] = selected
-    if not plan["tool_matches"]:
-        warnings.append("По подтверждённой выноске нет точных совпадений на выбранном складе.")
+    if not matches:
+        warnings.append("По указанной маркировке нет точных совпадений на выбранном складе.")
+    elif preview:
+        warnings.append(
+            "Метчики найдены по маркировке. Для заявки выберите одну выноску и укажите потребность."
+        )
     elif not quantity:
         warnings.append(
             "Количество не задано. Показаны совпадения по маркировке в штуках."
@@ -203,6 +247,8 @@ def process_plan(
         "card_id": card_id,
         "version": card["version"],
         "input_version": card["input_version"],
+        "batch_size": card["batch_size"],
+        "length_basis": "missing",
         "execution": card["execution"],
         "figure": card["figure"],
         "part_kind": kind,
@@ -213,6 +259,7 @@ def process_plan(
         "operations": [],
         "warnings": warnings,
         "tool_matches": [],
+        "tool_previews": [],
         "selected_tool": None,
         "catalog_snapshot_id": card["catalog_snapshot_id"],
         "as_of": None,
@@ -246,6 +293,12 @@ def process_plan(
     elif not selected["ready"]:
         warnings.append("Индекс ведомости пока недоступен. Обновите маршрут после индексации.")
     if fields:
+        length = fields.get("length")
+        if kind == "shaft" and length and length.get("unit") == "mm":
+            if length["confirmed"]:
+                plan["length_basis"] = "confirmed"
+            elif length.get("preview"):
+                plan["length_basis"] = "proposed"
         rows = _equipment_rows(db, project_id, selected)
         plan["operations"] = operations.build_operations(kind, fields, rows)
     if not plan["operations"]:
@@ -253,7 +306,43 @@ def process_plan(
             "Недостаточно данных. На вкладке «Сверка» распознайте чертёж или укажите значения с источниками."
         )
         return plan
-    if any(not f["confirmed"] for f in fields.values()):
-        warnings.append("Есть неподтверждённые поля. Сверьте их с оригиналом до выбора технологии.")
     _stock(db, card, fields.get("thread"), plan)
     return plan
+
+
+class ProposalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(ge=1)
+    equipment_version_id: Identifier | None = None
+
+
+@router.post("/cards/{card_id}/process-plan/proposal", operation_id="proposeProcessPlan")
+def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, request: Request):
+    """Keep local inference outside a transaction. Recheck scope and version on return."""
+    changed = Problem(409, "version_conflict", "Данные изменились. Обновите паспорт детали.")
+    with engine.begin() as db:
+        authorized(request, db)
+        plan = process_plan(project_id, card_id, db, data.equipment_version_id)
+        if plan["version"] != data.version:
+            raise changed
+    if _slots.acquire(blocking=False):
+        try:
+            proposal = plan_model.propose(plan)
+        finally:
+            _slots.release()
+    else:
+        proposal = plan_model.fallback(plan)
+    with engine.begin() as db:
+        authorized(request, db)
+        current = get_row(db, project_id, card_id)
+        if current["sample"] or current["version"] != data.version:
+            raise changed
+        if _registers(db, project_id) != plan["equipment_sources"]:
+            raise changed
+    return {
+        **{
+            key: plan[key]
+            for key in ("card_id", "version", "input_version", "equipment_version_id")
+        },
+        **proposal,
+    }

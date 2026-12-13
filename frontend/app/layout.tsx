@@ -8,7 +8,7 @@ import "@/styles/review.css";
 import { Workspace } from "@/components/workspace";
 
 export const metadata: Metadata = {
-  title: "ТехКонтроль · Проверки",
+  title: "ТехКонтроль · Детали",
   robots: { index: false, follow: false },
 };
 

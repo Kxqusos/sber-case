@@ -175,7 +175,6 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
 .verified .drawing-highlight { box-shadow: 0 0 0 3px #05725f42; }
 @media (max-width: 760px) {
   .drawing-caption { flex-wrap: wrap; }
-  .review-header nav { flex-wrap: wrap; gap: 0 4px; }
   .review-header nav button { height: 41px; padding-inline: 8px; }
 }
 
@@ -203,6 +202,6 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
   .review-subheader > small { display: none; }
 }
 @media (max-width: 1020px) {
-  .review-subheader nav { flex-wrap: wrap; gap: 0 4px; }
+  .review-subheader nav { gap: 0 4px; overscroll-behavior-inline: contain; }
   .review-subheader button { padding-inline: 8px; }
 }

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.5.0
+  version: 1.6.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -1021,8 +1021,12 @@ paths:
     post:
       tags:
         - Cards
-      summary: Создать карточку и первую редакцию
+      summary: Создать паспорт детали и при необходимости запустить разбор чертежа
       operationId: createCard
+      description: |-
+        При start_analysis=true первая редакция и одно задание извлечения с листа 1
+        создаются в одной транзакции. Повтор с тем же ключом и телом возвращает исходный ответ.
+        При start_analysis=false или без этого поля сохраняется черновик без задания.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1037,20 +1041,13 @@ paths:
               execution: '00'
               figure: '1'
               catalog_snapshot_id: s15
-              ruleset_id: rules1
-              fields:
-                - field: length
-                  raw_value: 199,6
-                  unit: mm
-                - field: contact_patch
-                  raw_value: null
-                  unit: '%'
-                - field: material
-                  raw_value: 38Х2МЮА
-                  unit: null
+              batch_size: 20
+              start_analysis: true
       responses:
         '201':
-          description: Ресурс создан.
+          description: |-
+            Паспорт создан. Location указывает на карточку, ETag соответствует возвращённой версии.
+            При stage=processing получите latest_job через GET по адресу Location.
           headers:
             Cache-Control:
               $ref: '#/components/headers/PrivateCache'
@@ -1066,9 +1063,9 @@ paths:
                 id: c1
                 series_id: series1
                 revision: 1
-                version: 1
+                version: 2
                 input_version: 1
-                stage: draft
+                stage: processing
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1110,6 +1107,8 @@ paths:
                 name: Вал 1
                 execution: '00'
                 figure: '1'
+                batch_size: 20
+                sample: false
                 author_id: u1
                 assignee_id: null
                 open_findings: 2
@@ -1256,7 +1255,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CardCreated'
+                allOf:
+                  - $ref: '#/components/schemas/CardCreated'
+                  - type: object
+                    properties:
+                      stage: {type: string, const: draft}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1674,6 +1677,67 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/process-plan/proposal:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: proposeProcessPlan
+      summary: Предложить заготовку и способ выполнения шагов предварительного маршрута
+      description: |-
+        Локальная проработка без изменения карточки, подтверждения операций и резервирования.
+        Требуется разрешённый Origin. Idempotency-Key и If-Match не нужны.
+        Сверяйте version и equipment_version_id с показанным маршрутом.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: Разрешённый источник запроса.
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanProposalRequest'
+            example: {version: 3, equipment_version_id: eq1}
+      responses:
+        '200':
+          description: Предложение для проверки инженером с привязкой к версии данных и источникам.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanProposal'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Изменилась версия паспорта или доступные ведомости. Обновите маршрут перед повтором запроса.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                error:
+                  code: version_conflict
+                  message: Данные изменились. Обновите паспорт детали.
+                  request_id: rq1
+                  retryable: false
         '422':
           $ref: '#/components/responses/ValidationError'
         '503':
@@ -3418,6 +3482,77 @@ components:
           items:
             $ref: '#/components/schemas/MachineMatch'
 
+    BatchSize:
+      type: [integer, 'null']
+      minimum: 1
+      maximum: 1000000
+      description: Размер партии в штуках задаётся отдельно от потребности в инструменте. null означает, что партия не задана.
+
+    PlanProposalRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: Версия паспорта из текущего ProcessPlan.
+        equipment_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+
+    PlanProposal:
+      type: object
+      additionalProperties: false
+      required: [card_id, version, input_version, equipment_version_id, status, model, prompt_version, blank, steps]
+      properties:
+        card_id:
+          $ref: '#/components/schemas/Id'
+        version: {type: integer, minimum: 1}
+        input_version: {type: integer, minimum: 1}
+        equipment_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        status:
+          type: string
+          enum: [generated, fallback, insufficient]
+          description: generated — предложение локальной модели, fallback — результат правил, insufficient — недостаточно оснований.
+        model:
+          type: [string, 'null']
+          description: Идентификатор модели, если её предложение использовано.
+        prompt_version: {type: string}
+        blank:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [title, reason, evidence_ids]
+              properties:
+                title: {type: string}
+                reason: {type: string}
+                evidence_ids:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Id'
+            - type: 'null'
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, method, rationale, evidence_ids]
+            properties:
+              number:
+                type: string
+                description: Номер шага из ProcessPlan.operations с сохранением ведущих нулей.
+              method: {type: string}
+              rationale: {type: string}
+              evidence_ids:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Id'
+
     ProcessPlan:
       type: object
       additionalProperties: false
@@ -3435,6 +3570,9 @@ components:
         - equipment_version_id
         - operations
         - warnings
+        - batch_size
+        - length_basis
+        - tool_previews
         - tool_matches
         - selected_tool
         - catalog_snapshot_id
@@ -3468,8 +3606,20 @@ components:
         warnings:
           type: array
           items: {type: string}
+        batch_size:
+          $ref: '#/components/schemas/BatchSize'
+        length_basis:
+          type: string
+          enum: [confirmed, proposed, missing]
+          description: Длина подтверждена инженером, предложена по чертежу для предварительной сверки или отсутствует.
+        tool_previews:
+          type: array
+          description: Совпадения по однозначной предложенной маркировке. Без выбора инструмента и проверки количества.
+          items:
+            $ref: '#/components/schemas/ToolMatch'
         tool_matches:
           type: array
+          description: Совпадения по подтверждённой выноске резьбы.
           items:
             $ref: '#/components/schemas/ToolMatch'
         selected_tool:
@@ -4601,17 +4751,25 @@ components:
           type: boolean
           const: false
 
+    StartAnalysis:
+      type: boolean
+      default: false
+      description: При создании паспорта запустить извлечение данных с первого листа.
+
     CardCreate:
       type: object
       additionalProperties: false
-      description: Новая серия и первая редакция. Пока профиль не задан, разрешены только изучение документа
-        и черновик.
+      description: Новая серия и первая редакция паспорта детали. По умолчанию создаётся черновик.
       required:
         - name
         - drawing_version_id
         - execution
         - figure
       properties:
+        start_analysis:
+          $ref: '#/components/schemas/StartAnalysis'
+        batch_size:
+          $ref: '#/components/schemas/BatchSize'
         name:
           $ref: '#/components/schemas/Name'
         drawing_version_id:
@@ -4647,7 +4805,10 @@ components:
       additionalProperties: false
       description: Обновить только переданные поля. Элементы fields изменяют указанные коды и сохраняют остальные.
         При изменении потребности сбросить подтверждение выбора без повторного чтения PDF.
+        Размер партии меняет только версию паспорта. Заявку на инструмент изменяйте отдельной командой.
       properties:
+        batch_size:
+          $ref: '#/components/schemas/BatchSize'
         name:
           $ref: '#/components/schemas/Name'
         drawing_version_id:
@@ -4678,6 +4839,10 @@ components:
             - $ref: '#/components/schemas/ToolRequest'
             - type: 'null'
       minProperties: 1
+      if:
+        required: [tool_request]
+      then:
+        maxProperties: 1
 
     CardCreated:
       type: object
@@ -4705,7 +4870,7 @@ components:
           minimum: 1
         stage:
           type: string
-          const: draft
+          enum: [draft, processing]
 
     JobSummary:
       type: object
@@ -4741,6 +4906,9 @@ components:
         - latest_job
         - updated_at
       properties:
+        sample:
+          type: boolean
+          description: Предзаполненный учебный пример для просмотра.
         id:
           $ref: '#/components/schemas/Id'
         series_id:
@@ -4810,6 +4978,11 @@ components:
         - blockers
         - available_actions
       properties:
+        batch_size:
+          $ref: '#/components/schemas/BatchSize'
+        sample:
+          type: boolean
+          description: Предзаполненный учебный пример для просмотра.
         id:
           $ref: '#/components/schemas/Id'
         series_id:
