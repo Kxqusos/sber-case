@@ -242,6 +242,40 @@ def run(client: httpx.Client) -> None:
         "Нет данных для выбора заготовки или операций",
     )
     body(client.get(f"{version}/equipment-review"), "ApiError", 404)
+    step = {
+        "id": "manual-" + uuid4().hex,
+        "kind": "inspection",
+        "title": "Сверка размера",
+        "surface": "Торец",
+        "description": "Сопоставить результаты измерений с выбранным листом.",
+        "machine_evidence_id": None,
+    }
+    plan_url = f"{detail}/process-plan"
+    edit_headers = write_headers()
+    edit = {"operations": [step], "equipment_version_id": None}
+    edited = body(client.put(plan_url, headers=edit_headers, json=edit), "Card")
+    manual = body(client.get(plan_url), "ProcessPlan")
+    check(
+        manual["edited"]
+        and manual["operations"][0]["origin"] == "manual"
+        and edited["plan_edit"]["operations"][0]["id"] == step["id"]
+        and edited["input_version"] == reviewed["input_version"],
+        "Правка маршрута изменила исходные данные",
+    )
+    cleared = body(
+        client.put(
+            plan_url,
+            headers=write_headers(),
+            json={"operations": None, "equipment_version_id": None},
+        ),
+        "Card",
+    )
+    check(
+        cleared["plan_edit"] is None
+        and body(client.put(plan_url, headers=edit_headers, json=edit), "Card") == edited
+        and not body(client.get(plan_url), "ProcessPlan")["edited"],
+        "Повтор команды затёр более свежую версию маршрута",
+    )
     result = body(
         client.post(
             f"{project}/search",
@@ -306,5 +340,5 @@ if __name__ == "__main__":
     ) as client:
         run(client)
     print(
-        "OK — реестр, PDF, версии, ручная сверка, история и черновик с проверкой SHA-256."
+        "OK — реестр, PDF, версии, ручная сверка, редактор маршрута, история и SHA-256."
     )

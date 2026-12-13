@@ -1,0 +1,346 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, json, projectPath, type Schema } from "@/lib/api";
+import { formatValue } from "@/lib/review";
+import { message, useRequest } from "./requests";
+import { Failure, Icon, plural } from "./ui";
+import "@/styles/plan-editor.css";
+
+type Plan = Schema["ProcessPlan"];
+type Machine = Schema["MachineMatch"];
+type Kind = Schema["OperationKind"];
+type Draft = Omit<Schema["OperationEdit"], "machine_evidence_id"> & { machine: Machine | null };
+type Props = {
+  plan: Plan;
+  start?: { id: string; machine?: Machine };
+  changedRegister: boolean;
+  save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
+  cancel: () => void;
+  show: (id: string) => void;
+};
+
+const kinds: Record<Kind, string> = {
+  preparation: "Подготовка заготовки", casting: "Литьё", turning: "Точение", milling: "Фрезерование",
+  threading: "Обработка резьбы", finishing: "Отделка и упрочнение", inspection: "Контроль",
+};
+const statuses = {
+  candidate: "Кандидаты", conflict: "Расхождения", exceeds: "Превышение предела", unknown: "Требуют уточнения",
+};
+const numberOfStep = (index: number) => String((index + 1) * 5).padStart(3, "0");
+
+function original(plan: Plan): Draft[] {
+  return plan.operations.map(({ id, kind, title, surface, description, machine }) =>
+    ({ id, kind, title, surface, description, machine }));
+}
+
+function payload(steps: Draft[]): Schema["OperationEdit"][] {
+  return steps.map(({ id, kind, title, surface, description, machine }) => ({
+    id, kind, title: title.trim(), surface: surface.trim(), description: description.trim(),
+    machine_evidence_id: machine?.evidence_id ?? null,
+  }));
+}
+
+function source(row: Machine) {
+  return ["Лист " + row.page, row.table && "табл. " + row.table, row.row_number && "строка " + row.row_number]
+    .filter(Boolean).join(" · ");
+}
+
+function machineName(row: Machine) {
+  return row.model && !row.machine.includes(row.model) ? row.machine + " · " + row.model : row.machine;
+}
+
+// Model labels in the register mix visually identical Cyrillic and Latin
+// characters. Preserve the actual source record when selecting a match.
+function searchKey(value: string) {
+  const cyrillic = "АВЕКМНОРСТУХ";
+  return value.toUpperCase().replace(/[АВЕКМНОРСТУХ]/g, (c) => "ABEKMHOPCTYX"[cyrillic.indexOf(c)]);
+}
+
+function MachineList({ plan, step, assign, show }: {
+  plan: Plan; step: Draft; assign: (row: Machine) => void; show: Props["show"];
+}) {
+  const [query, search] = useState("");
+  const [filter, setFilter] = useState("");
+  const [limit, setLimit] = useState(4);
+  const load = useCallback(async (signal: AbortSignal) => {
+    const existing = plan.operations.find((op) => op.id === step.id && op.kind === step.kind);
+    // Keep operation-specific screening, including restrictions for special surfaces.
+    if (existing) return existing.machines;
+    if (!plan.equipment_version_id) return [];
+    const params = new URLSearchParams({ kind: step.kind, equipment_version_id: plan.equipment_version_id });
+    const data = await json<Schema["ProcessMachineList"]>(
+      projectPath + "/cards/" + encodeURIComponent(plan.card_id) + "/process-plan/machines?" + params, { signal },
+    );
+    if (data.version !== plan.version || data.equipment_version_id !== plan.equipment_version_id) {
+      throw new ApiError(412, "Изменились паспорт или ведомость. Перед назначением обновите данные.");
+    }
+    return data.items;
+  }, [plan, step.id, step.kind]);
+  const { value: rows, error, retry } = useRequest(load);
+  if (error) return <Failure error={error} retry={retry} />;
+  if (!rows) return <small role="status">Ищем оборудование в ведомости…</small>;
+  if (!rows.length) return <p>По этому виду работ нет подходящих записей в ведомости. Операцию можно сохранить без назначения.</p>;
+  const words = searchKey(query).trim().split(/\s+/);
+  const matches = rows.filter((row) => {
+    if (filter && row.status !== filter) return false;
+    const label = searchKey([row.machine, row.model, source(row), row.spec].join(" "));
+    return words.every((word) => label.includes(word));
+  });
+  const ordered = [...matches.filter((r) => r.status === "candidate"), ...matches.filter((r) => r.status !== "candidate")];
+  return (
+    <div className="editor-equipment">
+      <div className="editor-filters">
+        <input aria-label="Поиск оборудования" type="search" placeholder="Модель, название или строка" value={query}
+          onChange={(e) => { search(e.target.value); setLimit(4); }} />
+        <select aria-label="Статус оборудования" value={filter}
+          onChange={(e) => { setFilter(e.target.value); setLimit(4); }}>
+          <option value="">Все записи · {rows.length}</option>
+          {Object.entries(statuses).map(([id, label]) => {
+            const count = rows.filter((m) => m.status === id).length;
+            return count > 0 && <option key={id} value={id}>{label} · {count}</option>;
+          })}
+        </select>
+      </div>
+      <small role="status">Найдено {ordered.length}. Назначить можно только кандидата. Сверьте паспорт станка и оснастку.</small>
+      {ordered.slice(0, limit).map((row) => {
+        const selected = row.evidence_id === step.machine?.evidence_id;
+        const eligible = row.status === "candidate";
+        const limits = [row.max_length_mm && "Длина до " + formatValue(row.max_length_mm, "mm"),
+          row.diameter_mm && "Ø до " + formatValue(row.diameter_mm, "mm")].filter(Boolean);
+        return (
+          <div className="editor-machine" key={row.evidence_id}>
+            <strong>{machineName(row)}</strong>
+            {!!limits.length && <span>{limits.join(" · ")}</span>}
+            <p>{row.reason}</p>
+            <div className="review-between">
+              <button type="button" className="link" onClick={() => show(row.evidence_id)}><Icon name="crosshair1" />{source(row)}</button>
+              {eligible ? <button type="button" className="review-outline" disabled={selected} onClick={() => assign(row)}>
+                {selected ? "Назначено" : "Назначить"}
+              </button> : <span className="badge review">{statuses[row.status]}</span>}
+            </div>
+          </div>
+        );
+      })}
+      {!ordered.length && <button type="button" className="link" onClick={() => { search(""); setFilter(""); }}>Сбросить фильтры</button>}
+      {ordered.length > limit && <button type="button" className="link" onClick={() => setLimit(limit + 8)}>
+        Показать ещё · {Math.min(8, ordered.length - limit)}
+      </button>}
+    </div>
+  );
+}
+
+function OperationFields({ plan, step, change, show }: {
+  plan: Plan; step: Draft; change: (data: Partial<Draft>) => void; show: Props["show"];
+}) {
+  const [choosing, choose] = useState(false);
+  const manual = step.id.startsWith("manual-");
+  const assigned = step.machine;
+  const sourceFile = plan.equipment_sources.find((s) => s.id === plan.equipment_version_id);
+  const base = plan.operations.find((op) => op.id === step.id);
+  return (
+    <div className="editor-fields" id={"edit-" + step.id}>
+      <div className="editor-columns">
+        <label>Название операции
+          <input required value={step.title} maxLength={160} onChange={(e) => change({ title: e.target.value })} />
+        </label>
+        <label>Вид работ
+          <select aria-label="Вид работ" value={step.kind} disabled={!manual} onChange={(e) => {
+            choose(false);
+            change({ kind: e.target.value as Kind, machine: null });
+          }}>
+            {Object.entries(kinds).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+      <label>Поверхность или участок
+        <input required value={step.surface} maxLength={240} onChange={(e) => change({ surface: e.target.value })} />
+      </label>
+      <label>Описание операции
+        <textarea required value={step.description} rows={3} maxLength={2000}
+          onChange={(e) => change({ description: e.target.value })} />
+      </label>
+      {!!base?.evidence_ids.length && <div className="history-links">
+        {base.evidence_ids.map((id, i) => <button key={id} type="button" className="link" onClick={() => show(id)}>
+          <Icon name="crosshair1" />Фрагмент {i + 1}
+        </button>)}
+      </div>}
+      <div className="review-between">
+        <h3>Оборудование</h3>
+        {sourceFile?.ready && <button type="button" className="link" aria-expanded={choosing} onClick={() => choose(!choosing)}>
+          <Icon name="review-wrench" />{choosing ? "Скрыть список" : step.machine ? "Заменить оборудование" : "Выбрать оборудование"}
+        </button>}
+      </div>
+      {(assigned || choosing) && <small>
+        {plan.length_basis === "proposed" && step.kind === "turning" &&
+          "Для отбора использована неподтверждённая длина с чертежа. "}
+        Назначение предварительное. Станок не резервируется.
+      </small>}
+      {assigned && <div className="editor-assignment">
+        <strong>{machineName(assigned)}</strong>
+        <div className="review-between">
+          <button type="button" className="link" onClick={() => show(assigned.evidence_id)}>
+            <Icon name="crosshair1" />{source(assigned)}
+          </button>
+          <button type="button" className="editor-danger" onClick={() => change({ machine: null })}>Снять назначение</button>
+        </div>
+      </div>}
+      {!sourceFile?.ready ? <small>Для назначения нужна проиндексированная ведомость. Выберите её в паспорте перед редактированием.</small> :
+        choosing && <MachineList key={step.kind} plan={plan} step={step} show={show}
+          assign={(machine) => { change({ machine }); choose(false); }} />}
+    </div>
+  );
+}
+
+/** All draft changes stay in this component until the engineer saves the full sequence. */
+export function PlanEditor({ plan, save, cancel, show, start, changedRegister }: Props) {
+  const [steps, setSteps] = useState(() => original(plan).map((step) =>
+    start?.machine && start.id === step.id ? { ...step, machine: start.machine } : step));
+  const [expanded, expand] = useState<string | undefined>(start?.id);
+  const [removed, remember] = useState<{ step: Draft; index: number }>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const root = useRef<HTMLDialogElement>(null);
+  const values = payload(steps);
+  const dirty = changedRegister || JSON.stringify(values) !== JSON.stringify(payload(original(plan)));
+  const invalid = values.findIndex((op) => !op.title || !op.surface || !op.description);
+
+  useEffect(() => {
+    const dialog = root.current;
+    dialog?.showModal();
+    if (start) dialog?.querySelector("#edit-" + start.id)?.scrollIntoView({ block: "nearest" });
+    return () => dialog?.close();
+  }, [start]);
+
+  function discard() {
+    if (!saving && (!dirty || window.confirm("Отменить все несохранённые изменения маршрута?"))) cancel();
+  }
+
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function update(next: Draft[]) {
+    setSteps(next);
+    setError("");
+  }
+
+  function edit(id: string) {
+    expand(id);
+    requestAnimationFrame(() => root.current?.querySelector<HTMLInputElement>("#edit-" + id + " input")?.focus());
+  }
+
+  function add() {
+    const id = "manual-" + crypto.randomUUID().replaceAll("-", "");
+    update([...steps, { id, kind: "inspection", title: "", surface: "", description: "", machine: null }]);
+    edit(id);
+  }
+
+  function move(index: number, direction: number) {
+    const next = [...steps];
+    const [item] = next.splice(index, 1);
+    next.splice(index + direction, 0, item);
+    update(next);
+  }
+
+  function remove(step: Draft, index: number) {
+    if (!window.confirm("Удалить операцию " + numberOfStep(index) + " из маршрута вместе с её назначением?")) return;
+    remember({ step, index });
+    update(steps.filter((op) => op.id !== step.id));
+    if (expanded === step.id) expand(undefined);
+  }
+
+  async function submit() {
+    if (saving || !dirty || !steps.length) return;
+    if (invalid >= 0) {
+      edit(steps[invalid].id);
+      setError("Заполните название, поверхность и описание операции " + numberOfStep(invalid) + ".");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await save({ equipment_version_id: plan.equipment_version_id, operations: values });
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.status === 412 ?
+        "Паспорт изменился. Ваши правки остались в редакторе. Скопируйте нужные изменения, обновите паспорт и повторите их в новой версии." :
+        message(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog className="panel plan-sequence plan-editor" ref={root} aria-label="Редактор маршрута"
+      onCancel={(event) => { event.preventDefault(); discard(); }}>
+      <fieldset disabled={saving}>
+        <div className="review-between">
+          <h2>Редактор маршрута</h2>
+          <button type="button" disabled={steps.length >= 60} className="review-outline" onClick={add}>
+            <Icon name="review-plus" />Добавить операцию
+          </button>
+        </div>
+        <small>Исп. {plan.execution} · Рис. {plan.figure} · {plural(steps.length, "операция", "операции", "операций")} · Номера обновляются автоматически</small>
+        {changedRegister && <p className="plan-check">
+          Выбрана другая ведомость. После сохранения прежние назначения останутся в истории.
+        </p>}
+        {steps.map((step, index) => {
+          const number = numberOfStep(index);
+          const active = step.id === expanded;
+          return (
+            <article key={step.id} className="editor-step">
+              <div className="editor-heading">
+                <button className="editor-open" type="button" aria-expanded={active}
+                  onClick={() => expand(active ? undefined : step.id)}>
+                  <span className="plan-number">{number}</span>
+                  <span className="plan-title">
+                    <strong>{step.title.trim() || "Новая операция"}</strong>
+                    <small>{kinds[step.kind]}{step.machine && " · " + (step.machine.model || step.machine.machine)}</small>
+                  </span>
+                  <Icon name="chevron-down1" />
+                </button>
+                <div className="editor-controls">
+                  <button type="button" aria-label={"Переместить " + number + " вверх"} title="Вверх"
+                    disabled={!index} onClick={() => move(index, -1)}><Icon name="chevron-down1" /></button>
+                  <button type="button" aria-label={"Переместить " + number + " вниз"} title="Вниз"
+                    disabled={index === steps.length - 1} onClick={() => move(index, 1)}><Icon name="chevron-down1" /></button>
+                  <button type="button" aria-label={"Удалить операцию " + number} title="Удалить операцию"
+                    disabled={steps.length === 1} onClick={() => remove(step, index)}><Icon name="x" /></button>
+                </div>
+              </div>
+              {active && <OperationFields plan={plan} step={step} show={show}
+                change={(change) => update(steps.map((op) => op.id === step.id ? { ...op, ...change } : op))} />}
+            </article>
+          );
+        })}
+        {!steps.length && <p>Добавьте первую операцию и укажите поверхность и содержание работ.</p>}
+        {steps.length === 60 && <small>В маршруте уже 60 операций. Чтобы добавить новую, удалите одну из существующих.</small>}
+      </fieldset>
+      <footer>
+        {removed && steps.length < 60 && <div className="review-between editor-undo">
+          <span>Удалена операция «{removed.step.title || "Без названия"}»</span>
+          <button type="button" className="link" disabled={saving} onClick={() => {
+            const next = [...steps];
+            next.splice(removed.index, 0, removed.step);
+            update(next);
+            remember(undefined);
+          }}>Восстановить</button>
+        </div>}
+        {error && <p role="alert">{error}</p>}
+        <div className="review-between">
+          <small role="status">{dirty ? "Есть несохранённые изменения" : "Без изменений"} · Назначений {steps.filter((s) => s.machine).length}</small>
+          <div className="editor-actions">
+            <button type="button" className="link" disabled={saving} onClick={discard}>Отменить</button>
+            <button type="button" className="button" disabled={saving || !dirty || !steps.length} onClick={submit}>
+              {saving ? "Сохраняем…" : "Сохранить маршрут"}
+            </button>
+          </div>
+        </div>
+      </footer>
+    </dialog>
+  );
+}

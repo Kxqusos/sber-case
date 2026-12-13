@@ -1,0 +1,147 @@
+"""Reconcile editable operation text and order with server-owned references and resources."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.http import Problem
+from app.operations import machine_options
+from app.search import Identifier
+
+OperationKind = Literal[
+    "preparation", "turning", "milling", "threading", "casting", "finishing", "inspection"
+]
+OperationId = Annotated[str, Field(pattern=r"^(auto-[a-z0-9-]{1,60}|manual-[0-9a-f]{32})$")]
+NonEmpty = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, pattern=r"^[^\x00]+$")
+]
+
+
+class OperationEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: OperationId
+    kind: OperationKind
+    title: NonEmpty = Field(max_length=160)
+    surface: NonEmpty = Field(max_length=240)
+    description: NonEmpty = Field(max_length=2000)
+    machine_evidence_id: Identifier | None
+
+
+class ProcessPlanEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    equipment_version_id: Identifier | None
+    operations: Annotated[list[OperationEdit], Field(min_length=1, max_length=60)] | None
+
+
+class Options:
+    """One bounded lookup per operation kind, including repeated manual operations."""
+
+    def __init__(self, base, fields, rows, saved):
+        self.base = {op["id"]: op for op in base}
+        self.fields = fields
+        self.rows = rows
+        self.previous = {op["id"]: op for op in saved["operations"]} if saved else {}
+        self._by_kind = {}
+
+    def manual(self, kind):
+        if kind not in self._by_kind:
+            self._by_kind[kind] = machine_options(kind, self.fields, self.rows)
+        return self._by_kind[kind]
+
+    def choices(self, key, kind):
+        if key.startswith("manual-"):
+            return self.manual(kind)
+        base = self.base.get(key)
+        # A previously saved automatic step can outlive its supporting field.
+        # Keep the text editable but never infer equipment from a lost source.
+        known = base or self.previous.get(key)
+        if not known or kind != known["kind"]:
+            raise Problem(422, "invalid_field", "Проверьте вид работы и источник операции.")
+        return base["machines"] if base else []
+
+
+def candidate(items, evidence_id):
+    return next(
+        (m for m in items if m["evidence_id"] == evidence_id and m["status"] == "candidate"),
+        None,
+    )
+
+
+def snapshot(data: ProcessPlanEdit, options: Options):
+    """Rebuild the assignment from the selected register, never from browser text."""
+    steps = []
+    seen = set()
+    for i, op in enumerate(data.operations, 1):
+        if op.id in seen:
+            raise Problem(422, "invalid_field", "В маршруте повторяется идентификатор операции.")
+        seen.add(op.id)
+        choices = options.choices(op.id, op.kind)
+        selected = None
+        if op.machine_evidence_id:
+            selected = candidate(choices, op.machine_evidence_id)
+            if not selected or not data.equipment_version_id:
+                raise Problem(
+                    422,
+                    "invalid_selection",
+                    f"Операция {i * 5:03d}. Выберите станок из списка кандидатов текущей ведомости.",
+                )
+        steps.append(
+            {
+                **op.model_dump(exclude={"machine_evidence_id"}),
+                "number": f"{i * 5:03d}",
+                "machine": selected,
+            }
+        )
+    return {"equipment_version_id": data.equipment_version_id, "operations": steps}
+
+
+def apply_saved(plan, saved, options: Options):
+    """Use saved order and text but always recheck current eligibility and drawing links."""
+    result = []
+    stale = False
+    same_source = saved["equipment_version_id"] == plan["equipment_version_id"]
+    for entry in saved["operations"]:
+        key, kind = entry["id"], entry["kind"]
+        base = options.base.get(key)
+        if base:
+            origin = (
+                "edited"
+                if any(entry[k] != base[k] for k in ("title", "surface", "description"))
+                else "automatic"
+            )
+        elif key.startswith("manual-"):
+            origin = "manual"
+            base = {
+                "reason": "Операция добавлена вручную.",
+                "needs": [],
+                "evidence_ids": [],
+            }
+        else:
+            origin = "edited"
+            base = {
+                "reason": "Прежнее основание операции больше не найдено на чертеже.",
+                "needs": ["Проверить операцию после изменения исходных данных."],
+                "evidence_ids": [],
+            }
+            plan["warnings"].append(f"Операция {entry['number']} потеряла привязку к чертежу.")
+        choices = options.choices(key, kind)
+        assigned = None
+        if machine := entry["machine"]:
+            if same_source:
+                assigned = candidate(choices, machine["evidence_id"])
+            if not assigned:
+                stale = True
+        result.append({**base, **entry, "origin": origin, "machine": assigned, "machines": choices})
+    if not same_source:
+        plan["warnings"].append(
+            "Открыта другая ведомость. При сохранении останутся только назначения из неё."
+        )
+    elif stale:
+        plan["warnings"].append(
+            "Часть станков больше не проходит отбор. Выберите оборудование заново."
+        )
+    if options.base.keys() - options.previous.keys():
+        plan["warnings"].append(
+            "В сохранённый маршрут вошли не все автоматические операции. Сверьте его с требованиями чертежа."
+        )
+    plan["operations"] = result

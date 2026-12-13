@@ -55,7 +55,7 @@
   body:has(.process-plan) .topbar, .review-workspace:has(.process-plan) > :not(.process-plan),
   .process-plan > :not(.plan-print) { display: none; }
   .process-plan, .plan-print { display: block; }
-  .plan-appendix { break-before: page; }
+  .plan-appendix { break-inside: avoid; margin-top: 16pt; }
   .plan-print h2 { font-size: 15pt; line-height: 1.3; margin-bottom: 6pt; color: var(--primary); }
   .plan-print strong, .plan-print h3 { font-size: 10pt; line-height: 1.35; }
   .plan-print p { color: var(--ink); font-size: 9pt; line-height: 1.29; margin-top: 2pt; break-inside: avoid; }

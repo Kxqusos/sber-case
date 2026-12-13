@@ -8,6 +8,7 @@ import { fieldName, formatValue, getHistory, getVersion, readingSource, type Dec
 
 const titles: Record<string, string> = {
   created: "Создан черновик", updated: "Изменены данные паспорта",
+  plan_saved: "Сохранён маршрут", plan_reset: "Восстановлен автоматический маршрут",
   extraction_started: "Запущено распознавание", extraction_completed: "Подготовлены предложения",
   extraction_failed: "Распознавание не удалось", manual_review: "Открыта ручная проверка",
   decisions: "Сохранено решение", check_started: "Запущена сверка", check_completed: "Сверка выполнена",
@@ -23,7 +24,7 @@ function decisionText(item: Decision) {
   return `${label} · ${fieldName(item.field)} · ${formatValue(item.value, item.unit)}${item.reason ? " · " + item.reason : ""}`;
 }
 
-function Snapshot({ id, version }: { id: string; version: number }) {
+function Snapshot({ id, version, show }: { id: string; version: number; show: (id: string) => void }) {
   const load = useCallback(() => getVersion(id, version), [id, version]);
   const { value, error, retry } = useRequest(load);
   if (error) return <Failure error={error} retry={retry} />;
@@ -32,6 +33,24 @@ function Snapshot({ id, version }: { id: string; version: number }) {
     <div className="review-snapshot">
       <Status stage={value.stage} />
       <strong>{value.name} · Исполнение {value.execution} · Рис. {value.figure}</strong>
+      {value.plan_edit && <>
+        <strong>Сохранённый маршрут · {value.plan_edit.operations.length} оп.</strong>
+        {value.plan_edit.operations.map(({ id, number, title, surface, description, machine }) => (
+          <div key={id}>
+            <strong>{number} · {title}</strong>
+            <small>{surface}</small>
+            <p>{description}</p>
+            {machine ? <div className="history-links">
+              <button type="button" className="link" onClick={() => show(machine.evidence_id)}>
+                {machine.model || machine.machine} · Лист {machine.page}
+                {machine.table && " · Таблица " + machine.table}
+                {machine.row_number && " · Строка " + machine.row_number}
+              </button>
+            </div> : <small>Оборудование не назначено</small>}
+          </div>
+        ))}
+        <strong>Поля паспорта</strong>
+      </>}
       {value.fields.map((field) => (
         <div key={field.field + (field.scope ?? "")}>
           <strong>{fieldName(field.field)}</strong> · {formatValue(field.raw_value, field.unit)}
@@ -70,7 +89,7 @@ export function ReviewHistory({ card }: { card: Card }) {
                     <button className="link" key={id} onClick={() => setSource(id)}>Источник {i + 1}</button>
                   ))}
                 </div>}
-                {open === entry.version && <Snapshot id={card.id} version={entry.version} />}
+                {open === entry.version && <Snapshot id={card.id} version={entry.version} show={setSource} />}
               </div>
               <button className="link" aria-expanded={open === entry.version} onClick={() => setOpen(open === entry.version ? undefined : entry.version)}>
                 {open === entry.version ? "Скрыть" : "Версия " + entry.version}

@@ -1,10 +1,10 @@
-"""Read-only, evidence-bound suggestions. A drawing constrains a step, not its sequence."""
+"""Evidence-bound suggestions and equipment screening for editable process plans."""
 
 from decimal import Decimal
 
 from app.machines import match_machines
 
-PROFILE = "route-study-2"
+PROFILE = "route-study-3"
 LABELS = {
     "material": "Материал",
     "mass": "Масса детали",
@@ -38,6 +38,26 @@ def _display(key, reading):
     return value.replace(".", ",").replace("-", "−")
 
 
+def machine_options(operation, fields, rows):
+    """Use the same criteria on screen and when checking an engineer's selection."""
+    length = fields.get("length")
+    size = None
+    if (
+        operation == "turning"
+        and length
+        and (length["confirmed"] or length.get("preview"))
+        and length.get("unit") == "mm"
+        and length.get("value")
+    ):
+        size = Decimal(length["value"])
+    machines = match_machines(rows, operation, size)
+    if size is not None and not length["confirmed"]:
+        for item in machines:
+            if item["status"] in {"candidate", "exceeds"}:
+                item["reason"] = "По распознанному размеру. " + item["reason"]
+    return machines
+
+
 def build_operations(kind, fields, rows):
     """Emit only steps with a local source. Preserve separate checks for exceptions."""
     operations = []
@@ -57,21 +77,7 @@ def build_operations(kind, fields, rows):
             scope = reading.get("scope")
             suffix = f" ({scope})" if scope and key != "contact_patch" else ""
             reasons.append(f"{LABELS[key]} — {_display(key, reading)}{suffix}")
-        length = fields.get("length")
-        size = None
-        if (
-            operation == "turning"
-            and length
-            and (length["confirmed"] or length.get("preview"))
-            and length.get("unit") == "mm"
-            and length.get("value")
-        ):
-            size = Decimal(length["value"])
-        machines = match_machines(rows, operation, size) if screen else []
-        if size is not None and not length["confirmed"]:
-            for item in machines:
-                if item["status"] in {"candidate", "exceeds"}:
-                    item["reason"] = "По распознанному размеру. " + item["reason"]
+        machines = machine_options(operation, fields, rows) if screen else []
         if (
             rows
             and screen
@@ -83,6 +89,10 @@ def build_operations(kind, fields, rows):
             )
         operations.append(
             {
+                # The rule and its primary field are stable across renumbering.
+                "id": f"auto-{operation}-{keys[0].replace('_', '-')}",
+                "origin": "automatic",
+                "machine": None,
                 "number": f"{5 * (len(operations) + 1):03d}",
                 "kind": operation,
                 "title": title,

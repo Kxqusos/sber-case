@@ -1,4 +1,4 @@
-"""Read-only planning from a single card revision, drawing, register and stock snapshot."""
+"""Versioned engineering drafts from a single drawing, register and stock snapshot."""
 
 import re
 from collections import Counter
@@ -8,10 +8,21 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from app import corpus, inventory, machines, operations, plan_model, retrieval, rules, stock, vision
-from app.cards import active, get_row
+from app import (
+    corpus,
+    inventory,
+    machines,
+    operations,
+    plan_edit,
+    plan_model,
+    retrieval,
+    rules,
+    stock,
+    vision,
+)
+from app.cards import active, detail, etag, get_row, require_edit, save_version
 from app.db import engine
-from app.http import Access, Problem, authorized, missing
+from app.http import Access, Problem, authorized, command, missing
 from app.pages import read_layout
 from app.search import Identifier
 
@@ -227,14 +238,17 @@ def _stock(db, card, thread, plan):
         )
 
 
-@router.get("/cards/{card_id}/process-plan", operation_id="getProcessPlan")
-def process_plan(
-    project_id: str, card_id: str, db: Access, equipment_version_id: Identifier | None = None
-):
-    card = get_row(db, project_id, card_id)
+def _assemble(db, card, equipment_version_id):
+    """Derive the same operation identities and candidate sets for reads and writes."""
     if card["sample"]:
         raise missing()
+    project_id = card["project_id"]
     sources = _registers(db, project_id)
+    saved = card["plan_edit"]
+    if equipment_version_id is None and saved:
+        pinned = saved["equipment_version_id"]
+        if any(s["id"] == pinned for s in sources):
+            equipment_version_id = pinned
     selected = _select(sources, equipment_version_id)
     if card["drawing_layout"] is None:
         # Older imports have no cached first page. Keep GET read-only and use
@@ -244,7 +258,8 @@ def process_plan(
     kind = layout.get("kind") or "unknown"
     warnings = []
     plan = {
-        "card_id": card_id,
+        "card_id": card["id"],
+        "edited": saved is not None,
         "version": card["version"],
         "input_version": card["input_version"],
         "batch_size": card["batch_size"],
@@ -264,15 +279,9 @@ def process_plan(
         "catalog_snapshot_id": card["catalog_snapshot_id"],
         "as_of": None,
     }
-    if kind not in {"shaft", "housing"}:
-        plan["part_kind"] = "unknown"
-        warnings.append(
-            "По чертежу не удалось определить тип детали. Доступны профили для валов и корпусов."
-        )
-        return plan
     if active(card) or card["stage"] == "processing":
         warnings.append("Дождитесь завершения задания и обновите маршрут.")
-        return plan
+        return plan, None
     variants = layout.get("variants") or []
     if (
         variants
@@ -282,8 +291,13 @@ def process_plan(
         != 1
     ):
         warnings.append("В таблице нет однозначной связи исполнения с рисунком. Уточните карточку.")
-        return plan
-    fields = _inputs(db, card, warnings)
+        return plan, None
+    fields = {}
+    if kind not in {"shaft", "housing"}:
+        plan["part_kind"] = "unknown"
+        warnings.append("Тип детали не распознан. Можно добавить операции вручную.")
+    else:
+        fields = _inputs(db, card, warnings)
     if not selected:
         warnings.append(
             "Выберите одну ведомость для подбора оборудования."
@@ -292,6 +306,7 @@ def process_plan(
         )
     elif not selected["ready"]:
         warnings.append("Индекс ведомости пока недоступен. Обновите маршрут после индексации.")
+    rows = _equipment_rows(db, project_id, selected)
     if fields:
         length = fields.get("length")
         if kind == "shaft" and length and length.get("unit") == "mm":
@@ -299,15 +314,79 @@ def process_plan(
                 plan["length_basis"] = "confirmed"
             elif length.get("preview"):
                 plan["length_basis"] = "proposed"
-        rows = _equipment_rows(db, project_id, selected)
         plan["operations"] = operations.build_operations(kind, fields, rows)
+    options = plan_edit.Options(plan["operations"], fields, rows, saved)
+    return plan, options
+
+
+@router.get("/cards/{card_id}/process-plan", operation_id="getProcessPlan")
+def process_plan(
+    project_id: str, card_id: str, db: Access, equipment_version_id: Identifier | None = None
+):
+    card = get_row(db, project_id, card_id)
+    plan, options = _assemble(db, card, equipment_version_id)
+    if options is None:
+        return plan
+    if saved := card["plan_edit"]:
+        plan_edit.apply_saved(plan, saved, options)
     if not plan["operations"]:
-        warnings.append(
+        plan["warnings"].append(
             "Недостаточно данных. На вкладке «Сверка» распознайте чертёж или укажите значения с источниками."
         )
         return plan
-    _stock(db, card, fields.get("thread"), plan)
+    if any(op["kind"] == "threading" for op in plan["operations"]):
+        _stock(db, card, options.fields.get("thread"), plan)
     return plan
+
+
+@router.get("/cards/{card_id}/process-plan/machines", operation_id="listProcessMachines")
+def process_machines(
+    project_id: str,
+    card_id: str,
+    db: Access,
+    kind: plan_edit.OperationKind,
+    equipment_version_id: Identifier,
+):
+    card = get_row(db, project_id, card_id)
+    _, options = _assemble(db, card, equipment_version_id)
+    return {
+        "version": card["version"],
+        "equipment_version_id": equipment_version_id,
+        "items": options.manual(kind) if options else [],
+    }
+
+
+@router.put("/cards/{card_id}/process-plan", operation_id="saveProcessPlan")
+def save_process_plan(
+    project_id: str, card_id: str, db: Access, request: Request, data: plan_edit.ProcessPlanEdit
+):
+    card = get_row(db, project_id, card_id, lock=True)
+
+    def execute():
+        require_edit(card, request)
+        if card["stage"] != "review":
+            raise Problem(409, "invalid_stage", "Перед редактированием откройте сверку чертежа.")
+        if data.operations is None:
+            if data.equipment_version_id is not None:
+                raise Problem(422, "invalid_field", "Для сброса маршрута очистите выбор ведомости.")
+            saved = None
+            event = {"reason": "Восстановлен автоматический маршрут. Назначения сняты."}
+        else:
+            _, options = _assemble(db, card, data.equipment_version_id)
+            if options is None:
+                raise Problem(409, "invalid_stage", "Дождитесь сверки и проверьте исполнение.")
+            saved = plan_edit.snapshot(data, options)
+            refs = [op["machine"]["evidence_id"] for op in saved["operations"] if op["machine"]]
+            event = {
+                "reason": f"Операций — {len(saved['operations'])}. Назначений оборудования — {len(refs)}.",
+                "evidence_ids": list(dict.fromkeys(refs)),
+            }
+        row = save_version(
+            db, card, {"plan_edit": saved}, "plan_saved" if saved else "plan_reset", event=event
+        )
+        return 200, detail(row), {"ETag": etag(row)}
+
+    return command(db, request, data.model_dump(), execute)
 
 
 class ProposalRequest(BaseModel):
@@ -325,6 +404,9 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
         plan = process_plan(project_id, card_id, db, data.equipment_version_id)
         if plan["version"] != data.version:
             raise changed
+        # Free-form edits are user instructions to colleagues, not source material
+        # for Qwen. Keep the current numbering for the remaining original steps.
+        plan["operations"] = [op for op in plan["operations"] if op["origin"] == "automatic"]
     if _slots.acquire(blocking=False):
         try:
             proposal = plan_model.propose(plan)

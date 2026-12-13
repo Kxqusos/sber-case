@@ -100,6 +100,7 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
                 <BatchSize value={batch} change={setBatch} />
                 {newVariant && <p className="variant-change">
                   Смена исполнения или рисунка сбросит предложения, подтверждения и выбор инструмента.
+                  {card.plan_edit && " Сохранённый маршрут с назначениями останется только в истории."}
                   Исходные значения останутся в паспорте.
                 </p>}
                 {error && <p role="alert">{error}</p>}

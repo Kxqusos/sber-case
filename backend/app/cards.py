@@ -85,6 +85,7 @@ def detail(row):
     card.update(
         drawing_version_id=row["drawing_version_id"],
         batch_size=row["batch_size"],
+        plan_edit=row["plan_edit"],
         catalog_snapshot_id=row["catalog_snapshot_id"],
         ruleset_id="demo-rules" if checked else row.get("applied_ruleset"),
         fields=row["fields"],
@@ -188,12 +189,66 @@ def require_edit(row, request: Request, *, manual=False):
         raise Problem(409, "job_pending", "Дождитесь завершения задания.")
 
 
+def _plan_inputs(fields):
+    """Compare drawing values and links independently of reviewer, timestamp or approval."""
+    data = {}
+    for field in fields:
+        reading = (field.get("accepted") if field["confirmed"] else field.get("proposed")) or {}
+        if not (field.get("raw_value") or field.get("evidence_ids") or reading):
+            continue
+        data[field["field"], field.get("scope")] = (
+            field.get("raw_value"),
+            field.get("unit"),
+            field.get("evidence_ids") or [],
+            reading.get("value", field.get("raw_value")),
+            reading.get("unit", field.get("unit")),
+            reading.get("lower"),
+            reading.get("upper"),
+            reading.get("scope") or field.get("scope"),
+            reading.get("evidence_ids") or field.get("evidence_ids") or [],
+        )
+    return data
+
+
+def _invalidate_plan(row, state, event_type):
+    """Keep earlier snapshots intact, including their original machine references."""
+    plan = row["plan_edit"]
+    if not plan:
+        return None
+    if row["execution"] != state["execution"] or row["figure"] != state["figure"]:
+        state["plan_edit"] = None
+        return "Изменено исполнение или рисунок. Прежний маршрут сохранён в истории."
+    if not any(step["machine"] for step in plan["operations"]):
+        return None
+
+    def confirmed(fields):
+        return {(f["field"], f.get("scope")) for f in fields if f["confirmed"]}
+
+    def blockers(findings):
+        return {f["id"] for f in findings if f["state"] == "open" and f.get("blocking")}
+
+    if (
+        event_type == "extraction_completed"
+        or confirmed(row["fields"]) - confirmed(state["fields"])
+        or blockers(state["findings"]) - blockers(row["findings"])
+        or _plan_inputs(row["fields"]) != _plan_inputs(state["fields"])
+    ):
+        state["plan_edit"] = {
+            **plan,
+            "operations": [{**step, "machine": None} for step in plan["operations"]],
+        }
+        return "Данные чертежа обновлены. Назначения оборудования сняты, порядок операций сохранён."
+    return None
+
+
 def save_version(
     db, row, changes, event_type, *, inputs=False, event=None, system=False, check_run=None
 ):
     """Update a locked current row and append its immutable representation together."""
     state = {**row, **changes}
-    for key in ("fields", "latest_job", "findings", "selected_tool", "tool_request"):
+    if "plan_edit" not in changes and (note := _invalidate_plan(row, state, event_type)):
+        event = {"reason": note, **(event or {})}
+    for key in ("fields", "latest_job", "findings", "selected_tool", "tool_request", "plan_edit"):
         if state[key] is not None:
             state[key] = json.dumps(state[key])
     state["delta"] = int(inputs)
@@ -204,6 +259,7 @@ def save_version(
         stage=:stage, name=:name, execution=:execution, figure=:figure, batch_size=:batch_size,
         latest_job=:latest_job, fields=:fields, findings=:findings, open_findings=:count,
         selected_tool=:selected_tool, tool_request=:tool_request, check_run_id=:check_run_id,
+        plan_edit=:plan_edit,
         version=version+1,input_version=input_version+:delta,updated_at=clock_timestamp()
         WHERE project_id=:project_id AND id=:id AND version=:version RETURNING *"""),
             state,

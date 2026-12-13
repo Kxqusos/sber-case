@@ -748,10 +748,45 @@ export interface paths {
         /**
          * Получить предварительный маршрут для сверки инженером
          * @description Использует текущую версию карточки, её чертёж и связанный снимок склада.
-         *     При нескольких ведомостях без явного выбора возвращает список версий без подбора станков.
+         *     При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
          *     Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
          */
         get: operations["getProcessPlan"];
+        /**
+         * Сохранить операции и назначенное оборудование либо восстановить автоматический маршрут
+         * @description Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
+         *     Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
+         *     Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
+         *     доступной выбранной версии. Назначение не резервирует оборудование.
+         *     Недопустимая стадия паспорта даёт 409 invalid_stage. Неверные поля и назначение дают 422 invalid_field
+         *     и 422 invalid_selection соответственно.
+         *     Для возврата к автоматическому маршруту передайте null в обоих полях.
+         */
+        put: operations["saveProcessPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Подобрать оборудование для вида операции в выбранной ведомости
+         * @description Для ручной операции доступны кандидаты по виду работ. Для автоматической используйте её собственный список machines. Назначать можно только строки со статусом candidate. Проверяйте версию паспорта в ответе.
+         */
+        get: operations["listProcessMachines"];
         put?: never;
         post?: never;
         delete?: never;
@@ -777,6 +812,7 @@ export interface paths {
         /**
          * Предложить заготовку и способ выполнения шагов предварительного маршрута
          * @description Локальная проработка без изменения карточки, подтверждения операций и резервирования.
+         *     Предложения относятся только к неизменённым автоматическим операциям. Нумерация сохраняется.
          *     Требуется разрешённый Origin. Idempotency-Key и If-Match не нужны.
          *     Сверяйте version и equipment_version_id с показанным маршрутом.
          */
@@ -1290,10 +1326,50 @@ export interface components {
             source: components["schemas"]["EquipmentSource"];
             conflicts: components["schemas"]["MachineMatch"][];
         };
+        /** @enum {string} */
+        OperationKind: "preparation" | "turning" | "milling" | "threading" | "casting" | "finishing" | "inspection";
+        ProcessMachineList: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"];
+            items: components["schemas"]["MachineMatch"][];
+        };
+        OperationEdit: {
+            /** @description Сохраняйте id при перестановке операций. Для новой строки используйте manual- и 32 строчные шестнадцатеричные цифры. */
+            id: string;
+            kind: components["schemas"]["OperationKind"];
+            title: string;
+            surface: string;
+            description: string;
+            /** @description Ссылка на строку candidate выбранной версии ведомости или null для снятия назначения. */
+            machine_evidence_id: components["schemas"]["Id"] | null;
+        };
+        ProcessPlanEdit: {
+            equipment_version_id: components["schemas"]["Id"] | null;
+            /** @description Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки и назначения. */
+            operations: components["schemas"]["OperationEdit"][] | null;
+        };
+        SavedOperation: {
+            id: components["schemas"]["Id"];
+            /** @description Номер по позиции с шагом 5, например 005. */
+            number: string;
+            kind: components["schemas"]["OperationKind"];
+            title: string;
+            surface: string;
+            description: string;
+            machine: components["schemas"]["MachineMatch"] | null;
+        };
+        SavedProcessPlan: {
+            equipment_version_id: components["schemas"]["Id"] | null;
+            operations: components["schemas"]["SavedOperation"][];
+        };
         ProcessOperation: {
+            id: components["schemas"]["Id"];
             number: string;
             /** @enum {string} */
-            kind: "preparation" | "turning" | "milling" | "threading" | "casting" | "finishing" | "inspection";
+            origin: "automatic" | "edited" | "manual";
+            kind: components["schemas"]["OperationKind"];
+            /** @description Назначенная строка ведомости или null, если станок не назначен. */
+            machine: components["schemas"]["MachineMatch"] | null;
             title: string;
             surface: string;
             description: string;
@@ -1339,6 +1415,8 @@ export interface components {
         /** @description Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство. */
         ProcessPlan: {
             card_id: components["schemas"]["Id"];
+            /** @description В маршруте применены сохранённые правки инженера. */
+            edited: boolean;
             version: number;
             input_version: number;
             execution: components["schemas"]["Execution"];
@@ -1741,6 +1819,8 @@ export interface components {
         };
         /** @description Результат чтения текущей или исторической версии. Для issued предусмотрены report_id и content_url. Изменяемые поля задаются только через команды. */
         Card: {
+            /** @description Снимок сохранённого маршрута. При отсутствии правок равен null, в ранних версиях поле может отсутствовать. */
+            plan_edit?: components["schemas"]["SavedProcessPlan"] | null;
             batch_size?: components["schemas"]["BatchSize"];
             /** @description Предзаполненный учебный пример для просмотра. */
             sample?: boolean;
@@ -1784,6 +1864,7 @@ export interface components {
         /** @description Для событий системы actor_id равен null. Адреса оснований относятся к версии на момент решения. */
         HistoryEvent: {
             id: components["schemas"]["Id"];
+            /** @description События маршрута — plan_saved при сохранении и plan_reset при возврате к автоматическим операциям. */
             event_type: string;
             actor_id: components["schemas"]["Id"] | null;
             occurred_at: components["schemas"]["Utc"];
@@ -3807,6 +3888,86 @@ export interface operations {
             401: components["responses"]["SessionRequired"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveProcessPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства берётся из Member.etag. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcessPlanEdit"];
+            };
+        };
+        responses: {
+            /** @description Паспорт после сохранения маршрута или сброса правок. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    ETag: components["headers"]["EntityTag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listProcessMachines: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["OperationKind"];
+                equipment_version_id: components["schemas"]["Id"];
+            };
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Строки ведомости с результатами сопоставления для этой версии паспорта. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessMachineList"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };

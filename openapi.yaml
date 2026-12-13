@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.6.0
+  version: 1.7.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -1651,7 +1651,7 @@ paths:
       summary: Получить предварительный маршрут для сверки инженером
       description: |-
         Использует текущую версию карточки, её чертёж и связанный снимок склада.
-        При нескольких ведомостях без явного выбора возвращает список версий без подбора станков.
+        При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
         Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
       operationId: getProcessPlan
       parameters:
@@ -1682,6 +1682,117 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+    put:
+      tags: [Review]
+      operationId: saveProcessPlan
+      summary: Сохранить операции и назначенное оборудование либо восстановить автоматический маршрут
+      description: |-
+        Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
+        Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
+        Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
+        доступной выбранной версии. Назначение не резервирует оборудование.
+        Недопустимая стадия паспорта даёт 409 invalid_stage. Неверные поля и назначение дают 422 invalid_field
+        и 422 invalid_selection соответственно.
+        Для возврата к автоматическому маршруту передайте null в обоих полях.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessPlanEdit'
+            examples:
+              edit:
+                summary: Сохранить маршрут из одной ручной операции
+                value:
+                  equipment_version_id: eq1
+                  operations:
+                    - id: manual-119dfe67a2d04264aab65ab5acb81a22
+                      kind: turning
+                      title: Токарная обработка
+                      surface: Торцы вала
+                      description: Проверить установ и доступ к торцам.
+                      machine_evidence_id: eq8
+              reset:
+                summary: Восстановить автоматический маршрут
+                value: {equipment_version_id: null, operations: null}
+      responses:
+        '200':
+          description: Паспорт после сохранения маршрута или сброса правок.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+            ETag:
+              $ref: '#/components/headers/EntityTag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/process-plan/machines:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags: [Review]
+      operationId: listProcessMachines
+      summary: Подобрать оборудование для вида операции в выбранной ведомости
+      description: Для ручной операции доступны кандидаты по виду работ. Для автоматической используйте её собственный список machines.
+        Назначать можно только строки со статусом candidate. Проверяйте версию паспорта в ответе.
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/OperationKind'
+        - name: equipment_version_id
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: Строки ведомости с результатами сопоставления для этой версии паспорта.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessMachineList'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
   /projects/{project_id}/cards/{card_id}/process-plan/proposal:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -1692,6 +1803,7 @@ paths:
       summary: Предложить заготовку и способ выполнения шагов предварительного маршрута
       description: |-
         Локальная проработка без изменения карточки, подтверждения операций и резервирования.
+        Предложения относятся только к неизменённым автоматическим операциям. Нумерация сохраняется.
         Требуется разрешённый Origin. Idempotency-Key и If-Match не нужны.
         Сверяйте version и equipment_version_id с показанным маршрутом.
       parameters:
@@ -3456,15 +3568,126 @@ components:
           items:
             $ref: '#/components/schemas/MachineMatch'
 
+    OperationKind:
+      type: string
+      enum: [preparation, turning, milling, threading, casting, finishing, inspection]
+
+    ProcessMachineList:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, items]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id:
+          $ref: '#/components/schemas/Id'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MachineMatch'
+
+    OperationEdit:
+      type: object
+      additionalProperties: false
+      required: [id, kind, title, surface, description, machine_evidence_id]
+      properties:
+        id:
+          type: string
+          pattern: '^(auto-[a-z0-9-]{1,60}|manual-[0-9a-f]{32})$'
+          description: Сохраняйте id при перестановке операций. Для новой строки используйте manual- и 32 строчные шестнадцатеричные цифры.
+        kind:
+          $ref: '#/components/schemas/OperationKind'
+        title: {type: string, minLength: 1, maxLength: 160, pattern: '\S'}
+        surface: {type: string, minLength: 1, maxLength: 240, pattern: '\S'}
+        description: {type: string, minLength: 1, maxLength: 2000, pattern: '\S'}
+        machine_evidence_id:
+          description: Ссылка на строку candidate выбранной версии ведомости или null для снятия назначения.
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+
+    ProcessPlanEdit:
+      type: object
+      additionalProperties: false
+      required: [equipment_version_id, operations]
+      properties:
+        equipment_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        operations:
+          description: Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки и назначения.
+          anyOf:
+            - type: array
+              minItems: 1
+              maxItems: 60
+              items:
+                $ref: '#/components/schemas/OperationEdit'
+            - type: 'null'
+      if:
+        properties:
+          equipment_version_id: {type: 'null'}
+      then:
+        properties:
+          operations:
+            items:
+              properties:
+                machine_evidence_id: {type: 'null'}
+      else:
+        properties:
+          operations: {type: array}
+
+    SavedOperation:
+      type: object
+      additionalProperties: false
+      required: [id, number, kind, title, surface, description, machine]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        number: {type: string, description: 'Номер по позиции с шагом 5, например 005.'}
+        kind:
+          $ref: '#/components/schemas/OperationKind'
+        title: {type: string}
+        surface: {type: string}
+        description: {type: string}
+        machine:
+          anyOf:
+            - $ref: '#/components/schemas/MachineMatch'
+            - type: 'null'
+
+    SavedProcessPlan:
+      type: object
+      additionalProperties: false
+      required: [equipment_version_id, operations]
+      properties:
+        equipment_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 60
+          items:
+            $ref: '#/components/schemas/SavedOperation'
+
     ProcessOperation:
       type: object
       additionalProperties: false
-      required: [number, kind, title, surface, description, reason, evidence_ids, needs, machines]
+      required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine]
       properties:
+        id:
+          $ref: '#/components/schemas/Id'
         number: {type: string}
-        kind:
+        origin:
           type: string
-          enum: [preparation, turning, milling, threading, casting, finishing, inspection]
+          enum: [automatic, edited, manual]
+        kind:
+          $ref: '#/components/schemas/OperationKind'
+        machine:
+          description: Назначенная строка ведомости или null, если станок не назначен.
+          anyOf:
+            - $ref: '#/components/schemas/MachineMatch'
+            - type: 'null'
         title: {type: string}
         surface: {type: string}
         description: {type: string}
@@ -3559,6 +3782,7 @@ components:
       description: Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство.
       required:
         - card_id
+        - edited
         - version
         - input_version
         - execution
@@ -3580,6 +3804,9 @@ components:
       properties:
         card_id:
           $ref: '#/components/schemas/Id'
+        edited:
+          type: boolean
+          description: В маршруте применены сохранённые правки инженера.
         version: {type: integer, minimum: 1}
         input_version: {type: integer, minimum: 1}
         execution:
@@ -4978,6 +5205,11 @@ components:
         - blockers
         - available_actions
       properties:
+        plan_edit:
+          description: Снимок сохранённого маршрута. При отсутствии правок равен null, в ранних версиях поле может отсутствовать.
+          anyOf:
+            - $ref: '#/components/schemas/SavedProcessPlan'
+            - type: 'null'
         batch_size:
           $ref: '#/components/schemas/BatchSize'
         sample:
@@ -5180,6 +5412,7 @@ components:
         event_type:
           type: string
           minLength: 1
+          description: События маршрута — plan_saved при сохранении и plan_reset при возврате к автоматическим операциям.
         actor_id:
           anyOf:
             - $ref: '#/components/schemas/Id'

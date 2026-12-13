@@ -5,7 +5,8 @@ import { fieldName, formatValue } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
 import { EvidenceDialog } from "./evidence-dialog";
 import { PartPassport } from "./part-passport";
-import { useRequest } from "./requests";
+import { PlanEditor } from "./plan-editor";
+import { message, useRequest } from "./requests";
 import { Failure, Icon, numberOf, plural } from "./ui";
 import "@/styles/process-plan.css";
 
@@ -14,7 +15,11 @@ type Proposal = Schema["PlanProposal"];
 type Operation = Schema["ProcessOperation"];
 type Machine = Schema["MachineMatch"];
 type Show = (id: string) => void;
-type Props = { card: Card; reload: () => void; review: (field?: string) => void; tools: () => void };
+type Edit = (id: string, machine?: Machine) => void;
+type Props = {
+  card: Card; reload: () => void; review: (field?: string) => void; tools: () => void;
+  save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
+};
 
 const states = {
   candidate: ["Кандидат", "processing"], conflict: ["Расхождение", "review"],
@@ -31,7 +36,7 @@ function limits(row: Machine) {
     row.diameter_mm && "Ø до " + formatValue(row.diameter_mm, "mm")].filter(Boolean).join(" · ");
 }
 
-function MachineRow({ row, show }: { row: Machine; show: Show }) {
+function MachineRow({ row, show, choose }: { row: Machine; show: Show; choose?: () => void }) {
   const [label, tone] = states[row.status];
   return (
     <div className={"plan-machine " + row.status}>
@@ -41,18 +46,24 @@ function MachineRow({ row, show }: { row: Machine; show: Show }) {
       </div>
       {limits(row) && <b>{limits(row)}</b>}
       <p>{row.reason}</p>
-      <button className="link" onClick={() => show(row.evidence_id)}><Icon name="crosshair1" />{position(row)}</button>
+      <div className="review-between">
+        <button className="link" onClick={() => show(row.evidence_id)}><Icon name="crosshair1" />{position(row)}</button>
+        {choose && row.status === "candidate" &&
+          <button type="button" className="link" onClick={choose}>Назначить на операцию</button>}
+      </div>
     </div>
   );
 }
 
-function Equipment({ machines, show }: { machines: Machine[]; show: Show }) {
+function Equipment({ item, show, edit }: { item: Operation; show: Show; edit?: Edit }) {
+  const { machines } = item;
   const conflicts = machines.filter((row) => row.status === "conflict");
   const others = machines.filter((row) => row.status !== "conflict");
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(2);
   const matches = filter ? others.filter((row) => row.status === filter) : others;
-  const machine = (row: Machine) => <MachineRow key={row.evidence_id} row={row} show={show} />;
+  const machine = (row: Machine) => <MachineRow key={row.evidence_id} row={row} show={show}
+    choose={edit && row.evidence_id !== item.machine?.evidence_id ? () => edit(item.id, row) : undefined} />;
   return (
     <div className="plan-equipment">
       <h3>По ведомости оборудования</h3>
@@ -90,22 +101,37 @@ function sourceName(card: Card, id: string, index: number) {
   return fieldName(field.field) + (refs.length > 1 ? " · " + (refs.indexOf(id) + 1) : "");
 }
 
-function Step({ item, card, show, suggestion }: {
-  item: Operation; card: Card; show: Show; suggestion?: Proposal["steps"][number];
+function Step({ item, card, show, suggestion, edit }: {
+  item: Operation; card: Card; show: Show; suggestion?: Proposal["steps"][number]; edit?: Edit;
 }) {
   const conflict = item.machines.some((m) => m.status === "conflict");
+  const assigned = item.machine;
   return (
     <details className="plan-step">
       <summary>
         <span className="plan-number">{item.number}</span>
         <span className="plan-title"><strong>{item.title}</strong>
-          <small>{item.surface}{suggestion && " · " + suggestion.method}</small>
+          <small>{item.surface}{suggestion && " · " + suggestion.method}
+            {item.origin === "manual" ? " · Добавлено вручную" : item.origin === "edited" ? " · Изменено вручную" : ""}
+          </small>
         </span>
-        {conflict ? <span className="badge review">Расхождение</span> :
+        {assigned ? <span className="badge succeeded plan-selected">{assigned.model || assigned.machine}</span> :
+          conflict ? <span className="badge review">Расхождение</span> :
           !!item.machines.length && <span className="badge">{plural(item.machines.length, "запись", "записи", "записей")}</span>}
         <Icon name="chevron-down1" />
       </summary>
       <div className="plan-detail">
+        {assigned && <div className="plan-assigned">
+          <small>Назначено на операцию · Без бронирования</small>
+          <strong>{assigned.machine} · {assigned.model}</strong>
+          <p>{assigned.reason}</p>
+          <button className="link" onClick={() => show(assigned.evidence_id)}>
+            <Icon name="crosshair1" />{position(assigned)}
+          </button>
+        </div>}
+        {edit && <button className="link" onClick={() => edit(item.id)}>
+          <Icon name="pencil" />{assigned ? "Изменить операцию или станок" : "Изменить операцию"}
+        </button>}
         <div>
           <p>{item.description}</p>
           <p>{item.reason}</p>
@@ -123,7 +149,7 @@ function Step({ item, card, show, suggestion }: {
           <strong>Перед выбором технологии</strong>
           <ul>{item.needs.map((text) => <li key={text}>{text}</li>)}</ul>
         </div>}
-        {!!item.machines.length && <Equipment machines={item.machines} show={show} />}
+        {!!item.machines.length && <Equipment item={item} show={show} edit={edit} />}
       </div>
     </details>
   );
@@ -174,15 +200,17 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
       <p>Редакция {card.revision} · Версия паспорта {plan.version} · Версия исходных данных {plan.input_version} · {plan.profile}</p>
       <p><a href={contentUrl(plan.drawing_version_id)}>Чертёж {plan.drawing_version_id}</a></p>
       <strong>Только для сверки. Допуск в производство отсутствует. Режимы и нормы времени не рассчитаны.</strong>
-      <p>{proposal?.status === "generated" ? "Предложения локальной модели · " + proposal.model + " · " + proposal.prompt_version :
-        "Предварительный маршрут по правилам без предложений модели."}</p>
+      <p>{plan.edited ? "Маршрут технолога." : "Предварительный маршрут по правилам."}{" "}
+        {proposal?.status === "generated" ? "Подсказки локальной модели · " + proposal.model + " · " + proposal.prompt_version :
+          "Без подсказок модели."}</p>
       {proposal?.blank && <p><b>{proposal.blank.title}.</b> {proposal.blank.reason}</p>}
       {plan.length_basis === "proposed" && <p>Оборудование сопоставлено с неподтверждённой длиной из чертежа.</p>}
       {card.fields.some((f) => !f.confirmed) && <p>Часть полей паспорта требует проверки инженером.</p>}
       {plan.warnings.map((text) => <p key={text}>{text}</p>)}
       {plan.operations.map((step) => (
         <section key={step.number}>
-          <h3>{step.number} · {step.title} · {step.surface}</h3>
+          <h3>{step.number} · {step.title} · {step.surface}{step.origin === "edited" && " · Правка технолога"}</h3>
+          {step.machine && <p><b>Назначено · {step.machine.machine} · {step.machine.model}</b></p>}
           <p>{step.description} {step.reason}</p>
           {proposal?.steps.filter((s) => s.number === step.number).map((s) =>
             <p key={s.number}><b>Qwen · {s.method}.</b> {s.rationale}</p>)}
@@ -196,11 +224,11 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
         <h2>ТехКонтроль · Оборудование и инструмент · Черновик</h2>
         <strong>{context} · Версия паспорта {plan.version}</strong>
         {source && <p><a href={contentUrl(source.id)}>Ведомость {source.filename} · Ред. {source.revision} · {source.id}</a></p>}
-        <p>Оборудование не назначено. Проверьте паспорта, оснастку и загрузку участка.</p>
+        <p>Назначений — {plan.operations.filter((s) => s.machine).length}. Без бронирования. Проверьте паспорта, оснастку и загрузку участка.</p>
         {withEquipment.map((step) => (
           <section key={step.number}>
             <h3>{step.number} · {step.title}</h3>
-            <PrintEquipment machines={step.machines} />
+            <PrintEquipment item={step} />
           </section>
         ))}
       </div>}
@@ -220,12 +248,18 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
   );
 }
 
-function PrintEquipment({ machines }: { machines: Machine[] }) {
+function PrintEquipment({ item }: { item: Operation }) {
+  const { machines, machine } = item;
   const conflicts = machines.filter((m) => m.status === "conflict");
-  const regular = machines.filter((m) => m.status !== "conflict");
+  const regular = machines.filter((m) => m.status !== "conflict" && m.evidence_id !== machine?.evidence_id);
   return <>
+    {machine && <p>
+      <a href={projectPath + "/evidence/" + encodeURIComponent(machine.evidence_id) + "/image"}>{position(machine)}</a>
+      <b>Назначено · {machine.machine} · {machine.model}{limits(machine) && " · " + limits(machine)}</b>
+      <br />{machine.reason}
+    </p>}
     <p>Всего записей — {machines.length}. С расхождениями — {conflicts.length}.
-      {regular.length > 5 && " Показаны первые 5 из " + regular.length + " записей без расхождений."}</p>
+      {regular.length > 5 && " Ниже первые 5 из " + regular.length + " остальных записей без расхождений."}</p>
     {[...conflicts, ...regular.slice(0, 5)].map((row) => <p key={row.evidence_id}>
       <a href={projectPath + "/evidence/" + encodeURIComponent(row.evidence_id) + "/image"}>{position(row)}</a>
       <b>{row.model || row.machine} · {states[row.status][0]}{limits(row) && " · " + limits(row)}</b>
@@ -234,7 +268,7 @@ function PrintEquipment({ machines }: { machines: Machine[] }) {
   </>;
 }
 
-export function ProcessPlan({ card, reload, review, tools }: Props) {
+export function ProcessPlan({ card, reload, review, tools, save }: Props) {
   const [version, select] = useState("");
   const load = useCallback((signal: AbortSignal) => json<Plan>(projectPath + "/cards/" + encodeURIComponent(card.id) +
     "/process-plan" + (version ? "?equipment_version_id=" + encodeURIComponent(version) : ""), { signal }), [card.id, version]);
@@ -248,16 +282,36 @@ export function ProcessPlan({ card, reload, review, tools }: Props) {
       <button className="link" onClick={reload}>Обновить паспорт</button>
     </section>;
   }
-  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} />;
+  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} />;
 }
 
-function ReadyPlan({ card, plan, select, retry, reload, review, tools }: Props & {
+function ReadyPlan({ card, plan, select, retry, reload, review, tools, save }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const [source, show] = useState<string>();
+  const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine } }>();
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const editable = card.stage === "review" && card.available_actions.includes("edit");
+  const modelSteps = plan.operations.some((step) => step.origin === "automatic");
+  const edit: Edit | undefined = editable && !resetting ?
+    (id, machine) => setEditor({ start: { id, machine } }) : undefined;
+
+  async function reset() {
+    if (resetting || !window.confirm("Восстановить автоматические операции и снять назначения? Сохранённая версия останется в истории.")) return;
+    setResetting(true);
+    setResetError("");
+    try {
+      await save({ equipment_version_id: null, operations: null });
+    } catch (reason) {
+      setResetError(message(reason));
+    } finally {
+      setResetting(false);
+    }
+  }
   const equipment = plan.equipment_sources.find((s) => s.id === plan.equipment_version_id);
   const advise = useCallback(async (signal: AbortSignal) => {
-    if (!plan.operations.length || equipment?.ready === false) return null;
+    if (!modelSteps || equipment?.ready === false) return null;
     const body: Schema["PlanProposalRequest"] = { version: plan.version, equipment_version_id: plan.equipment_version_id };
     try {
       const suggestion = await json<Proposal>(projectPath + "/cards/" + encodeURIComponent(card.id) +
@@ -273,14 +327,14 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools }: Props &
       if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) return "stale";
       throw reason;
     }
-  }, [card.id, plan, equipment]);
+  }, [card.id, plan, equipment, modelSteps]);
   const advice = useRequest(advise);
-  if (advice.value === "stale") return (
+  if (advice.value === "stale" && !editor) return (
     <section className="panel notice" role="alert">Данные или права доступа изменились. Обновите паспорт.
       <button className="link" onClick={() => { retry(); reload(); }}>Обновить паспорт</button>
     </section>
   );
-  const proposal = advice.value ?? undefined;
+  const proposal = advice.value === "stale" ? undefined : advice.value ?? undefined;
   const generating = advice.value === undefined && !advice.error;
   return (
     <div className="review-grid process-plan">
@@ -288,13 +342,22 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools }: Props &
       <section className="panel plan-sequence">
         <div className="review-between">
           <h2>Предварительный маршрут</h2>
-          <span className="badge review">Черновик</span>
+          {editable && <button className="button" type="button" disabled={resetting} onClick={() => setEditor({})}>
+            <Icon name="review-wrench" />Редактировать маршрут
+          </button>}
         </div>
-        <p>Откройте операцию, чтобы увидеть основания, ограничения и оборудование.</p>
+        <div className="review-between plan-revision">
+          <small role="status">{plan.edited ? "Маршрут технолога" : "Автоматический маршрут"} · Версия {plan.version} ·
+            {" Назначений " + plan.operations.filter((op) => op.machine).length}</small>
+          {editable && plan.edited && <button className="link" disabled={resetting} type="button" onClick={reset}>
+            Восстановить автоматический
+          </button>}
+        </div>
+        {resetError && <p role="alert">{resetError} <button type="button" className="link" onClick={reload}>Обновить паспорт</button></p>}
         {plan.length_basis === "proposed" && <p className="plan-basis">
           Для предварительного отбора использована длина из PDF. <button className="link" onClick={() => review("length")}>Сверить размер</button>
         </p>}
-        {plan.operations.map((item) => <Step key={item.number} item={item} card={card} show={show}
+        {plan.operations.map((item) => <Step key={item.id} item={item} card={card} show={show} edit={edit}
           suggestion={proposal?.steps.find((s) => s.number === item.number)} />)}
         {!plan.operations.length && <div className="notice">
           <strong>Пока недостаточно данных для маршрута</strong>
@@ -307,7 +370,8 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools }: Props &
             <h2>Заготовка и ресурсы</h2>
             <button type="button" className="link" onClick={retry}><Icon name="refresh-cw" />Обновить</button>
           </div>
-          {!!plan.operations.length && <div className="plan-status" role="status">
+          {plan.edited && <p className="plan-status">Ручные правки сохранены. Назначение станка не резервирует его в графике участка.</p>}
+          {modelSteps && <div className="plan-status" role="status">
             {advice.error ? <Failure error={advice.error} retry={advice.retry} /> :
               equipment?.ready === false ? <p>После индексации ведомости обновите маршрут для выбора вариантов.</p> :
               !proposal ? <p>Локальная Qwen сравнивает варианты заготовки и операций…</p> :
@@ -360,6 +424,8 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools }: Props &
           !!plan.tool_matches.length || plan.selected_tool) && <Stock plan={plan} show={show} tools={tools} />}
       </aside>
       <PrintPlan plan={plan} card={card} proposal={proposal} />
+      {editor && <PlanEditor plan={plan} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
+        changedRegister={!!card.plan_edit && card.plan_edit.equipment_version_id !== plan.equipment_version_id} />}
       {source && <EvidenceDialog id={source} close={() => show(undefined)} />}
     </div>
   );

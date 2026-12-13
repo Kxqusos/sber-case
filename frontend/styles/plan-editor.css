@@ -1,0 +1,73 @@
+.plan-editor fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.plan-editor fieldset > small { display: block; margin: 8px 0 16px; }
+.plan-editor .link, .plan-editor .review-outline { font-size: 13px; }
+.plan-editor .review-outline { height: 36px; }
+.editor-step { border-top: 1px solid var(--line); }
+.editor-heading, .editor-open, .editor-controls, .editor-actions { display: flex; align-items: center; }
+.editor-heading { gap: 18px; padding: 14px 0; }
+.editor-open { flex: 1; min-width: 0; gap: 14px; text-align: left; }
+.editor-open:hover strong { color: var(--primary); }
+.editor-open[aria-expanded=true] .plan-number { color: var(--primary); background: var(--mint); }
+.editor-open[aria-expanded=true] > img, .editor-controls button:first-child img { transform: rotate(180deg); }
+.editor-controls { gap: 4px; }
+.editor-controls button {
+  display: grid; place-items: center; width: 35px; height: 35px; border-radius: 8px; border: 1px solid var(--line);
+}
+.editor-controls button:hover:not(:disabled) { background: var(--subtle); }
+.editor-controls button:last-child:hover:not(:disabled) { background: #fff0ef; }
+.plan-editor .editor-controls button:disabled { opacity: .35; }
+.editor-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 0 18px 61px; }
+.editor-columns, .editor-filters { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; }
+.editor-fields label { font-size: 13px; font-weight: 500; display: grid; gap: 6px; min-width: 0; }
+.editor-fields :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
+.editor-fields select:disabled { opacity: 1; background-color: var(--subtle); color: var(--muted); }
+.editor-fields textarea {
+  width: 100%; padding: 10px 13px; border: 1px solid #cbd6da; border-radius: 8px;
+  resize: vertical; font: 400 14px/20px "Golos Text Variable", Arial, sans-serif; color: var(--ink);
+}
+.editor-equipment { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.editor-machine { display: grid; gap: 5px; border-top: 1px solid var(--line); padding-top: 12px; }
+.editor-machine strong, .editor-assignment strong { font-size: 14px; }
+.editor-machine > span { font: 500 13px/20px var(--mono); }
+.editor-machine p { font-size: 13px; line-height: 19px; }
+.editor-assignment, .editor-undo { display: grid; gap: 10px; padding: 12px 14px; background: var(--mint); border-radius: 8px; }
+.editor-danger { font-weight: 500; color: var(--danger); font-size: 13px; }
+.editor-danger:hover { text-decoration: underline; }
+.editor-machine .link, .editor-assignment .link { text-align: left; }
+.plan-editor > footer {
+  position: sticky; bottom: 0; z-index: 1; padding-block: 14px; margin-bottom: -14px;
+  background: white; border-top: 1px solid var(--line);
+}
+.plan-editor footer > p { margin: 0 0 12px; }
+.plan-editor .editor-undo { display: flex; background: var(--subtle); margin-bottom: 12px; }
+.editor-actions { gap: 16px; }
+@media (max-width: 680px) {
+  .editor-heading { flex-wrap: wrap; gap: 8px; }
+  .editor-open { flex-basis: 100%; gap: 10px; }
+  .editor-controls { margin-left: auto; gap: 8px; }
+  .editor-controls button { width: 38px; height: 38px; }
+  .editor-fields { padding-left: 0; }
+  .editor-columns, .editor-filters { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .editor-fields :is(input, select, textarea) { font-size: 16px; }
+  .editor-actions { flex-wrap: wrap; gap: 10px; width: 100%; justify-content: space-between; }
+  .plan-editor > footer { margin-bottom: -6px; }
+}
+
+dialog.plan-editor {
+  width: min(930px, 96vw); max-width: 96vw; max-height: 88dvh; margin: auto;
+  color: var(--text); overscroll-behavior: contain; overflow-wrap: anywhere; scroll-padding-block: 16px 100px;
+}
+.plan-sequence .button > img { filter: brightness(0) invert(1); }
+.plan-editor::backdrop { background: rgb(18 43 52 / 54%); }
+body:has(.plan-editor[open]) { overflow: hidden; }
+.plan-revision { margin: 14px 0 18px; font-size: 13px; }
+.plan-assigned { display: grid; gap: 7px; padding: 14px; border-radius: 9px; background: #e8f7f0; }
+.plan-assigned p { color: var(--text); font-size: 13px; }
+.plan-selected { max-width: 185px; white-space: normal; }
+.plan-selected::before { flex-shrink: 0; }
+.plan-change-note { background: var(--review-warm); color: var(--warning); border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; }
+@media (max-width: 680px) {
+  dialog.plan-editor { max-height: 94dvh; width: 96vw; padding: 16px; }
+  .plan-editor > footer { bottom: 0; }
+  .plan-selected { max-width: 100%; }
+}

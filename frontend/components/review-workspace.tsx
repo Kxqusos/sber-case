@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ApiError, getCard } from "@/lib/api";
+import { ApiError, getCard, saveProcessPlan, type Schema } from "@/lib/api";
 import {
   createEvidence, getReviewJob, submitReview, type PdfAddress, type ReviewCommand, type Version,
 } from "@/lib/review";
@@ -37,6 +37,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const [retry, setRetry] = useState(0);
   const evidenceKey = useCommandKey();
   const commandKey = useCommandKey();
+  const planKey = useCommandKey();
   const { card, etag } = current;
   const job = card.latest_job;
   const pending = !!job && ["queued", "running", "retry_wait"].includes(job.status);
@@ -126,6 +127,13 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
     return submit({ path: "extractions", body: { document_version_id: card.drawing_version_id, pages: [page] } }, selection);
   }
 
+  async function savePlan(data: Schema["ProcessPlanEdit"]) {
+    const saved = await saveProcessPlan(card.id, data, etag, planKey({ data, etag }));
+    setCurrent((previous) => previous.card.version > saved.card.version ? previous : saved);
+    setError("");
+    setStale(false);
+  }
+
   function rerun(saved: Version) {
     // Do not race a user in another tab by re-reading an unrelated version before POST.
     setCurrent(saved);
@@ -202,6 +210,9 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         {error}
         <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
       </div>}
+      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine) &&
+        <p className="plan-change-note">Изменение данных чертежа или повторное распознавание снимет назначения станков.
+          Порядок операций сохранится, прежняя версия останется в истории.</p>}
       {tab === "review" && <ReviewSheet card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
         page={page} setPage={setPage} selection={selection} setSelection={setSelection}
         extract={extract} editCard={() => open("details", true)} tools={() => open("tools")}
@@ -214,7 +225,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         <p>Исполнение {card.execution} · Рис. {card.figure}. После обработки появится предварительный маршрут.</p>
         <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
       </section> :
-        <ProcessPlan key={card.id + ":" + card.version} card={card} reload={reload}
+        <ProcessPlan key={card.id + ":" + card.version} card={card} reload={reload} save={savePlan}
           review={(field) => { open("review"); setFocus(field); }} tools={() => open("tools")} />)}
       {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}
