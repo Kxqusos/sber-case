@@ -8,13 +8,14 @@ import { message, useCommandKey } from "./requests";
 import { ReviewHistory } from "./review-history";
 import { ReviewSheet } from "./review-sheet";
 import { ReportPanel } from "./report-panel";
+import { ProcessPlan } from "./process-plan";
 import { CardRules } from "./rules";
 import { DocumentSearch } from "./document-search";
 import { ToolPanel } from "./tool-panel";
 import { Icon, numberOf, Status } from "./ui";
 import { useWorkspace } from "./workspace";
 
-type Tab = "review" | "tools" | "details" | "history" | "report" | "rules" | "search";
+type Tab = "review" | "tools" | "plan" | "details" | "history" | "report" | "rules" | "search";
 type Props = {
   initial: Version;
   renderDetails: (version: Version, reload: () => void, edit: boolean, rerun: (saved: Version) => void) => ReactNode;
@@ -135,6 +136,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const tabs = [
     { id: "review", text: "Сверка", icon: "review-scan-search" },
     { id: "tools", text: "Инструмент", icon: "review-wrench" },
+    { id: "plan", text: "Маршрут", icon: "arrow-down-up" },
     { id: "report", text: "Лист сверки", icon: "review-file-text" },
     { id: "rules", text: "Правила", icon: "clipboard-check1" },
     { id: "search", text: "Поиск", icon: "search" },
@@ -151,7 +153,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
             <div><h1>{card.name}</h1><Status stage={card.stage} /></div>
             <small>{numberOf(card.series_id)}　/　Исполнение {card.execution}　/　Редакция {String(card.revision).padStart(2, "0")}</small>
           </div>
-          {["tools", "report", "rules", "search"].includes(tab) && <button className="review-outline" onClick={() => open("review")}>
+          {["tools", "plan", "report", "rules", "search"].includes(tab) && <button className="review-outline" onClick={() => open("review")}>
             <Icon name="arrow-left1" />К сверке
           </button>}
           {tab === "review" && allow("edit") && !manual && (
@@ -193,6 +195,9 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         decide={(item, region) => submit({ path: "decisions", body: { items: [item] } }, region)} />}
       {tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onReport={() => open("report")} />}
+      {tab === "plan" && (pending ? <p className="panel notice" role="status">Дождитесь завершения задания…</p> :
+        <ProcessPlan key={card.id + ":" + card.version} card={card} reload={reload}
+          review={() => open("review")} tools={() => open("tools")} />)}
       {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}
       {tab === "rules" && <CardRules card={card} busy={busy}

@@ -223,6 +223,15 @@ def run(client: httpx.Client) -> None:
         and any(r.get("rule_code") for r in checks[0]["results"]),
         "Сверка не связана с правилами",
     )
+    plan = body(client.get(f"{detail}/process-plan"), "ProcessPlan")
+    check(
+        plan["version"] == reviewed["version"]
+        and plan["part_kind"] == "unknown"
+        and not plan["operations"]
+        and plan["warnings"],
+        "По пустому листу нельзя назначать операции",
+    )
+    body(client.get(f"{version}/equipment-review"), "ApiError", 404)
     result = body(
         client.post(
             f"{project}/search",

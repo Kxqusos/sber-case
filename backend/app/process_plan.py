@@ -1,0 +1,254 @@
+"""Read-only planning from a single card revision, drawing, register and stock snapshot."""
+
+from collections import Counter
+
+from fastapi import APIRouter
+from sqlalchemy import text
+
+from app import corpus, inventory, machines, operations, retrieval, rules, stock
+from app.cards import active, get_row
+from app.http import Access, missing
+from app.search import Identifier
+
+router = APIRouter()
+
+
+def _registers(db, project):
+    return [
+        dict(row)
+        for row in db.execute(
+            text(f"""SELECT d.version_id AS id,d.filename,1 AS revision,
+                coalesce(s.state='ready',false) AS ready
+                {retrieval.DOCUMENTS}
+                WHERE {retrieval.ORIGINAL} AND d.kind='equipment'
+                ORDER BY d.created_at DESC,d.version_id"""),
+            {"project": project, "revision": retrieval.INDEX_VERSION},
+        ).mappings()
+    ]
+
+
+def _select(sources, version):
+    if version is None:
+        return sources[0] if len(sources) == 1 else None
+    for source in sources:
+        if source["id"] == version:
+            return source
+    raise missing()
+
+
+def _equipment_rows(db, project, source):
+    if not source or not source["ready"]:
+        return []
+    return (
+        db.execute(
+            text(f"""SELECT f.evidence_id, f.document_version_id, f.kind, f.metadata,
+                   CAST(e.address->>'page' AS integer) AS page, e.raw_text AS text
+                {retrieval.FRAGMENTS}
+                WHERE {retrieval.ORIGINAL} AND d.kind='equipment' AND d.version_id=:version
+                  AND f.kind IN ('equipment_row','equipment_paragraph') AND e.raw_text IS NOT NULL
+                ORDER BY page, f.evidence_id"""),
+            {"project": project, "revision": retrieval.INDEX_VERSION, "version": source["id"]},
+        )
+        .mappings()
+        .all()
+    )
+
+
+@router.get("/document-versions/{id}/equipment-review", operation_id="getEquipmentReview")
+def equipment_review(project_id: str, id: str, db: Access):
+    source = _select(_registers(db, project_id), id)
+    rows = _equipment_rows(db, project_id, source)
+    return {"source": source, "conflicts": machines.equipment_conflicts(rows)}
+
+
+def _inputs(db, card, warnings):
+    """Manual decisions win. Reject ambiguous fields and foreign evidence as a whole."""
+    counts = Counter(item["field"] for item in card["fields"])
+    readings = {}
+    for item in card["fields"]:
+        key = item["field"]
+        value = item.get("accepted") if item["confirmed"] else item.get("proposed")
+        if key not in operations.LABELS or not value:
+            continue
+        if counts[key] > 1:
+            continue
+        if value.get("evidence_ids") and (value.get("value") or key == "thread"):
+            readings[key] = {
+                **value,
+                "confirmed": item["confirmed"],
+                "scope": value.get("scope") or item.get("scope"),
+            }
+    if any(n > 1 for n in counts.values()):
+        warnings.append("Повторяющиеся поля исключены. Уточните область действия каждого значения.")
+    ids = {i for value in readings.values() for i in value["evidence_ids"]}
+    if not ids:
+        return {}
+    sources = {
+        row["id"]: row
+        for row in db.execute(
+            text("""SELECT e.id,e.address,e.raw_text FROM evidence e LEFT JOIN search_fragments f
+            ON f.project_id=e.project_id AND f.document_version_id=e.document_version_id
+            AND f.evidence_id=e.id
+            WHERE e.project_id=:project_id AND e.document_version_id=:drawing_version_id
+              AND e.id=ANY(:ids) AND (e.execution IS NULL OR e.execution=:execution)
+              AND (e.figure IS NULL OR e.figure=:figure)
+              AND (coalesce(f.metadata->>'executions','')='' OR
+                  :execution=ANY(string_to_array(replace(f.metadata->>'executions',' ',''),',')))"""),
+            {**card, "ids": list(ids)},
+        ).mappings()
+        if corpus.applies_to(row["raw_text"] or "", card["execution"])
+    }
+    valid = {
+        k: v
+        for k, v in readings.items()
+        if set(v["evidence_ids"]) <= sources.keys()
+        and all(
+            corpus.applies_to(v.get(part) or "", card["execution"]) for part in ("value", "scope")
+        )
+    }
+    if len(valid) < len(readings):
+        warnings.append("Часть полей исключена. Проверьте ссылки на чертёж, исполнение и рисунок.")
+    # Check today's inputs even for older cards that predate the rule catalogue.
+    # A user correction does not by itself resolve a conflicting variable or prohibition.
+    results = rules.evaluate(card, [f for f in card["fields"] if f["field"] in valid], sources)
+    for result in results:
+        key = result["field"]
+        if result["status"] == "failed" and key in valid:
+            del valid[key]
+            warnings.append(f"Поле «{operations.LABELS[key]}» исключено. {result['message']}")
+    return valid
+
+
+def _stock(db, card, thread, plan):
+    if not thread:
+        return
+    warnings = plan["warnings"]
+    if not thread["confirmed"] or len(thread["evidence_ids"]) != 1:
+        warnings.append("Для подбора метчиков подтвердите одну выноску резьбы.")
+        return
+    target = stock.marking(thread.get("value") or "")
+    if not target:
+        warnings.append("Для поиска по складу уточните размер резьбы и поле допуска.")
+        return
+    snapshot = card["catalog_snapshot_id"]
+    project = card["project_id"]
+    if not snapshot or not (info := inventory.metadata(db, project, snapshot))["row_count"]:
+        warnings.append("В карточке нет доступного снимка склада.")
+        return
+    plan["as_of"] = info["as_of"]
+    request = card["tool_request"]
+    unit, quantity = "pcs", None
+    if request:
+        if (
+            request["catalog_snapshot_id"] != snapshot
+            or request["evidence_id"] != thread["evidence_ids"][0]
+            or stock.marking(request["marking"]) != target
+        ):
+            warnings.append(
+                "Заявка относится к другой выноске или маркировке. Сверьте её с карточкой."
+            )
+            return
+        unit, quantity = request["unit"], request["quantity"]
+    for row in db.execute(
+        text(inventory.ROWS + " AND attributes->>'kind'='tap' ORDER BY row_number"),
+        {"project": project, "snapshot": snapshot},
+    ).mappings():
+        result = stock.classify(row, target, unit, quantity)
+        if result and result[0] == "matches":
+            match = {**inventory.present(row), **result[1]}
+            plan["tool_matches"].append(match)
+            selected = card["selected_tool"]
+            if (
+                selected
+                and match["quantity_check"] == "sufficient"
+                and selected["selection"]
+                == {
+                    "catalog_snapshot_id": snapshot,
+                    "evidence_id": thread["evidence_ids"][0],
+                    "row_id": match["row_id"],
+                    "unit": unit,
+                    "quantity": quantity,
+                    "confirmed": True,
+                }
+            ):
+                plan["selected_tool"] = selected
+    if not plan["tool_matches"]:
+        warnings.append("По подтверждённой выноске нет точных совпадений на выбранном складе.")
+    elif not quantity:
+        warnings.append(
+            "Количество не задано. Показаны совпадения по маркировке в штуках."
+            if unit == "pcs"
+            else "Количество не задано. Показаны совпадения по маркировке в комплектах."
+        )
+
+
+@router.get("/cards/{card_id}/process-plan", operation_id="getProcessPlan")
+def process_plan(
+    project_id: str, card_id: str, db: Access, equipment_version_id: Identifier | None = None
+):
+    card = get_row(db, project_id, card_id)
+    if card["sample"]:
+        raise missing()
+    sources = _registers(db, project_id)
+    selected = _select(sources, equipment_version_id)
+    layout = card["drawing_layout"] or {}
+    kind = layout.get("kind") or "unknown"
+    warnings = []
+    plan = {
+        "card_id": card_id,
+        "version": card["version"],
+        "input_version": card["input_version"],
+        "execution": card["execution"],
+        "figure": card["figure"],
+        "part_kind": kind,
+        "drawing_version_id": card["drawing_version_id"],
+        "profile": operations.PROFILE,
+        "equipment_sources": sources,
+        "equipment_version_id": selected["id"] if selected else None,
+        "operations": [],
+        "warnings": warnings,
+        "tool_matches": [],
+        "selected_tool": None,
+        "catalog_snapshot_id": card["catalog_snapshot_id"],
+        "as_of": None,
+    }
+    if kind not in {"shaft", "housing"}:
+        plan["part_kind"] = "unknown"
+        warnings.append(
+            "По чертежу не удалось определить тип детали. Доступны профили для валов и корпусов."
+        )
+        return plan
+    if active(card) or card["stage"] == "processing":
+        warnings.append("Дождитесь завершения задания и обновите маршрут.")
+        return plan
+    variants = layout.get("variants") or []
+    if (
+        variants
+        and sum(
+            v["execution"] == card["execution"] and v["figure"] == card["figure"] for v in variants
+        )
+        != 1
+    ):
+        warnings.append("В таблице нет однозначной связи исполнения с рисунком. Уточните карточку.")
+        return plan
+    fields = _inputs(db, card, warnings)
+    if not selected:
+        warnings.append(
+            "Выберите одну ведомость для подбора оборудования."
+            if sources
+            else "В проекте нет ведомости оборудования. Подбор станков недоступен."
+        )
+    elif not selected["ready"]:
+        warnings.append("Индекс ведомости пока недоступен. Обновите маршрут после индексации.")
+    if fields:
+        rows = _equipment_rows(db, project_id, selected)
+        plan["operations"] = operations.build_operations(kind, fields, rows)
+    if not plan["operations"]:
+        warnings.append(
+            "Недостаточно данных. На вкладке «Сверка» распознайте чертёж или укажите значения с источниками."
+        )
+        return plan
+    if any(not f["confirmed"] for f in fields.values()):
+        warnings.append("Есть неподтверждённые поля. Сверьте их с оригиналом до выбора технологии.")
+    _stock(db, card, fields.get("thread"), plan)
+    return plan

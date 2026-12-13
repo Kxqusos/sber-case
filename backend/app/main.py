@@ -9,7 +9,18 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
-from app import cards, documents, evidence, inventory, pages, reports, review, rules, search
+from app import (
+    cards,
+    documents,
+    evidence,
+    inventory,
+    pages,
+    process_plan,
+    reports,
+    review,
+    rules,
+    search,
+)
 from app.db import DB, demo_mode, demo_seed, engine, origins, storage
 from app.demo import seed
 from app.http import PROJECT, USER, Access, Limit, Problem, fingerprint, missing
@@ -140,6 +151,7 @@ def current_project(project_id: str, db: Access):
 
 
 project.include_router(inventory.router)
+project.include_router(process_plan.router)
 project.include_router(evidence.router)
 project.include_router(pages.router)
 project.include_router(reports.router)

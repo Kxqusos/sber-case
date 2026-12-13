@@ -1,0 +1,31 @@
+.equipment-heading { font-size: 28px; line-height: 39px; margin-bottom: 20px; }
+.equipment-comparison { overflow-wrap: anywhere; margin-bottom: 24px; }
+.equipment-comparison h2 { font-size: 20px; line-height: 28px; }
+.equipment-original, .equipment-action { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.equipment-original { gap: 23px; padding: 26px; }
+.equipment-original .review-between { min-height: 40px; }
+.equipment-scan { display: grid; padding: 18px 15px; border-radius: 10px; align-content: center; min-height: 244px; background: var(--subtle); }
+.equipment-image { display: block; width: 100%; background: white; text-align: left; cursor: zoom-in; }
+.equipment-image > img { width: 100%; height: auto; }
+.equipment-image:hover { outline: 2px solid var(--primary); z-index: 1; }
+.equipment-reference, .equipment-values span { color: var(--muted); font-weight: 500; font-size: 12px; line-height: 17px; }
+.equipment-reference { width: fit-content; }
+.equipment-reference:hover { text-decoration: underline; }
+.equipment-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); gap: 16px; }
+.equipment-values button { display: grid; gap: 5px; background: #fff1d8; padding: 11px 14px; border-radius: 8px; text-align: left; }
+.equipment-values button:hover { box-shadow: inset 0 0 0 1px var(--warning); }
+.equipment-values strong { font: 600 19px/27px var(--mono); color: var(--warning); }
+.equipment-original p { color: var(--text); }
+.equipment-action { padding: 24px; gap: 20px; }
+.equipment-action > div { background: #fff1d8; border-radius: 9px; display: flex; padding: 14px; gap: 11px; }
+.equipment-action strong { color: var(--warning); font-size: 14px; line-height: 20px; }
+.equipment-action > div p { font-size: 13px; line-height: 19px; margin-top: 4px; color: var(--text); }
+.equipment-action > p { line-height: 21px; }
+.equipment-back { display: flex; align-items: center; gap: 8px; padding: 0 15px; height: 40px; border: 1px solid #cbd6da; border-radius: 8px; width: fit-content; font-weight: 500; }
+.equipment-back:hover { background: var(--subtle); }
+@media (max-width: 680px) {
+  .equipment-heading { font-size: 23px; }
+  .equipment-original, .equipment-action { gap: 16px; padding: 16px; }
+  .equipment-scan { min-height: auto; padding: 10px 6px; }
+  .equipment-values { gap: 8px; }
+}

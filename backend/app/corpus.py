@@ -65,6 +65,14 @@ def _scope(label: str) -> dict[str, str]:
     )
 
 
+def applies_to(label: str, execution: str) -> bool:
+    """Recheck clauses attached to manual or OCR evidence outside the search index."""
+    scope = _scope(label)
+    if "execution" in scope:
+        return scope["execution"] == execution
+    return "executions" not in scope or execution in scope["executions"].split(",")
+
+
 def _fraction(span: Span, words: list[Span]) -> Span:
     """Attach simple stacked tolerance fractions to the owner, never borrowing the next line."""
     if "±" not in span.text:

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useState } from "react";
 import { Inventory } from "@/components/inventory";
 import { RuleCatalogue } from "@/components/rules";
@@ -83,6 +84,9 @@ function Documents({ search }: { search: (file: FileVersion) => void }) {
               <span className={`badge ${file.status}`}>{statusNames[file.status]}</span>
               <time dateTime={file.updated_at}>{dateTime(file.updated_at)} МСК</time>
               {file.status === "succeeded" && <span className="source-actions">
+                {file.kind === "equipment" && file.searchable !== false && (
+                  <Link href={"/sources/equipment/" + encodeURIComponent(file.id)} className="link">Сверить строки</Link>
+                )}
                 {file.media_type === "application/pdf" && file.searchable !== false && (
                   <button className="link" onClick={() => search(file)}>Найти в документе</button>
                 )}

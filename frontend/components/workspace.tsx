@@ -25,7 +25,8 @@ export function useWorkspace() {
 export function Workspace({ children }: { children: React.ReactNode }) {
   const { value, error, retry } = useRequest(getSession);
   const [filters, setFilters] = useState(initialFilters);
-  const sources = usePathname() === "/sources";
+  const path = usePathname();
+  const sources = path === "/sources" || path.startsWith("/sources/");
   return (
     <>
       <header className="topbar">

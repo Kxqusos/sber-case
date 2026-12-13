@@ -16,7 +16,7 @@ const sizes = {
   "active-review-scan-search": 17, "active-review-wrench": 17, "arrow-left1": 17,
   "active-report": 17, "chevron-down1": 16,
   "clipboard-check1": 17, "book-open": 21, "sources-clipboard": 17,
-  "sources-database": 17, "sources-back": 18,
+  "sources-database": 17, "sources-back": 18, "triangle-alert": 18,
 };
 
 /** Local SVGs retain the dimensions exported from the design. */

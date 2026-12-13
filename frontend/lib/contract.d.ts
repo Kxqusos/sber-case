@@ -244,6 +244,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/document-versions/{id}/equipment-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Сопоставить противоречивые строки одной ведомости оборудования
+         * @description Для каждой строки сохраняются собственные ограничения и ссылка на первоисточник.
+         */
+        get: operations["getEquipmentReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/document-versions/{id}/pages/{page}": {
         parameters: {
             query?: never;
@@ -697,6 +722,33 @@ export interface paths {
         put?: never;
         /** Повторить сверку без вызова модели */
         post: operations["startCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Получить предварительный маршрут для сверки инженером
+         * @description Использует текущую версию карточки, её чертёж и связанный снимок склада.
+         *     При нескольких ведомостях без явного выбора возвращает список версий без подбора станков.
+         *     Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
+         */
+        get: operations["getProcessPlan"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1175,6 +1227,69 @@ export interface components {
                 [key: string]: string;
             };
             evidence_id: components["schemas"]["Id"];
+        };
+        /** @description Одна запись в ведомости. Для текстового абзаца номер строки и таблица могут отсутствовать. */
+        MachineMatch: {
+            evidence_id: components["schemas"]["Id"];
+            page: number;
+            table: string | null;
+            row_number: string | null;
+            machine: string;
+            model: string | null;
+            spec: string;
+            /**
+             * @description Кандидат, расхождение в ведомости, превышение указанного предела или нехватка данных.
+             * @enum {string}
+             */
+            status: "candidate" | "conflict" | "exceeds" | "unknown";
+            reason: string;
+            max_length_mm: components["schemas"]["Decimal"] | null;
+            diameter_mm: components["schemas"]["Decimal"] | null;
+        };
+        EquipmentSource: {
+            /** @description Идентификатор версии PDF ведомости. */
+            id: components["schemas"]["Id"];
+            filename: components["schemas"]["Name"];
+            revision: number;
+            /** @description Для этой версии доступен индекс исходных фрагментов. */
+            ready: boolean;
+        };
+        EquipmentReview: {
+            source: components["schemas"]["EquipmentSource"];
+            conflicts: components["schemas"]["MachineMatch"][];
+        };
+        ProcessOperation: {
+            number: string;
+            /** @enum {string} */
+            kind: "preparation" | "turning" | "milling" | "threading" | "casting" | "finishing" | "inspection";
+            title: string;
+            surface: string;
+            description: string;
+            reason: string;
+            evidence_ids: components["schemas"]["Id"][];
+            /** @description Что нужно уточнить у специалиста до принятия решения. */
+            needs: string[];
+            machines: components["schemas"]["MachineMatch"][];
+        };
+        /** @description Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство. */
+        ProcessPlan: {
+            card_id: components["schemas"]["Id"];
+            version: number;
+            input_version: number;
+            execution: components["schemas"]["Execution"];
+            figure: string;
+            profile: string;
+            /** @enum {string} */
+            part_kind: "shaft" | "housing" | "unknown";
+            drawing_version_id: components["schemas"]["Id"];
+            equipment_sources: components["schemas"]["EquipmentSource"][];
+            equipment_version_id: components["schemas"]["Id"] | null;
+            operations: components["schemas"]["ProcessOperation"][];
+            warnings: string[];
+            tool_matches: components["schemas"]["ToolMatch"][];
+            selected_tool: components["schemas"]["SelectedTool"] | null;
+            catalog_snapshot_id: components["schemas"]["Id"] | null;
+            as_of: components["schemas"]["Date"] | null;
         };
         /** @enum {string} */
         SearchMode: "text" | "vector" | "hybrid";
@@ -2404,6 +2519,37 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    getEquipmentReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Идентификатор ресурса непосредственно перед параметром в пути */
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние индекса и найденные расхождения в указанной версии ведомости. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EquipmentReview"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getDrawingPage: {
         parameters: {
             query?: never;
@@ -3549,6 +3695,40 @@ export interface operations {
             422: components["responses"]["ValidationError"];
             428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["QueueLimit"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getProcessPlan: {
+        parameters: {
+            query?: {
+                /** @description Версия ведомости из equipment_sources для этого запроса. */
+                equipment_version_id?: components["schemas"]["Id"];
+            };
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Учебная последовательность операций с основаниями и вопросами для уточнения. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessPlan"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };
     };

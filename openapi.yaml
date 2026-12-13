@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.4.0
+  version: 1.5.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -517,6 +517,37 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/document-versions/{id}/equipment-review:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Catalogs
+      summary: Сопоставить противоречивые строки одной ведомости оборудования
+      description: Для каждой строки сохраняются собственные ограничения и ссылка на первоисточник.
+      operationId: getEquipmentReview
+      responses:
+        '200':
+          description: Состояние индекса и найденные расхождения в указанной версии ведомости.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquipmentReview'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationError'
         '503':
@@ -1604,6 +1635,47 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '429':
           $ref: '#/components/responses/QueueLimit'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/process-plan:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags:
+        - Review
+      summary: Получить предварительный маршрут для сверки инженером
+      description: |-
+        Использует текущую версию карточки, её чертёж и связанный снимок склада.
+        При нескольких ведомостях без явного выбора возвращает список версий без подбора станков.
+        Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
+      operationId: getProcessPlan
+      parameters:
+        - name: equipment_version_id
+          in: query
+          description: Версия ведомости из equipment_sources для этого запроса.
+          required: false
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: Учебная последовательность операций с основаниями и вопросами для уточнения.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessPlan'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
         '503':
           $ref: '#/components/responses/Unavailable'
 
@@ -3264,6 +3336,154 @@ components:
             type: string
         evidence_id:
           $ref: '#/components/schemas/Id'
+
+    MachineMatch:
+      type: object
+      additionalProperties: false
+      description: Одна запись в ведомости. Для текстового абзаца номер строки и таблица могут отсутствовать.
+      required: [evidence_id, page, table, row_number, machine, model, spec, status, reason, max_length_mm, diameter_mm]
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        page: {type: integer, minimum: 1}
+        table: {type: [string, 'null']}
+        row_number: {type: [string, 'null']}
+        machine: {type: string}
+        model: {type: [string, 'null']}
+        spec: {type: string}
+        status:
+          type: string
+          enum: [candidate, conflict, exceeds, unknown]
+          description: Кандидат, расхождение в ведомости, превышение указанного предела или нехватка данных.
+        reason: {type: string}
+        max_length_mm:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+        diameter_mm:
+          anyOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+
+    EquipmentSource:
+      type: object
+      additionalProperties: false
+      required: [id, filename, revision, ready]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          description: Идентификатор версии PDF ведомости.
+        filename:
+          $ref: '#/components/schemas/Name'
+        revision: {type: integer, minimum: 1}
+        ready:
+          type: boolean
+          description: Для этой версии доступен индекс исходных фрагментов.
+
+    EquipmentReview:
+      type: object
+      additionalProperties: false
+      required: [source, conflicts]
+      properties:
+        source:
+          $ref: '#/components/schemas/EquipmentSource'
+        conflicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/MachineMatch'
+
+    ProcessOperation:
+      type: object
+      additionalProperties: false
+      required: [number, kind, title, surface, description, reason, evidence_ids, needs, machines]
+      properties:
+        number: {type: string}
+        kind:
+          type: string
+          enum: [preparation, turning, milling, threading, casting, finishing, inspection]
+        title: {type: string}
+        surface: {type: string}
+        description: {type: string}
+        reason: {type: string}
+        evidence_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+        needs:
+          type: array
+          description: Что нужно уточнить у специалиста до принятия решения.
+          items: {type: string}
+        machines:
+          type: array
+          items:
+            $ref: '#/components/schemas/MachineMatch'
+
+    ProcessPlan:
+      type: object
+      additionalProperties: false
+      description: Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство.
+      required:
+        - card_id
+        - version
+        - input_version
+        - execution
+        - figure
+        - profile
+        - part_kind
+        - drawing_version_id
+        - equipment_sources
+        - equipment_version_id
+        - operations
+        - warnings
+        - tool_matches
+        - selected_tool
+        - catalog_snapshot_id
+        - as_of
+      properties:
+        card_id:
+          $ref: '#/components/schemas/Id'
+        version: {type: integer, minimum: 1}
+        input_version: {type: integer, minimum: 1}
+        execution:
+          $ref: '#/components/schemas/Execution'
+        figure: {type: string}
+        profile: {type: string}
+        part_kind:
+          type: string
+          enum: [shaft, housing, unknown]
+        drawing_version_id:
+          $ref: '#/components/schemas/Id'
+        equipment_sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquipmentSource'
+        equipment_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProcessOperation'
+        warnings:
+          type: array
+          items: {type: string}
+        tool_matches:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolMatch'
+        selected_tool:
+          anyOf:
+            - $ref: '#/components/schemas/SelectedTool'
+            - type: 'null'
+        catalog_snapshot_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        as_of:
+          anyOf:
+            - $ref: '#/components/schemas/Date'
+            - type: 'null'
 
     SearchMode:
       type: string
