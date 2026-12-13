@@ -1,5 +1,6 @@
 """Reconcile editable operation text and order with server-owned references and resources."""
 
+from copy import deepcopy
 from decimal import Decimal
 from typing import Annotated
 
@@ -106,6 +107,13 @@ def calculate(kind: str, data: machining.MachiningInput) -> dict:
         raise Problem(422, "invalid_field", str(exc)) from exc
 
 
+def _same_setup(previous, step):
+    # Older saved operations predate the optional list of cutting tools.
+    return previous.get("tools", []) == step["tools"] and all(
+        previous[k] == step[k] for k in ("kind", "surface", "title", "description", "machine")
+    )
+
+
 def reconcile_calculations(plan, options: Options, edits: ProcessPlanEdit | None = None):
     """Run after checking actual machines and tools. Only the server can supply a result."""
     for i, step in enumerate(plan["operations"]):
@@ -149,15 +157,69 @@ def reconcile_calculations(plan, options: Options, edits: ProcessPlanEdit | None
             # A previously unpinned route may now have a single automatically
             # displayed register. It had no assignment to invalidate.
             same_register = options.equipment_version_id in (None, plan["equipment_version_id"])
-            if same_register and all(
-                previous.get(k) == step.get(k)
-                for k in ("kind", "surface", "title", "description", "machine", "tools")
-            ):
+            if same_register and _same_setup(previous, step):
                 step["calculation"] = previous["calculation"]
             elif not edits:
                 plan["warnings"].append(
                     f"Операция {step['number']}. Условия изменились. Проверьте расчёт повторно."
                 )
+
+
+def _same_timing_inputs(previous, step):
+    def basis(value):
+        if calculation := value.get("calculation"):
+            return tuple(calculation[k] for k in ("kind", "profile", "inputs", "time_min"))
+        return None
+
+    return (
+        previous["id"] == step["id"]
+        and _same_setup(previous, step)
+        and basis(previous) == basis(step)
+    )
+
+
+def reconcile_timing(plan, options: Options, batch_size: int | None):
+    """Keep times across reordering, after equipment, tools and T₀ have been checked."""
+    from app import timing
+
+    same_register = options.equipment_version_id in (None, plan["equipment_version_id"])
+    for step in plan["operations"]:
+        step.pop("timing", None)
+        previous = options.previous.get(step["id"])
+        if not previous or not previous.get("timing"):
+            continue
+        if same_register and _same_timing_inputs(previous, step):
+            step["timing"] = deepcopy(previous["timing"])
+        elif "warnings" in plan:
+            plan["warnings"].append(
+                f"Операция {step['number']}. Условия изменились. Проверьте нормы времени повторно."
+            )
+    timing.refresh(plan, batch_size)
+
+
+def timing_snapshot(plan, saved):
+    """Materialize only editable fields. A timing edit cannot change other assignments."""
+    fields = ("id", "number", "kind", "title", "surface", "description", "machine", "tools")
+    steps = []
+    for step in plan["operations"]:
+        item = {key: step[key] for key in fields}
+        if step.get("calculation"):
+            item["calculation"] = step["calculation"]
+        steps.append(item)
+    if saved and (
+        saved["equipment_version_id"] not in (None, plan["equipment_version_id"])
+        or len(steps) != len(saved["operations"])
+        or any(
+            not _same_timing_inputs(old, step)
+            for old, step in zip(saved["operations"], steps, strict=True)
+        )
+    ):
+        raise Problem(
+            409,
+            "version_conflict",
+            "Назначения или расчёты изменились. Сначала проверьте и сохраните маршрут.",
+        )
+    return {"equipment_version_id": plan["equipment_version_id"], "operations": steps}
 
 
 def apply_saved(plan, saved, options: Options):

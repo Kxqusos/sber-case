@@ -3,6 +3,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, contentUrl, json, projectPath, type Card, type Schema } from "@/lib/api";
 import { fieldName, formatValue } from "@/lib/review";
 import { MachiningResult } from "./machining";
+import { TimingEditor, TimingResult, TimingSummary } from "./timing";
 import { unitLabel } from "@/lib/tools";
 import { EvidenceDialog } from "./evidence-dialog";
 import { PartPassport } from "./part-passport";
@@ -10,7 +11,7 @@ import { PlanEditor } from "./plan-editor";
 import { AttachedTools, groupedTools, PlanTools, PlanToolsSummary } from "./plan-tools";
 import { toolKinds, toolNames } from "./operation-tools";
 import { message, useRequest } from "./requests";
-import { Failure, Icon, numberOf, plural } from "./ui";
+import { Failure, Icon, numberOf } from "./ui";
 import "@/styles/process-plan.css";
 
 type Plan = Schema["ProcessPlan"];
@@ -23,6 +24,7 @@ type Props = {
   card: Card; reload: () => void; review: (field?: string) => void; tools: () => void;
   handbook: (question: string, reference?: Schema["MethodReference"]) => void;
   save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
+  saveTimes: (data: Schema["TimingRequest"]) => Promise<void>;
   tapPanel?: ReactNode;
 };
 
@@ -117,30 +119,57 @@ const questions: Record<string, string> = {
   tooling: "Какие исходные данные нужны для проектирования инструментальной наладки?",
 };
 
-function Step({ item, card, show, suggestion, edit, handbook, handbookId }: {
+function Step({ item, card, show, suggestion, edit, handbook, handbookId, time }: {
+  time?: (id: string) => void;
   handbookId?: string | null;
   handbook: Props["handbook"];
   item: Operation; card: Card; show: Show; suggestion?: Proposal["steps"][number]; edit?: Edit;
 }) {
   const conflict = item.machines.some((m) => m.status === "conflict");
   const assigned = item.machine;
+  const tool = item.tools[0];
+  const equipment = assigned ? assigned.model || assigned.machine :
+    conflict ? "Расхождение" : item.machines.length ? "Не назначено" : "—";
   return (
     <details className="plan-step">
-      <summary>
+      <summary className="route-row" data-timed={!!item.timing} data-equipped={!!(assigned || item.machines.length || tool)}>
         <span className="plan-number">{item.number}</span>
-        <span className="plan-title"><strong>{item.title}</strong>
-          <small>{item.surface}{suggestion && " · " + suggestion.method}
-            {item.origin === "manual" ? " · Добавлено вручную" : item.origin === "edited" ? " · Изменено вручную" : ""}
-            {item.calculation && " · Т₀ " + formatValue(item.calculation.time_min) + " мин"}
-            {!!item.tools.length && " · Инструмент · " + plural(item.tools.length, "позиция", "позиции", "позиций")}
-          </small>
+        <strong className="route-name" title={item.title}>{item.title}</strong>
+        <span className="route-area" title={item.surface}>{item.surface}</span>
+        <span className={assigned ? "route-assigned" : conflict ? "route-alert" : "route-muted"} title={equipment}>{equipment}</span>
+        <span className="route-tool" title={item.tools.map((t) => t.raw_name).join(", ")}>
+          {tool ? toolNames[tool.kind] + (tool.diameter_mm ? " Ø" + formatValue(tool.diameter_mm) : "") +
+            (item.tools.length > 1 ? " +" + (item.tools.length - 1) : "") : "—"}
         </span>
-        {assigned ? <span className="badge succeeded plan-selected">{assigned.model || assigned.machine}</span> :
-          conflict ? <span className="badge review">Расхождение</span> :
-          !!item.machines.length && <span className="badge">{plural(item.machines.length, "запись", "записи", "записей")}</span>}
+        <span className="route-minutes" data-label="Тшт">{item.timing ? formatValue(item.timing.piece_min) : "—"}</span>
+        <span className="route-minutes" data-label="Тпз">{item.timing ? formatValue(item.timing.setup_min) : "—"}</span>
         <Icon name="chevron-down1" />
       </summary>
       <div className="plan-detail">
+        <div className="step-actions">
+          {edit && <>
+            <button type="button" className="link" onClick={() => edit(item.id)}>
+              <Icon name="pencil" />Изменить операцию
+            </button>
+            {!!toolKinds[item.kind].length && card.catalog_snapshot_id &&
+              <button type="button" className="link" onClick={() => edit(item.id, undefined, true)}>
+                {tool ? "Изменить инструмент" : "Подобрать инструмент"}
+              </button>}
+            {(item.kind === "turning" || item.kind === "drilling") &&
+              <button className="link" type="button" onClick={() => edit(item.id, undefined, false, true)}>
+                {item.calculation ? "Изменить расчёт" : "Рассчитать режимы"}
+              </button>}
+          </>}
+          {time && <button className="link" type="button" onClick={() => time(item.id)}>
+            {item.timing ? "Изменить нормы" : "Нормировать"}
+          </button>}
+        </div>
+        <p><b>{item.surface}.</b> {item.description}</p>
+        {item.timing && <TimingResult result={item.timing} handbookId={handbookId} />}
+        {item.calculation && <details className="step-more">
+          <summary>Режимы · Т₀ {formatValue(item.calculation.time_min)} мин</summary>
+          <MachiningResult result={item.calculation} handbookId={handbookId} />
+        </details>}
         {assigned && <div className="plan-assigned">
           <small>Назначено на операцию · Без бронирования</small>
           <strong>{assigned.machine} · {assigned.model}</strong>
@@ -149,48 +178,26 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId }: {
             <Icon name="crosshair1" />{position(assigned)}
           </button>
         </div>}
-        {edit && <div className="review-between">
-          <button className="link" onClick={() => edit(item.id)}>
-            <Icon name="pencil" />{assigned ? "Изменить операцию или станок" : "Изменить операцию"}
-          </button>
-          {!!toolKinds[item.kind].length && card.catalog_snapshot_id &&
-            <button type="button" className="link" onClick={() => edit(item.id, undefined, true)}>
-              <Icon name="review-wrench" />{item.tools.length ? "Изменить инструмент" : "Подобрать инструмент"}
-            </button>}
-        </div>}
         <AttachedTools step={item} show={show} />
-        {(item.kind === "turning" || item.kind === "drilling") && (item.calculation || edit) &&
-          <div className="plan-calculation">
-            <div className="review-between">
-              <strong>Режимы и основное время</strong>
-              {edit && <button className="link" type="button" onClick={() => edit(item.id, undefined, false, true)}>
-                {item.calculation ? "Изменить расчёт" : "Рассчитать режимы"}
-              </button>}
-            </div>
-            {item.calculation ? <MachiningResult result={item.calculation} handbookId={handbookId} /> :
-              <small>{item.kind === "turning" ? "Продольное точение" : "Непрерывное сверление"} ·
-                {" "}Укажите размеры, подачу, скорость и их источники.</small>}
-          </div>}
-        <div>
-          <p>{item.description}</p>
+        <details className="step-more">
+          <summary>Основания и чертёж</summary>
           <p>{item.reason}</p>
           {!!item.evidence_ids.length && <div className="history-links">
             {item.evidence_ids.map((id, i) => <button key={id} className="link" onClick={() => show(id)}>
               <Icon name="crosshair1" />{sourceName(card, id, i)}
             </button>)}
           </div>}
-        </div>
-        {suggestion && <div className="plan-suggestion">
-          <small>Предложение Qwen</small><strong>{suggestion.method}</strong>
-          <p>{suggestion.rationale}</p>
-        </div>}
+          {suggestion && <div className="plan-suggestion">
+            <small>Предложение Qwen</small><strong>{suggestion.method}</strong>
+            <p>{suggestion.rationale}</p>
+          </div>}
+        </details>
         {!!item.needs.length && <div className="plan-check">
           <strong>Перед выбором технологии</strong>
           <ul>{item.needs.map((text) => <li key={text}>{text}</li>)}</ul>
         </div>}
-        {!!item.references.length && <section className="method-links">
-          <h3><Icon name="book-open" />Методика операции</h3>
-          <small>Учебное пособие · Перед применением сверьте рекомендации с условиями предприятия.</small>
+        {!!item.references.length && <details className="step-more method-links">
+          <summary>Методика операции</summary>
           {item.references.map((ref) => (
             <div className="method-topic" key={ref.evidence_id}>
               <strong>{ref.title}</strong>
@@ -205,8 +212,11 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId }: {
               </div>
             </div>
           ))}
-        </section>}
-        {!!item.machines.length && <Equipment item={item} show={show} edit={edit} />}
+        </details>}
+        {!!item.machines.length && <details className="step-more">
+          <summary>Оборудование · {item.machines.length}{conflict && " · Есть расхождения"}</summary>
+          <Equipment item={item} show={show} edit={edit} />
+        </details>}
       </div>
     </details>
   );
@@ -257,7 +267,8 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
       <strong>{context}</strong>
       <p>Редакция {card.revision} · Версия паспорта {plan.version} · Версия исходных данных {plan.input_version} · {plan.profile}</p>
       <p><a href={contentUrl(plan.drawing_version_id)}>Чертёж {plan.drawing_version_id}</a></p>
-      <strong>Только для сверки. Допуск в производство отсутствует. Т₀ относится к рабочим ходам одной операции. Тшт и Тпз не рассчитаны.</strong>
+      <strong>Для сверки. Допуск в производство отсутствует.</strong>
+      {plan.time_summary && <TimingSummary summary={plan.time_summary} compact />}
       <p>{plan.edited ? "Маршрут технолога." : "Предварительный маршрут по правилам."}{" "}
         {proposal?.status === "generated" ? "Подсказки локальной модели · " + proposal.model + " · " + proposal.prompt_version :
           "Без подсказок модели."}</p>
@@ -281,6 +292,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
           ))}</p>}
           {!!step.needs.length && <p>{step.needs.join(" ")}</p>}
           {step.calculation && <MachiningResult result={step.calculation} handbookId={plan.calculation_handbook_id} compact />}
+          {step.timing && <TimingResult result={step.timing} handbookId={plan.calculation_handbook_id} compact />}
           {!!step.references.length && <p>Пособие · {step.references.map((ref) => (
             <a key={ref.evidence_id} href={projectPath + "/evidence/" + encodeURIComponent(ref.evidence_id) + "/image"}>
               {ref.section ? "§ " + ref.section : ref.title} · с. {ref.page}
@@ -343,7 +355,7 @@ function PrintEquipment({ item }: { item: Operation }) {
   </>;
 }
 
-export function ProcessPlan({ card, reload, review, tools, save, tapPanel, handbook }: Props) {
+export function ProcessPlan({ card, reload, review, tools, save, saveTimes, tapPanel, handbook }: Props) {
   const [version, select] = useState("");
   const load = useCallback((signal: AbortSignal) => json<Plan>(projectPath + "/cards/" + encodeURIComponent(card.id) +
     "/process-plan" + (version ? "?equipment_version_id=" + encodeURIComponent(version) : ""), { signal }), [card.id, version]);
@@ -357,13 +369,14 @@ export function ProcessPlan({ card, reload, review, tools, save, tapPanel, handb
       <button className="link" onClick={reload}>Обновить паспорт</button>
     </section>;
   }
-  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} tapPanel={tapPanel} handbook={handbook} />;
+  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} saveTimes={saveTimes} tapPanel={tapPanel} handbook={handbook} />;
 }
 
-function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tapPanel, handbook }: Props & {
+function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, saveTimes, tapPanel, handbook }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const [source, show] = useState<string>();
+  const [timeStep, setTimeStep] = useState<string>();
   const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean; calculate?: boolean } }>();
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
@@ -371,7 +384,16 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
   const modelSteps = !tapPanel && plan.operations.some((step) => step.origin === "automatic");
   const edit: Edit | undefined = editable && !resetting ?
     (id, machine, tools, calculate) => setEditor({ start: { id, machine, tools, calculate } }) : undefined;
-  const calculable = plan.operations.filter((op) => op.kind === "turning" || op.kind === "drilling");
+  const saved = card.plan_edit;
+  const needsSave = !!saved && (
+    (!!saved.equipment_version_id && saved.equipment_version_id !== plan.equipment_version_id) ||
+    saved.operations.some((previous, i) => {
+      const step = plan.operations[i];
+      return !step || previous.id !== step.id || previous.machine?.evidence_id !== step.machine?.evidence_id ||
+        (previous.tools?.length ?? 0) !== step.tools.length || !!previous.calculation !== !!step.calculation;
+    })
+  );
+  const canTime = edit && !needsSave && plan.operations.length > 0;
 
   async function reset() {
     if (resetting || !window.confirm("Восстановить автоматические операции, снять назначения и расчёты? Сохранённая версия останется в истории.")) return;
@@ -405,7 +427,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
     }
   }, [card.id, plan, equipment, modelSteps]);
   const advice = useRequest(advise);
-  if (advice.value === "stale" && !editor) return (
+  if (advice.value === "stale" && !editor && !timeStep) return (
     <section className="panel notice" role="alert">Данные или права доступа изменились. Обновите паспорт.
       <button className="link" onClick={() => { retry(); reload(); }}>Обновить паспорт</button>
     </section>
@@ -413,6 +435,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
   const proposal = advice.value === "stale" ? undefined : advice.value ?? undefined;
   const generating = advice.value === undefined && !advice.error;
   const dialogs = <>
+    {timeStep && <TimingEditor plan={plan} start={timeStep} save={saveTimes} cancel={() => setTimeStep(undefined)} />}
     {editor && <PlanEditor plan={plan} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
       changedRegister={!!card.plan_edit && card.plan_edit.equipment_version_id !== plan.equipment_version_id} />}
     {source && <EvidenceDialog id={source} close={() => show(undefined)} />}
@@ -422,52 +445,78 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
       choose={edit && ((step) => step ? edit(step.id, undefined, true) : setEditor({}))} />
     {dialogs}
   </>;
+  const summary = plan.time_summary;
+  const needsRegister = plan.equipment_sources.length > 1 && !equipment;
+  const showStock = plan.operations.some((s) => s.tools.length) ||
+    (card.stage === "review" && (plan.operations.some((s) => s.kind === "threading") ||
+      !!plan.tool_matches.length || !!plan.selected_tool));
   return (
-    <div className="review-grid process-plan">
+    <div className="process-plan">
       <PartPassport card={card} plan={plan} review={review} />
-      <section className="panel plan-sequence">
-        <div className="review-between">
-          <h2>Предварительный маршрут</h2>
-          {editable && <button className="button" type="button" disabled={resetting} onClick={() => setEditor({})}>
-            <Icon name="review-wrench" />Редактировать маршрут
-          </button>}
+      <section className="panel plan-sequence route">
+        <div className="route-toolbar">
+          <h2>Операции <span>{plan.operations.length}</span></h2>
+          <div className="route-buttons">
+            <button type="button" className="link" disabled={!plan.operations.length} onClick={() => window.print()}>
+              <Icon name="file-text1" />Печать<span className="print-suffix">черновика</span>
+            </button>
+            {editable && <button className="review-outline" type="button" disabled={resetting} onClick={() => setEditor({})}>
+              <Icon name="pencil" />Редактировать маршрут
+            </button>}
+            {canTime && <button className="button" type="button" onClick={() => setTimeStep(plan.operations[0].id)}>
+              Нормирование
+            </button>}
+          </div>
         </div>
-        <div className="review-between plan-revision">
-          <small role="status">{plan.edited ? "Маршрут технолога" : "Автоматический маршрут"} · Версия {plan.version} ·
-            {" Назначений " + plan.operations.filter((op) => op.machine).length}</small>
-          {editable && plan.edited && <button className="link" disabled={resetting} type="button" onClick={reset}>
-            Восстановить автоматический
-          </button>}
-        </div>
-        {resetError && <p role="alert">{resetError} <button type="button" className="link" onClick={reload}>Обновить паспорт</button></p>}
-        {plan.length_basis === "proposed" && <p className="plan-basis">
-          Для предварительного отбора использована длина из PDF. <button className="link" onClick={() => review("length")}>Сверить размер</button>
-        </p>}
+        {resetError && <p role="alert">{resetError} <button type="button" className="link" onClick={reload}>Обновить</button></p>}
+        {edit && needsSave && <p className="route-alert">Перед нормированием проверьте назначения и сохраните маршрут.</p>}
+        {needsRegister && <label className="route-register">Ведомость оборудования
+          <select value="" onChange={(e) => select(e.target.value)}>
+            <option value="">Выберите ведомость</option>
+            {plan.equipment_sources.map((s) => <option value={s.id} key={s.id}>{s.filename} · Ред. {s.revision}</option>)}
+          </select>
+        </label>}
+        {!!plan.operations.length && <div className="route-row route-head" aria-hidden="true">
+          <span>№</span><span>Операция</span><span>Участок</span><span>Оборудование</span>
+          <span>Инструмент</span><span title="Штучное время на одну деталь">Тшт, мин</span><span title="Подготовка и завершение на партию">Тпз, мин</span>
+        </div>}
         {plan.operations.map((item) => <Step key={item.id} item={item} card={card} show={show} edit={edit} handbook={handbook}
-          handbookId={plan.calculation_handbook_id}
+          time={canTime ? setTimeStep : undefined} handbookId={plan.calculation_handbook_id}
           suggestion={proposal?.steps.find((s) => s.number === item.number)} />)}
         {!plan.operations.length && <div className="notice">
-          <strong>Пока недостаточно данных для маршрута</strong>
+          <strong>В маршруте пока нет операций</strong>
           <button className="link" onClick={() => review()}>Открыть чертёж и сверку</button>
         </div>}
+        {summary && <div className="route-totals">
+          <strong>{summary.complete ? "Весь маршрут" : "Учтено операций " + summary.timed_count + " из " + summary.operation_count}</strong>
+          {summary.example && <span className="route-alert">Учебные значения</span>}
+          <span>Тшт <b>{formatValue(summary.piece_min)} мин</b></span>
+          <span>Тпз <b>{formatValue(summary.setup_min)} мин</b></span>
+          {summary.batch_size && <span>Тш-к <b>{formatValue(summary.unit_min)} мин</b></span>}
+          <strong>{summary.batch_size ? "На " + summary.batch_size + " шт. · " + formatValue(summary.batch_min) + " мин"
+            : "Для итога укажите партию"}</strong>
+        </div>}
+        <div className="route-foot">
+          <span>{plan.edited ? "Маршрут технолога" : "Предварительный маршрут"}</span>
+          {plan.length_basis === "proposed" && <button className="link" onClick={() => review("length")}>
+            Сверить длину с чертежом
+          </button>}
+          {plan.warnings.length > 0 && <details className="route-alert">
+            <summary>Требует внимания · {plan.warnings.length}</summary>
+            <ul>{plan.warnings.map((value) => <li key={value}>{value}</li>)}</ul>
+          </details>}
+        </div>
       </section>
       <aside className="plan-side">
-        <section className="panel">
-          <div className="review-between">
-            <h2>Заготовка и ресурсы</h2>
+        <details className="panel route-supplement">
+          <summary>Заготовка и оборудование</summary>
+          <div>
             <button type="button" className="link" onClick={retry}><Icon name="refresh-cw" />Обновить</button>
-          </div>
-          {plan.edited && <p className="plan-status">Ручные правки сохранены. Назначение станка не резервирует его в графике участка.</p>}
-          {modelSteps && <div className="plan-status" role="status">
-            {advice.error ? <Failure error={advice.error} retry={advice.retry} /> :
-              equipment?.ready === false ? <p>После индексации ведомости обновите маршрут для выбора вариантов.</p> :
-              !proposal ? <p>Локальная Qwen сравнивает варианты заготовки и операций…</p> :
-                proposal.status === "generated" ? <p>Локальная Qwen предложила варианты для проверки технологом.</p> :
-                  proposal.status === "fallback" ? <>
-                    <p>Ответ модели недоступен. Маршрут составлен по правилам.</p>
-                    <button className="link" onClick={advice.retry}>Повторить запрос</button>
-                  </> : <p>Для предложения заготовки не хватает исходных данных.</p>}
-          </div>}
+            {modelSteps && (advice.error ? <Failure error={advice.error} retry={advice.retry} /> :
+              equipment?.ready === false ? <p>Ведомость индексируется.</p> :
+              generating ? <p>Подбираем варианты заготовки…</p> :
+              proposal?.status === "fallback" ? <button className="link" onClick={advice.retry}>Запросить подсказку повторно</button> :
+              !proposal?.blank && <p>Уточните данные заготовки на чертеже.</p>)}
           {proposal?.blank && <div className="plan-suggestion">
             <small>{proposal.status === "generated" ? "Предложение Qwen" : "По правилам"}</small>
             <strong>{proposal.blank.title}</strong><p>{proposal.blank.reason}</p>
@@ -477,6 +526,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
               </button>)}
             </div>
           </div>}
+          {!needsRegister && <>
           {plan.equipment_sources.length > 1 ? <label>Ведомость оборудования
             <select value={plan.equipment_version_id ?? ""} onChange={(e) => select(e.target.value)}>
               <option value="">Выберите ведомость</option>
@@ -492,44 +542,34 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
               href={"/sources/equipment/" + encodeURIComponent(equipment.id)}>
               <Icon name="triangle-alert" />Сверить строки ведомости
             </Link>}
-          {!!plan.warnings.length && <div className="plan-check">
-            <strong>Требует внимания</strong>
-            <ul>{plan.warnings.map((text) => <li key={text}>{text}</li>)}</ul>
-          </div>}
-          <small>Технолог проверяет порядок операций, режимы и пригодность ресурсов. Тшт и Тпз не рассчитаны.</small>
-          <details className="plan-metadata">
-            <summary>Версии и источники</summary>
-            <small>Паспорт {plan.version} · Данные {plan.input_version} · {plan.profile}</small>
-            {proposal?.model && <small>{proposal.model} · {proposal.prompt_version}</small>}
-          </details>
-          <div className="review-between">
-            <button className="link" onClick={() => review()}>Проверить данные</button>
-            <button className="button" disabled={!plan.operations.length || generating} onClick={() => window.print()}>Печать черновика</button>
+          </>}
+          <small>Назначения не резервируют оборудование.</small>
           </div>
-        </section>
-        {(calculable.length > 0 || plan.operations.some((step) => step.references.length > 0)) &&
-          <section className="panel plan-method">
-            <h2>Расчёты по операциям</h2>
-            {!!calculable.length && <div className="operation-times">{calculable.map((op) =>
-              <div key={op.id}>
-                <span>{op.number} · {op.title}</span>
-                {edit ? <button className="link" type="button" onClick={() => edit(op.id, undefined, false, true)}>
-                  {op.calculation ? "Т₀ " + formatValue(op.calculation.time_min) + " мин" : "Рассчитать"}
-                </button> : <strong>{op.calculation ? formatValue(op.calculation.time_min) + " мин" : "Нет расчёта"}</strong>}
-              </div>)}</div>}
-            {plan.operations.some((step) => step.references.length > 0) && <>
-            <p>Задать вопрос по методике</p>
-            <div className="history-links">
-              <button className="link" onClick={() => handbook(questions.allowance)}>Припуски</button>
-              <button className="link" onClick={() => handbook(questions.cutting)}>Режимы резания</button>
-              <button className="link" onClick={() => handbook(questions.timing)}>Норма времени</button>
-            </div>
-            </>}
-            <small>Основное время учитывает только рабочие ходы. Для нормирования нужны проверенные условия операции и нормы предприятия.</small>
-          </section>}
+        </details>
+        {showStock && <details className="panel route-supplement">
+          <summary>Инструмент и остатки</summary>
+          <div>
         {plan.operations.some((step) => step.tools.length > 0) && <PlanToolsSummary plan={plan} show={show} />}
         {card.stage === "review" && (plan.operations.some((step) => step.kind === "threading") ||
           !!plan.tool_matches.length || plan.selected_tool) && <Stock plan={plan} show={show} tools={tools} />}
+          </div>
+        </details>}
+        <details className="panel route-supplement">
+          <summary>Методика и версии</summary>
+          <div>
+            {plan.operations.some((step) => step.references.length > 0) &&
+              <div className="step-actions">
+                <button className="link" onClick={() => handbook(questions.allowance)}>Припуски</button>
+                <button className="link" onClick={() => handbook(questions.cutting)}>Режимы резания</button>
+                <button className="link" onClick={() => handbook(questions.timing)}>Норма времени</button>
+              </div>}
+            <small>Паспорт {plan.version} · Данные {plan.input_version} · {plan.profile}</small>
+            {proposal?.model && <small>{proposal.model} · {proposal.prompt_version}</small>}
+            {editable && plan.edited && <button className="link" disabled={resetting} type="button" onClick={reset}>
+              Восстановить автоматический маршрут
+            </button>}
+          </div>
+        </details>
       </aside>
       <PrintPlan plan={plan} card={card} proposal={proposal} />
       {dialogs}

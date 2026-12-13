@@ -21,18 +21,18 @@ export function PartPassport({ card, plan, review }: Props) {
   const fields = card.fields.filter((f) => features.includes(f.field) && (f.confirmed || f.proposed || f.raw_value))
     .sort((a,b) => features.indexOf(a.field) - features.indexOf(b.field));
   const pending = card.findings.filter((f) => f.state === "open");
-  const machines = new Set(plan.operations.flatMap((step) =>
-    step.machines.filter((m) => m.status === "candidate").map((m) => m.evidence_id)));
   const provisional = fields.some((f) => !f.confirmed);
-  const toolCount = new Set(plan.operations.flatMap((step) => step.tools.map((tool) => tool.row_id))).size;
   return (
     <section className="panel part-passport">
-      <div className="review-between">
-        <h2>Паспорт детали</h2>
-        <a className="link" href={contentUrl(card.drawing_version_id)}>
-          <Icon name="file-text1" />Скачать чертёж
-        </a>
-      </div>
+      <details>
+        <summary>
+          <strong>Паспорт детали</strong>
+          {fields.slice(0, 3).map((field) => <span className="passport-inline" title={parameter(field)}
+            key={JSON.stringify([field.field, field.scope])}>{fieldName(field.field)} <b>{parameter(field)}</b></span>)}
+          {pending.length > 0 ? <span className="route-alert">Замечания · {pending.length}</span> :
+            provisional && <span className="route-muted">Не проверено</span>}
+          <Icon name="chevron-down1" />
+        </summary>
       {fields.length > 0 && <div className="passport-values">
         {fields.map((f) => {
           const flagged = pending.some((issue) => issue.field === f.field);
@@ -45,17 +45,16 @@ export function PartPassport({ card, plan, review }: Props) {
       </div>}
       {provisional && <p className="passport-tip">Поля без отметки «Принято» распознаны автоматически.
         Нажмите на параметр, чтобы открыть его на чертеже.</p>}
-      <div className="passport-totals">
-        <span>Операции <b>{plan.operations.length}</b></span>
-        <span>Кандидаты из ведомости <b>{machines.size}</b></span>
-        <span>Инструмент на маршрут <b>{toolCount} поз.</b></span>
-        <span>Партия <b>{plan.batch_size ? plan.batch_size.toLocaleString("ru-RU") + " шт." : "не задана"}</b></span>
-      </div>
+      {!fields.length && <button className="link" onClick={() => review()}>Уточнить данные по чертежу</button>}
       {!!pending.length && <div className="passport-issues">
         {pending.map((f) => <button key={f.id} onClick={() => review(f.field ?? undefined)}>
           <Icon name="triangle-alert" /><span>{f.message}</span><b>К сверке</b>
         </button>)}
       </div>}
+      </details>
+      <a className="link" href={contentUrl(plan.drawing_version_id)}>
+        <Icon name="file-text1" />Чертёж
+      </a>
     </section>
   );
 }

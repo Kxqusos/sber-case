@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createCard, listSnapshots, type CardCreate } from "@/lib/api";
@@ -8,7 +7,7 @@ import { useDrawingLayout, type DrawingLayout } from "@/lib/drawing";
 import { BatchSize, CardFields, clean, validBatchSize, validDetails, type Details } from "@/components/card-fields";
 import { DrawingUpload } from "@/components/drawing-upload";
 import { message, useCommandKey, useRequest } from "@/components/requests";
-import { BackLink, Failure, Icon, Tile } from "@/components/ui";
+import { BackLink, Failure, Icon } from "@/components/ui";
 
 function initialVariant(layout?: DrawingLayout) {
   const variants = layout?.variants ?? [];
@@ -79,11 +78,10 @@ export default function NewCard() {
       <BackLink />
       <div className="new-card">
         <h1>Новая деталь</h1>
-        <p>Загрузите чертёж и выберите исполнение. Для первого анализа сервис прочитает лист 1.</p>
+        <p>Загрузите PDF и выберите исполнение. Анализ начнётся с первого листа.</p>
         <div className="creation">
           <form className="panel" onSubmit={(event) => { event.preventDefault(); void create("plan"); }}>
             <fieldset disabled={!!saving} className="card-form">
-              <h2>Чертёж детали</h2>
               <DrawingUpload onChange={changeDrawing} />
               {drawing && <>
                 <CardFields key={drawing} version={drawing} analysis={analysis} value={details}
@@ -100,7 +98,7 @@ export default function NewCard() {
                     <Failure error="Склад недоступен. Можно продолжить без него." retry={snapshots.retry} />
                   </div> : (
                     <label>
-                      Снимок склада инструмента
+                      Склад инструмента
                       <select aria-label="Снимок складского перечня" value={snapshot}
                         onChange={(event) => setSelected(event.target.value)} disabled={!inventory.length}>
                         {inventory.map((item) => (
@@ -126,7 +124,7 @@ export default function NewCard() {
                   </div>
                 </details>
               </>}
-              <small>Загружайте только учебные чертежи. Файлы доступны всем участникам проекта.</small>
+              <small>Только учебные чертежи. Файл увидят все участники проекта.</small>
               {error && <p role="alert">{error}</p>}
               <div className="actions create-actions">
                 <button className="link" type="button" disabled={!ready} onClick={() => void create("draft")}>
@@ -139,22 +137,6 @@ export default function NewCard() {
               </div>
             </fieldset>
           </form>
-          <aside className="panel guide">
-            <h2>Что подготовит сервис</h2>
-            <div><Tile icon="scan-search" /><div>
-              <h3>Паспорт детали</h3>
-              <p>Размеры, материал и требования со ссылками на фрагменты чертежа.</p>
-            </div></div>
-            <div><Tile /><div>
-              <h3>Предварительный маршрут</h3>
-              <p>Предложение по операциям для вала или корпуса. Технолог проверяет последовательность.</p>
-            </div></div>
-            <div><Tile icon="wrench" /><div>
-              <h3>Оборудование и инструмент</h3>
-              <p>Варианты из ведомости и складские позиции по резьбе. Спорные данные сервис отметит отдельно.</p>
-            </div></div>
-            <Link href="/sources" className="link"><Icon name="database1" />Открыть источники</Link>
-          </aside>
         </div>
       </div>
     </>

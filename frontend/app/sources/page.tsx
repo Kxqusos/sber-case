@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { Inventory } from "@/components/inventory";
 import { RuleCatalogue } from "@/components/rules";
+import { TimeStandards } from "@/components/time-standards";
 import { DocumentSearch } from "@/components/document-search";
 import "@/styles/sources.css";
 import { contentUrl, listDocuments, type Schema } from "@/lib/api";
 import { useRequest } from "@/components/requests";
 import { dateTime, Failure, fileInfo, Icon, NewCardLink, Pager, Tile } from "@/components/ui";
-import { useWorkspace } from "@/components/workspace";
 
 const statusNames = {
   queued: "В очереди", running: "Обработка", retry_wait: "Ожидает повтора",
@@ -17,9 +17,10 @@ const statusNames = {
 };
 const tabs = [
   ["documents", "Документы"],
-  ["stock", "Склад инструмента"],
-  ["rules", "Правила проверки"],
-  ["search", "Поиск по документам"],
+  ["stock", "Склад"],
+  ["timing", "Нормативы времени"],
+  ["rules", "Правила"],
+  ["search", "Поиск"],
 ] as const;
 type SourceTab = typeof tabs[number][0];
 type FileVersion = Schema["DocumentVersion"];
@@ -28,7 +29,6 @@ const documentKinds: Record<FileVersion["kind"], string> = {
 };
 
 export default function Sources() {
-  const { project } = useWorkspace();
   const [tab, setTab] = useState<SourceTab>("documents");
   const [document, setDocument] = useState<FileVersion>();
   const [handbook, setHandbook] = useState(false);
@@ -43,7 +43,7 @@ export default function Sources() {
   return (
     <>
       <div className="page-title">
-        <div><h1>Источники</h1><p>{project.name}　/　Документы и справочники</p></div>
+        <h1>Источники</h1>
         <NewCardLink />
       </div>
       <nav className="sources-tabs" aria-label="Виды источников">
@@ -58,6 +58,7 @@ export default function Sources() {
         setTab("search");
       }} />}
       {tab === "stock" && <Inventory />}
+      {tab === "timing" && <TimeStandards />}
       {tab === "search" && <DocumentSearch key={document?.id ?? String(handbook)} document={document}
         initialScope={handbook ? "handbook" : "project"} />}
     </>

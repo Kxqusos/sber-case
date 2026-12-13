@@ -5,26 +5,52 @@ import { useCallback } from "react";
 import { listCards, type CardSummary } from "@/lib/api";
 import { useRequest } from "@/components/requests";
 import { initialFilters, useWorkspace } from "@/components/workspace";
-import { dateTime, Failure, Icon, NewCardLink, numberOf, Pager, plural, stages, Status, Tile } from "@/components/ui";
+import { dateTime, Failure, Icon, NewCardLink, numberOf, Pager, plural, stages, Status } from "@/components/ui";
 
 const limit = 25;
 
 function result(card: CardSummary) {
   switch (card.latest_job?.status) {
     case "queued": return "В очереди";
-    case "running": return "Обработка";
+    case "running": return card.latest_job.type === "report" ? "Создание PDF" :
+      card.latest_job.type === "extract" ? "Чтение чертежа" : "Сверка данных";
     case "retry_wait": return "Ожидает повтора";
     case "failed": return "Ошибка задания";
     case "cancelled": return "Задание отменено";
   }
   if (card.open_findings) return plural(card.open_findings, "замечание", "замечания", "замечаний");
-  if (card.stage === "draft") return "Анализ не начат";
-  if (card.stage === "review") return "Нет открытых замечаний";
+  if (card.stage === "draft") return "Не проверено";
   return "Без замечаний";
 }
 
+function RegistryRow({ card, author }: { card: CardSummary; author: string }) {
+  const number = numberOf(card.series_id);
+  const revision = card.revision > 1 ? `ред. ${card.revision}` : "";
+  const status = card.latest_job?.status;
+  const finding = card.open_findings && (!status || status === "succeeded");
+  return (
+    <tr className="entry">
+      <td className="registry-number">{number}{revision && <small>{revision}</small>}</td>
+      <th scope="row" className="registry-part">
+        <Link href={`/cards/${encodeURIComponent(card.id)}`} title={card.name}
+          aria-label={`Открыть ${number} ${revision} ${card.name}, исполнение ${card.execution}`}>
+          <strong>{card.name}</strong>
+          {card.sample && <small>Пример</small>}
+        </Link>
+      </th>
+      <td className="registry-execution">{card.execution}</td>
+      <td className="registry-stage"><Status stage={card.stage} /></td>
+      <td className="registry-result" data-tone={status === "failed" ? "error" : finding ? "warning" : undefined}>
+        {result(card)}
+      </td>
+      <td className="registry-author" title={author}>{author}</td>
+      <td className="registry-date"><time dateTime={card.updated_at}>{dateTime(card.updated_at)}</time></td>
+    </tr>
+  );
+}
+
 export default function Registry() {
-  const { filters, setFilters, user, project } = useWorkspace();
+  const { filters, setFilters, user } = useWorkspace();
   const { cursors, q, stage, author_id } = filters;
   const load = useCallback(() => listCards({
     q: q.trim() || undefined, stage: stage || undefined, author_id: author_id || undefined,
@@ -37,21 +63,15 @@ export default function Registry() {
 
   return (
     <>
-      <div className="page-title">
-        <div>
-          <h1>Детали</h1>
-          <p>{project.name} &nbsp; / &nbsp; Паспорта деталей и предварительные маршруты</p>
-        </div>
-        <NewCardLink />
-      </div>
-      <section className="panel registry" aria-label="Реестр деталей">
-        <div className="toolbar">
+      <div className="page-title registry-header">
+        <h1>Детали</h1>
+        <div className="registry-filters" role="search" aria-label="Поиск и фильтры деталей">
           <label className="search">
             <Icon name="search" />
-            <input aria-label="Найти по детали или номеру" type="search" placeholder="Найти по детали или номеру"
+            <input aria-label="Найти по детали или номеру" type="search" placeholder="Название или номер"
               value={q} onChange={(event) => change({ q: event.target.value })} maxLength={300} />
           </label>
-          <select aria-label="Статус" className={stage ? "chosen" : ""} value={stage}
+          <select aria-label="Статус" value={stage}
             onChange={(event) => change({ stage: event.target.value })}>
             <option value="">Все статусы</option>
             {Object.entries(stages).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
@@ -61,18 +81,15 @@ export default function Registry() {
             <option value="">Все авторы</option>
             <option value={user.id}>{user.display_name}</option>
           </select>
-          {filtered && <button className="link" onClick={() => setFilters(initialFilters)}>Сбросить</button>}
-          <span className="sorting"><Icon name="arrow-down-up" />По дате изменения</span>
+          {filtered && <button className="link" type="button" onClick={() => setFilters(initialFilters)}>Сбросить</button>}
         </div>
-        <div className="grid-row heading" aria-hidden="true">
-          <span>Деталь и номер</span><span>Исполнение</span><span>Результат</span>
-          <span>Статус</span><span>Автор</span><span>Изменено, МСК</span>
-        </div>
+        <NewCardLink />
+      </div>
+      <section className="panel registry" aria-label="Реестр деталей">
         {error ? <Failure error={error} retry={retry} /> : !value ? (
           <p className="notice" role="status">Загружаем детали…</p>
         ) : !value.items.length ? (
           <div className="notice">
-            <Tile />
             {filtered || start ? (
               <>
                 <strong>Детали не найдены</strong>
@@ -87,23 +104,25 @@ export default function Registry() {
           </div>
         ) : (
           <>
-            {value.items.map((card) => (
-              <Link className="grid-row entry" key={card.id} href={`/cards/${encodeURIComponent(card.id)}`}>
-                <span className="name">
-                  <Tile />
-                  <span>
-                    <strong>{card.name}</strong>
-                    <small>{numberOf(card.series_id)}{card.revision > 1 && ` · ред. ${card.revision}`}{card.sample && " · Учебный пример"}</small>
-                  </span>
-                </span>
-                <span className="execution" data-label="Исполнение">{card.execution}</span>
-                <span className="result">{result(card)}</span>
-                <Status stage={card.stage} />
-                <span className="author">{card.author_id === user.id ? user.display_name : card.author_id}</span>
-                <time dateTime={card.updated_at}>{dateTime(card.updated_at)}</time>
-                <Icon name="chevron-right" />
-              </Link>
-            ))}
+            <table aria-label="Паспорта деталей">
+              <thead>
+                <tr>
+                  <th scope="col" className="registry-number">Номер</th>
+                  <th scope="col">Деталь</th>
+                  <th scope="col" className="registry-execution">Исполнение</th>
+                  <th scope="col" className="registry-stage">Статус</th>
+                  <th scope="col" className="registry-result">Результат</th>
+                  <th scope="col" className="registry-author">Автор</th>
+                  <th scope="col" className="registry-date" aria-sort="descending">Изменено, МСК <span aria-hidden="true">↓</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {value.items.map((card) => (
+                  <RegistryRow key={card.id} card={card}
+                    author={card.author_id === user.id ? user.display_name : card.author_id} />
+                ))}
+              </tbody>
+            </table>
             <Pager cursors={cursors} next={value.next_cursor}
               change={(cursors) => setFilters({ ...filters, cursors })}>
               {start + 1}–{start + value.items.length}

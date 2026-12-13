@@ -1,0 +1,129 @@
+.timing-summary, .timing-result {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0;
+  font-size: 13px; overflow-wrap: anywhere;
+}
+.timing-summary strong { font-size: 14px; }
+.timing-warning, .timing-editor .timing-warning { color: var(--warning); }
+.timing-totals {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 6px 12px;
+  padding: 10px 12px; border-radius: 8px; background: var(--mint);
+}
+.timing-totals span { display: grid; align-content: space-between; font-size: 12px; line-height: 18px; }
+.timing-totals b { color: var(--primary); font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.timing-result summary { color: var(--primary); font-weight: 500; }
+.timing-trace { display: grid; gap: 3px; margin-top: 6px; }
+.timing-trace p { color: var(--text); line-height: 18px; }
+.timing-trace p.timing-formula { font: 400 12px/18px var(--mono); color: var(--ink); }
+.timing-pages { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.timing-trace a, .timing-options a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.timing-summary.compact, .timing-result.compact { margin: 8px 0; gap: 3px; }
+.timing-result.compact .timing-trace { margin-top: 2px; }
+
+dialog.timing-editor {
+  margin: auto; width: min(990px, 96vw); max-width: 96vw; height: min(730px, 92dvh); max-height: 96dvh;
+  padding: 0; overflow: hidden; overscroll-behavior: contain; color: var(--text);
+  font-size: 13px; overflow-wrap: anywhere;
+}
+dialog.timing-editor[open] {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.timing-editor::backdrop { background: rgb(18 43 52 / 54%); }
+body:has(.timing-editor[open]) { overflow: hidden; }
+.timing-editor > header { padding: 12px 18px 8px; }
+.timing-editor h2 { margin-right: auto; font-size: 20px; }
+.timing-editor > .timing-summary, .timing-progress { padding: 0 18px 12px; }
+.timing-editor .link { font-size: 13px; text-align: left; }
+.timing-editor .link:disabled { opacity: .5; }
+.timing-editor .timing-error { color: var(--danger); }
+.timing-editor .timing-close, .timing-controls button {
+  display: grid; place-items: center; width: 32px; height: 34px; border-radius: 6px;
+}
+.timing-close:hover, .timing-controls button:hover, .timing-controls button[aria-expanded=true] { background: var(--mint); }
+.timing-body {
+  display: grid; grid-template-columns: 235px minmax(0, 1fr); min-height: 0;
+  border-block: 1px solid var(--line);
+}
+.timing-index, .timing-content { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.timing-index { background: var(--subtle); padding: 8px; border-right: 1px solid var(--line); }
+.timing-index button {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 9px;
+  text-align: left; width: 100%; padding: 10px; border-radius: 8px; line-height: 18px;
+}
+.timing-index button:hover { background: white; }
+.timing-index button[aria-current] { color: var(--primary); background: var(--mint); }
+.timing-index button span { grid-row: span 2; font: 500 12px/18px var(--mono); }
+.timing-index button small { font-size: 12px; }
+.timing-select { display: none; }
+.timing-content { padding: 16px 18px; scroll-padding: 12px; }
+.timing-content fieldset {
+  display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 6px; border: 0; padding: 0; margin: 0;
+}
+.timing-content .timing-result { margin-top: 4px; }
+.timing-editor:has(> .timing-summary .timing-warning) .timing-result > .timing-warning { display: none; }
+.timing-group {
+  color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); padding: 6px 0 4px;
+}
+.timing-calculated { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 0; color: var(--primary); }
+.timing-row {
+  display: grid; grid-template-columns: minmax(112px, 1fr) 150px minmax(130px, 1.3fr) auto;
+  gap: 5px 10px; align-items: center;
+}
+.timing-caption { display: grid; align-content: center; gap: 1px; line-height: 16px; }
+.timing-caption .link { line-height: 16px; font-size: 12px; }
+.timing-controls, .timing-amount { display: flex; align-items: center; gap: 4px; }
+.timing-amount > :first-child { flex: 1; min-width: 0; }
+.timing-amount select, .timing-amount span { width: 62px; flex: none; }
+.timing-editor :is(input, select) { height: 36px; font-size: 13px; border-radius: 7px; padding: 0 9px; }
+.timing-editor select { background-position: right 6px center; padding-right: 22px; }
+.timing-editor .timing-amount select { padding-left: 5px; }
+.timing-row.invalid .timing-caption { color: var(--danger); }
+.timing-row input[aria-invalid=true] { border-color: var(--danger); }
+.timing-rule { color: var(--primary); text-align: left; font-size: 12px; line-height: 16px; }
+.timing-rule:hover { text-decoration: underline; }
+.timing-row > .timing-error, .timing-options { grid-column: 1 / -1; }
+.timing-options { background: var(--subtle); padding: 10px 12px; border-radius: 8px; display: grid; gap: 6px; }
+.timing-options label { display: grid; align-items: center; grid-template-columns: minmax(120px, 1fr) 2fr; gap: 8px; }
+.timing-options label input[inputmode=numeric] { max-width: 88px; }
+.timing-choices { max-height: 178px; overflow: auto; }
+.timing-choices > div { display: flex; align-items: center; gap: 10px; }
+.timing-choices > div + div { border-top: 1px solid var(--line); }
+.timing-choices > div a, .timing-choices b { white-space: nowrap; }
+.timing-choices button {
+  display: flex; justify-content: space-between; align-items: center; flex: 1; gap: 8px;
+  padding: 6px; border-radius: 6px; line-height: 18px; text-align: left;
+}
+.timing-choices button:disabled { opacity: .6; }
+.timing-choices button:hover:not(:disabled) { background: var(--mint); color: var(--primary); }
+.timing-content fieldset > small { margin-top: 7px; }
+.timing-editor > footer { display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; padding: 12px 18px; }
+.timing-editor > footer > small { margin-right: auto; }
+.timing-editor > footer > p { flex-basis: 100%; }
+@media (max-width: 880px) {
+  .timing-body { grid-template-columns: minmax(0, 1fr); }
+  .timing-index, .timing-content h3 { display: none; }
+  .timing-select { display: grid; gap: 5px; margin-bottom: 6px; }
+}
+@media (max-width: 640px) {
+  dialog.timing-editor { height: 96dvh; }
+  .timing-editor > header, .timing-editor > footer, .timing-content { padding: 10px 12px; }
+  .timing-editor > .timing-summary, .timing-progress { padding: 0 12px 8px; }
+  .timing-editor h2 { font-size: 16px; }
+  .timing-editor > header { gap: 4px; }
+  .timing-editor :is(input, select) { font-size: 16px; height: 39px; }
+  .timing-row { grid-template-columns: minmax(0, 1fr) 76px; gap: 6px; }
+  .timing-source, .timing-rule { grid-column: 1; grid-row: 2; }
+  .timing-controls { grid-column: 2; grid-row: 2; justify-content: end; }
+  .timing-row .timing-amount { width: 154px; grid-column: 1 / -1; grid-row: 1; justify-self: end; }
+  .timing-row .timing-caption { grid-column: 1 / -1; grid-row: 1; margin-right: 162px; }
+  .timing-options label { grid-template-columns: minmax(0, 1fr); }
+  .timing-options label input[inputmode=numeric] { max-width: none; }
+  .timing-editor > footer > small:not(:empty) { flex-basis: 100%; }
+  .timing-editor > footer > .link { margin-left: auto; }
+  .timing-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; padding: 7px 10px; }
+  .timing-totals b { font-size: 13px; }
+}
+@media print {
+  .timing-summary, .timing-result { break-inside: avoid; }
+  .timing-result, .timing-result :is(p, a, span), .timing-summary :is(strong, span, b) { font: 400 9pt/1.26 Arial, sans-serif; color: var(--ink); }
+  .timing-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; }
+}

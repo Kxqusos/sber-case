@@ -1,0 +1,74 @@
+.time-standards { overflow: hidden; overflow-wrap: anywhere; }
+.ts-filters, .ts-choices { display: flex; align-items: center; gap: 10px; }
+.ts-filters { padding: 10px 16px; }
+.ts-filters .search { min-width: 0; flex: 1 1 300px; max-width: 430px; }
+.ts-choices { min-width: 0; flex: 0 1 500px; margin-right: auto; }
+.ts-choices select { padding-inline: 10px 30px; background-position: right 8px center; }
+.ts-choices select:first-child { flex-basis: 76%; }
+.ts-filters :is(input, select, button) { height: 38px; }
+.ts-icon { display: grid; place-items: center; flex: 0 0 36px; border-radius: 8px; }
+.ts-icon:hover { background: var(--subtle); }
+.ts-notice { padding: 8px 16px; background: var(--mint); color: var(--primary); }
+.time-standards table { border-collapse: collapse; width: 100%; text-align: left; }
+.time-standards :is(td, th) { padding: 6px 10px; vertical-align: middle; text-align: left; font-weight: 400; }
+.time-standards thead { background: var(--subtle); font-size: 12px; color: var(--muted); }
+.time-standards tbody { font-size: 13px; line-height: 18px; }
+.time-standards tbody tr:is(:hover, :focus-within) { background: #f0faf5; }
+.time-standards tbody :is(td, th) { border-top: 1px solid var(--line); }
+.time-standards tbody th { width: 44%; }
+.time-standards th:first-child { padding-left: 16px; }
+.time-standards th strong { font-size: 14px; line-height: 19px; font-weight: 550; }
+.time-standards table small { display: block; font-size: 12px; }
+.time-standards table .link { min-height: 28px; }
+.ts-value { color: var(--ink); font: 500 14px/20px var(--mono); white-space: nowrap; }
+.ts-source { width: 22%; color: var(--muted); }
+.ts-action { white-space: nowrap; }
+.ts-history { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; font-size: 12px; }
+.ts-history [aria-expanded="true"] img { transform: rotate(180deg); }
+.ts-previous { background: var(--subtle); color: var(--muted); }
+.ts-previous .ts-value { color: inherit; }
+.ts-dialog { width: min(94vw, 600px); padding: 22px; max-height: 94dvh; color: var(--text); }
+.ts-dialog::backdrop { background: #122b34a8; }
+.ts-dialog form, .ts-dialog fieldset { display: grid; gap: 14px; min-width: 0; }
+.ts-dialog fieldset { border: 0; padding: 0; margin: 0; }
+.ts-dialog label { display: grid; min-width: 0; gap: 5px; font-size: 13px; font-weight: 500; }
+.ts-pair { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ts-dialog select:disabled { background: var(--subtle); color: var(--muted); }
+.ts-dialog textarea { width: 100%; font: inherit; font-size: 14px; font-weight: 400; resize: vertical; color: var(--ink);
+  padding: 9px 13px; border: 1px solid #cbd6da; border-radius: 8px; }
+.ts-dialog footer { display: flex; align-items: center; justify-content: flex-end; gap: 20px; }
+@media (max-width: 940px) {
+  .ts-wide { display: none; }
+  .ts-filters, .ts-choices { gap: 6px; }
+  .ts-filters { padding: 8px 12px; }
+  .ts-filters .button { padding-inline: 10px; }
+  .ts-filters .search { flex-basis: 225px; }
+  .ts-choices { flex-basis: 380px; }
+  .time-standards tbody th { width: 37%; }
+}
+@media (max-width: 760px) {
+  .ts-filters { flex-wrap: wrap; }
+  .ts-filters .search { flex: 1 1 0; max-width: none; }
+  .ts-choices { flex: 1 0 100%; order: 1; }
+  .ts-choices select:first-child { flex-basis: 94%; }
+  .ts-filters :is(input, select) { font-size: 14px; }
+  .ts-filters .search img { left: 10px; }
+  .ts-filters .search input { padding-inline: 34px 6px; }
+  .time-standards table, .time-standards tbody { display: block; }
+  .time-standards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .time-standards tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+    gap: 2px 8px; border-top: 1px solid var(--line); padding: 8px 12px 5px; }
+  .time-standards tbody tr :is(td, th) { width: auto; padding: 0; border: 0; }
+  .time-standards tbody th { grid-column: 1 / -2; }
+  .time-standards tbody.ts-project tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .time-standards .ts-value { grid-row: 1; grid-column: -2; text-align: right; white-space: normal; }
+  .ts-project .ts-source { grid-column: 1 / -1; grid-row: 3; }
+  .ts-action { justify-self: end; }
+  .time-standards table .link { min-height: 32px; }
+  .ts-notice { padding-inline: 12px; }
+}
+@media (max-width: 680px) {
+  .ts-pair { grid-template-columns: minmax(0, 1fr); }
+  .ts-dialog { padding: 16px; }
+  .ts-dialog textarea { font-size: 16px; }
+}

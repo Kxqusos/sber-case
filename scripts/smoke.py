@@ -325,6 +325,30 @@ def run(client: httpx.Client) -> None:
         and edited["input_version"] == reviewed["input_version"],
         "Правка маршрута изменила исходные данные",
     )
+    standards = body(client.get(f"{project}/time-standards"), "TimeStandardList")
+    check(any(row["page"] == 214 for row in standards["items"]), "Нет норм из пособия")
+    rows = []
+    for operation in manual["operations"]:
+        codes = ["auxiliary", "service", "rest", "setup", "finish"]
+        if not operation.get("calculation"):
+            codes.insert(0, "basic-" + operation["kind"])
+        rows.append({
+            "id": operation["id"],
+            "items": [{"standard_id": "demo-" + code, "quantity": 1} for code in codes],
+        })
+    timing = {"version": manual["version"], "equipment_version_id": None, "operations": rows}
+    study = body(client.post(plan_url + "/timing/preview", json=timing), "TimingPreview")
+    check(
+        study["time_summary"]["batch_min"] == "110"
+        and study["time_summary"]["example"] and study["time_summary"]["complete"],
+        "Тпз должно учитываться один раз на операцию для всей партии",
+    )
+    timed = body(client.put(plan_url + "/timing", headers=write_headers(), json=timing), "Card")
+    check(
+        timed["plan_edit"]["time_summary"] == study["time_summary"]
+        and body(client.get(plan_url), "ProcessPlan")["operations"][1]["timing"]["from_calculation"],
+        "Не сохранены нормы или связь с расчётом режимов",
+    )
     cleared = body(
         client.put(
             plan_url,

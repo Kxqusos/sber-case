@@ -733,6 +733,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/time-standards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** Получить версии нормативов проекта и учебные строки */
+        get: operations["listTimeStandards"];
+        put?: never;
+        /** Создать норматив или следующую редакцию записи проекта */
+        post: operations["createTimeStandard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/timing/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Рассчитать нормы времени и трудоёмкость без записи
+         * @description Для стадии review. Требуется разрешённый Origin. Размер партии берётся из паспорта.
+         */
+        post: operations["previewTiming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/timing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Пересчитать и записать нормы всех операций в версию паспорта
+         * @description Каждый идентификатор маршрута передают один раз по порядку. Пустой список строк операции снимает её норму.
+         */
+        put: operations["saveTiming"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/cards/{card_id}/process-plan": {
         parameters: {
             query?: never;
@@ -1489,6 +1560,106 @@ export interface components {
             equipment_version_id: components["schemas"]["Id"];
             items: components["schemas"]["MachineMatch"][];
         };
+        TimeRule: {
+            /** @enum {string} */
+            category: "basic" | "auxiliary" | "service" | "rest" | "service_rest" | "setup" | "finish" | "setup_total";
+            label: string;
+            value: components["schemas"]["MachiningDecimal"];
+            /** @enum {string} */
+            unit: "min" | "percent";
+            source: components["schemas"]["MachiningSource"];
+        } & (unknown & unknown);
+        TimeStandardCreate: {
+            kind: components["schemas"]["OperationKind"] | null;
+            rule: components["schemas"]["TimeRule"];
+            previous_id?: components["schemas"]["Id"] | null;
+        };
+        TimeStandard: {
+            id: components["schemas"]["Id"];
+            series_id: components["schemas"]["Id"];
+            version: number;
+            kind: components["schemas"]["OperationKind"] | null;
+            rule: components["schemas"]["TimeRule"];
+            /** @description Условное значение для примера. */
+            example: boolean;
+            page: number | null;
+            /** Format: date-time */
+            created_at: string | null;
+        };
+        TimeStandardList: {
+            items: components["schemas"]["TimeStandard"][];
+            handbook_id: string | null;
+        };
+        /** @description Укажите либо версию норматива, либо ручное значение. Повторы допустимы только для длительности отдельных действий. */
+        TimingItem: {
+            standard_id?: components["schemas"]["Id"] | null;
+            manual?: components["schemas"]["TimeRule"] | null;
+            quantity: number;
+        } & ({
+            standard_id: string;
+            manual?: null;
+        } | {
+            manual: components["schemas"]["TimeRule"];
+            standard_id?: null;
+        });
+        TimingRequest: {
+            version: number;
+            equipment_version_id: string | null;
+            operations: {
+                id: components["schemas"]["Id"];
+                items: components["schemas"]["TimingItem"][];
+            }[];
+        };
+        TimingComponent: {
+            rule: components["schemas"]["TimeRule"];
+            quantity: number;
+            minutes: string;
+            standard_id: string | null;
+            version: number | null;
+            page: number | null;
+            example: boolean;
+        };
+        OperationTiming: {
+            profile: string;
+            items: components["schemas"]["TimingItem"][];
+            components: components["schemas"]["TimingComponent"][];
+            from_calculation: boolean;
+            example: boolean;
+            basic_min: string;
+            auxiliary_min: string;
+            operative_min: string;
+            allowances_min: string;
+            /** @description Штучное время в минутах. */
+            piece_min: string;
+            /** @description Подготовительно-заключительное время на одну партию. */
+            setup_min: string;
+            batch_size: components["schemas"]["BatchSize"];
+            /** @description Штучно-калькуляционное время. */
+            unit_min: string | null;
+            batch_min: string | null;
+            lines: components["schemas"]["MachiningLine"][];
+        };
+        /** @description Суммы по нормированным операциям. При complete=false итог неполный, при timed_count=0 суммы отсутствуют. */
+        TimeSummary: {
+            operation_count: number;
+            timed_count: number;
+            complete: boolean;
+            example: boolean;
+            batch_size: components["schemas"]["BatchSize"];
+            piece_min: string | null;
+            setup_min: string | null;
+            unit_min: string | null;
+            batch_min: string | null;
+            batch_hours: string | null;
+        };
+        TimingPreview: {
+            version: number;
+            operations: {
+                id: components["schemas"]["Id"];
+                timing: components["schemas"]["OperationTiming"] | null;
+            }[];
+            time_summary: components["schemas"]["TimeSummary"];
+        };
         /** @description Десятичная строка с точкой, до шести цифр в каждой части. */
         MachiningDecimal: string;
         /** @description Строго положительная величина. */
@@ -1602,6 +1773,7 @@ export interface components {
             operations: components["schemas"]["OperationEdit"][] | null;
         };
         SavedOperation: {
+            timing?: components["schemas"]["OperationTiming"] | null;
             id: components["schemas"]["Id"];
             /** @description Номер по позиции с шагом 5, например 005. */
             number: string;
@@ -1616,6 +1788,7 @@ export interface components {
             calculation?: components["schemas"]["MachiningCalculation"] | null;
         };
         SavedProcessPlan: {
+            time_summary?: components["schemas"]["TimeSummary"] | null;
             equipment_version_id: components["schemas"]["Id"] | null;
             operations: components["schemas"]["SavedOperation"][];
         };
@@ -1635,6 +1808,7 @@ export interface components {
             reason: string;
         };
         ProcessOperation: {
+            timing?: components["schemas"]["OperationTiming"] | null;
             id: components["schemas"]["Id"];
             number: string;
             /** @enum {string} */
@@ -1691,6 +1865,7 @@ export interface components {
         };
         /** @description Предварительный маршрут с расчётами режимов и основного времени точения и сверления. Допуск в производство отсутствует. */
         ProcessPlan: {
+            time_summary?: components["schemas"]["TimeSummary"] | null;
             card_id: components["schemas"]["Id"];
             /** @description В маршруте применены сохранённые правки инженера. */
             edited: boolean;
@@ -4142,6 +4317,157 @@ export interface operations {
             422: components["responses"]["ValidationError"];
             428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["QueueLimit"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listTimeStandards: {
+        parameters: {
+            query?: {
+                /** @description Отобрать по виду работ с учётом универсальных нормативов. */
+                kind?: components["schemas"]["OperationKind"];
+            };
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Все доступные редакции, включая прежние. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeStandardList"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createTimeStandard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimeStandardCreate"];
+            };
+        };
+        responses: {
+            /** @description Неизменяемая версия норматива проекта. */
+            201: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeStandard"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewTiming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimingRequest"];
+            };
+        };
+        responses: {
+            /** @description Разбивка операций и итог только по нормированным шагам. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimingPreview"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveTiming: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства берётся из Member.etag. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimingRequest"];
+            };
+        };
+        responses: {
+            /** @description Паспорт с нормами и снимками источников. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    ETag: components["headers"]["EntityTag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["PreconditionRequired"];
             503: components["responses"]["Unavailable"];
         };
     };

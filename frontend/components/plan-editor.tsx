@@ -241,6 +241,13 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
   const values = payload(steps);
   const pending = steps.some((op) => op.pending);
   const dirty = pending || changedRegister || JSON.stringify(values) !== JSON.stringify(payload(original(plan)));
+  const affected = plan.operations.filter((op) => {
+    if (!op.timing) return false;
+    const next = steps.find((step) => step.id === op.id);
+    return !next || changedRegister || next.kind !== op.kind || next.surface !== op.surface ||
+      next.description !== op.description || next.title !== op.title || next.tools !== op.tools ||
+      next.machine !== op.machine || next.result !== op.calculation;
+  });
   const invalid = values.findIndex((op) => !op.title || !op.surface || !op.description);
   const totals = toolTotals(steps);
   const problem = steps.flatMap((step) => step.tools).find((row) => toolIssue(row, totals.get(row.row_id) ?? 0n));
@@ -379,6 +386,8 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
           }}>Восстановить</button>
         </div>}
         {error && <p role="alert">{error}</p>}
+        {dirty && affected.length > 0 && <p className="route-alert">Проверьте нормы после правки операций {affected.map((s) => s.number).join(", ")}.
+          При изменении условий прежние нормы останутся только в истории.</p>}
         {problem && <p role="alert">
           Строка {problem.row_number}. {toolIssue(problem, totals.get(problem.row_id) ?? 0n)}
           {" Операции " + steps.flatMap((s, i) => s.tools.some((r) => r.row_id === problem.row_id) ? [numberOfStep(i)] : []).join(", ")}.

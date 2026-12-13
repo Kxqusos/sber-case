@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.10.0
+  version: 1.11.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -1657,6 +1657,123 @@ paths:
           $ref: '#/components/responses/QueueLimit'
         '503':
           $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/time-standards:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listTimeStandards
+      tags: [Review]
+      summary: Получить версии нормативов проекта и учебные строки
+      parameters:
+        - name: kind
+          in: query
+          description: Отобрать по виду работ с учётом универсальных нормативов.
+          schema: {$ref: '#/components/schemas/OperationKind'}
+      responses:
+        '200':
+          description: Все доступные редакции, включая прежние.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TimeStandardList'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: createTimeStandard
+      tags: [Review]
+      summary: Создать норматив или следующую редакцию записи проекта
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TimeStandardCreate'}
+      responses:
+        '201':
+          description: Неизменяемая версия норматива проекта.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TimeStandard'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/timing/preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: previewTiming
+      summary: Рассчитать нормы времени и трудоёмкость без записи
+      description: Для стадии review. Требуется разрешённый Origin. Размер партии берётся из паспорта.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TimingRequest'}
+      responses:
+        '200':
+          description: Разбивка операций и итог только по нормированным шагам.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TimingPreview'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/timing:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    put:
+      tags: [Review]
+      operationId: saveTiming
+      summary: Пересчитать и записать нормы всех операций в версию паспорта
+      description: Каждый идентификатор маршрута передают один раз по порядку. Пустой список строк операции снимает её норму.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TimingRequest'}
+      responses:
+        '200':
+          description: Паспорт с нормами и снимками источников.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+            ETag: {$ref: '#/components/headers/EntityTag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Card'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/VersionConflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '503': {$ref: '#/components/responses/Unavailable'}
 
   /projects/{project_id}/cards/{card_id}/process-plan:
     parameters:
@@ -3922,6 +4039,179 @@ components:
           items:
             $ref: '#/components/schemas/MachineMatch'
 
+    TimeRule:
+      type: object
+      additionalProperties: false
+      required: [category, label, value, unit, source]
+      properties:
+        category: {type: string, enum: [basic, auxiliary, service, rest, service_rest, setup, finish, setup_total]}
+        label: {type: string, minLength: 1, maxLength: 100, pattern: '\S'}
+        value: {$ref: '#/components/schemas/MachiningDecimal'}
+        unit: {type: string, enum: [min, percent]}
+        source: {$ref: '#/components/schemas/MachiningSource'}
+      allOf:
+        - if: {properties: {category: {const: basic}}}
+          then: {properties: {value: {$ref: '#/components/schemas/MachiningPositive'}}}
+        - if: {properties: {unit: {const: percent}}}
+          then:
+            properties:
+              category: {enum: [service, rest, service_rest]}
+              value: {pattern: '^(?:[0-9]{1,2}(?:\.[0-9]{1,6})?|100(?:\.0{1,6})?)$'}
+    TimeStandardCreate:
+      type: object
+      additionalProperties: false
+      required: [kind, rule]
+      properties:
+        kind:
+          anyOf:
+            - $ref: '#/components/schemas/OperationKind'
+            - type: 'null'
+        rule: {$ref: '#/components/schemas/TimeRule'}
+        previous_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+    TimeStandard:
+      type: object
+      additionalProperties: false
+      required: [id, series_id, version, kind, rule, example, page, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        series_id: {$ref: '#/components/schemas/Id'}
+        version: {type: integer, minimum: 1}
+        kind:
+          anyOf:
+            - $ref: '#/components/schemas/OperationKind'
+            - type: 'null'
+        rule: {$ref: '#/components/schemas/TimeRule'}
+        example: {type: boolean, description: Условное значение для примера.}
+        page: {type: [integer, 'null'], minimum: 1, maximum: 256}
+        created_at: {type: [string, 'null'], format: date-time}
+    TimeStandardList:
+      type: object
+      additionalProperties: false
+      required: [items, handbook_id]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/TimeStandard'}
+        handbook_id: {type: [string, 'null']}
+    TimingItem:
+      type: object
+      additionalProperties: false
+      description: Укажите либо версию норматива, либо ручное значение. Повторы допустимы только для длительности отдельных действий.
+      required: [quantity]
+      properties:
+        standard_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        manual:
+          anyOf:
+            - $ref: '#/components/schemas/TimeRule'
+            - type: 'null'
+        quantity: {type: integer, minimum: 1, maximum: 10000}
+      oneOf:
+        - required: [standard_id]
+          properties: {standard_id: {type: string}, manual: {type: 'null'}}
+        - required: [manual]
+          properties: {manual: {$ref: '#/components/schemas/TimeRule'}, standard_id: {type: 'null'}}
+    TimingRequest:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, operations]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {type: [string, 'null']}
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 60
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, items]
+            properties:
+              id: {$ref: '#/components/schemas/Id'}
+              items:
+                type: array
+                maxItems: 24
+                items: {$ref: '#/components/schemas/TimingItem'}
+    TimingComponent:
+      type: object
+      additionalProperties: false
+      required: [rule, quantity, minutes, standard_id, version, page, example]
+      properties:
+        rule: {$ref: '#/components/schemas/TimeRule'}
+        quantity: {type: integer, minimum: 1, maximum: 10000}
+        minutes: {type: string}
+        standard_id: {type: [string, 'null']}
+        version: {type: [integer, 'null'], minimum: 1}
+        page: {type: [integer, 'null'], minimum: 1}
+        example: {type: boolean}
+    OperationTiming:
+      type: object
+      additionalProperties: false
+      required: [profile, items, components, from_calculation, example, basic_min, auxiliary_min, operative_min, allowances_min, piece_min, setup_min, batch_size, unit_min, batch_min, lines]
+      properties:
+        profile: {type: string}
+        items:
+          type: array
+          maxItems: 24
+          items: {$ref: '#/components/schemas/TimingItem'}
+        components:
+          type: array
+          items: {$ref: '#/components/schemas/TimingComponent'}
+        from_calculation: {type: boolean}
+        example: {type: boolean}
+        basic_min: {type: string}
+        auxiliary_min: {type: string}
+        operative_min: {type: string}
+        allowances_min: {type: string}
+        piece_min: {type: string, description: Штучное время в минутах.}
+        setup_min: {type: string, description: Подготовительно-заключительное время на одну партию.}
+        batch_size: {$ref: '#/components/schemas/BatchSize'}
+        unit_min: {type: [string, 'null'], description: Штучно-калькуляционное время.}
+        batch_min: {type: [string, 'null']}
+        lines:
+          type: array
+          items: {$ref: '#/components/schemas/MachiningLine'}
+    TimeSummary:
+      type: object
+      additionalProperties: false
+      description: Суммы по нормированным операциям. При complete=false итог неполный, при timed_count=0 суммы отсутствуют.
+      required: [operation_count, timed_count, complete, example, batch_size, piece_min, setup_min, unit_min, batch_min, batch_hours]
+      properties:
+        operation_count: {type: integer, minimum: 0, maximum: 60}
+        timed_count: {type: integer, minimum: 0, maximum: 60}
+        complete: {type: boolean}
+        example: {type: boolean}
+        batch_size: {$ref: '#/components/schemas/BatchSize'}
+        piece_min: {type: [string, 'null']}
+        setup_min: {type: [string, 'null']}
+        unit_min: {type: [string, 'null']}
+        batch_min: {type: [string, 'null']}
+        batch_hours: {type: [string, 'null']}
+    TimingPreview:
+      type: object
+      additionalProperties: false
+      required: [version, operations, time_summary]
+      properties:
+        version: {type: integer, minimum: 1}
+        operations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, timing]
+            properties:
+              id: {$ref: '#/components/schemas/Id'}
+              timing:
+                anyOf:
+                  - $ref: '#/components/schemas/OperationTiming'
+                  - type: 'null'
+        time_summary: {$ref: '#/components/schemas/TimeSummary'}
+
     MachiningDecimal:
       type: string
       pattern: '^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$'
@@ -4201,6 +4491,10 @@ components:
       additionalProperties: false
       required: [id, number, kind, title, surface, description, machine]
       properties:
+        timing:
+          anyOf:
+            - $ref: '#/components/schemas/OperationTiming'
+            - type: 'null'
         id:
           $ref: '#/components/schemas/Id'
         number: {type: string, description: 'Номер по позиции с шагом 5, например 005.'}
@@ -4230,6 +4524,10 @@ components:
       additionalProperties: false
       required: [equipment_version_id, operations]
       properties:
+        time_summary:
+          anyOf:
+            - $ref: '#/components/schemas/TimeSummary'
+            - type: 'null'
         equipment_version_id:
           anyOf:
             - $ref: '#/components/schemas/Id'
@@ -4262,6 +4560,10 @@ components:
       additionalProperties: false
       required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine, tools, references]
       properties:
+        timing:
+          anyOf:
+            - $ref: '#/components/schemas/OperationTiming'
+            - type: 'null'
         id:
           $ref: '#/components/schemas/Id'
         number: {type: string}
@@ -4405,6 +4707,10 @@ components:
         - catalog_snapshot_id
         - as_of
       properties:
+        time_summary:
+          anyOf:
+            - $ref: '#/components/schemas/TimeSummary'
+            - type: 'null'
         card_id:
           $ref: '#/components/schemas/Id'
         edited:

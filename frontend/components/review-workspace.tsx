@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, getCard, saveProcessPlan, type Schema } from "@/lib/api";
+import { ApiError, getCard, saveProcessPlan, saveTiming, type Schema } from "@/lib/api";
 import {
   createEvidence, getReviewJob, submitReview, type PdfAddress, type ReviewCommand, type Version,
 } from "@/lib/review";
@@ -13,7 +13,6 @@ import { CardRules } from "./rules";
 import { DocumentSearch } from "./document-search";
 import { ToolPanel } from "./tool-panel";
 import { Icon, numberOf, Status, Tile } from "./ui";
-import { useWorkspace } from "./workspace";
 
 type Tab = "review" | "tools" | "plan" | "details" | "history" | "report" | "rules" | "search";
 type Props = {
@@ -23,7 +22,6 @@ type Props = {
 
 /** One source of truth for card versions across the drawing, history and stock tabs. */
 export function ReviewWorkspace({ initial, renderDetails }: Props) {
-  const { user } = useWorkspace();
   const [current, setCurrent] = useState(initial);
   const [tab, setTab] = useState<Tab>(initial.card.stage === "draft" ? "review" : "plan");
   const sections = useRef<HTMLElement>(null);
@@ -40,6 +38,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const evidenceKey = useCommandKey();
   const commandKey = useCommandKey();
   const planKey = useCommandKey();
+  const timingKey = useCommandKey();
   const { card, etag } = current;
   const job = card.latest_job;
   const pending = !!job && ["queued", "running", "retry_wait"].includes(job.status);
@@ -144,6 +143,13 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
     setStale(false);
   }
 
+  async function saveTimes(data: Schema["TimingRequest"]) {
+    const saved = await saveTiming(card.id, data, etag, timingKey({ data, etag }));
+    setCurrent((previous) => previous.card.version > saved.card.version ? previous : saved);
+    setError("");
+    setStale(false);
+  }
+
   function rerun(saved: Version) {
     // Do not race a user in another tab by re-reading an unrelated version before POST.
     setCurrent(saved);
@@ -161,7 +167,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
 
   const busy = sending || pending || stale;
   const tabs = [
-    { id: "plan", text: "Паспорт и маршрут", icon: "arrow-down-up" },
+    { id: "plan", text: "Маршрут", icon: "arrow-down-up" },
     { id: "review", text: "Сверка", icon: "review-scan-search" },
     { id: "tools", text: "Инструмент", icon: "review-wrench" },
     { id: "report", text: "Лист сверки", icon: "review-file-text" },
@@ -178,14 +184,11 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
           <Link className="review-outline" aria-label="Все детали" href="/"><Icon name="review-arrow-left" /></Link>
           <div className="review-title-main">
             <div><h1>{card.name}</h1><Status stage={card.stage} /></div>
-            <small>{numberOf(card.series_id)}　/　Исполнение {card.execution}　/　Рис. {card.figure}
-              {card.batch_size != null && "　/　Партия " + card.batch_size.toLocaleString("ru-RU") + " шт."}</small>
+            <small>{numberOf(card.series_id)} · Исп. {card.execution} · Рис. {card.figure}
+              {card.batch_size != null && " · Партия " + card.batch_size.toLocaleString("ru-RU") + " шт."}</small>
           </div>
-          {tab === "plan" && allow("edit") && <button className="review-outline" disabled={busy} onClick={() => open("details", true)}>
-            <Icon name="pencil" />Изменить параметры
-          </button>}
-          {["tools", "report", "rules", "search"].includes(tab) && <button className="review-outline" onClick={() => open("plan")}>
-            <Icon name="arrow-left1" />К паспорту
+          {tab === "plan" && allow("edit") && <button className="review-outline edit-part" aria-label="Изменить параметры" disabled={busy} onClick={() => open("details", true)}>
+            <Icon name="pencil" /><span>Изменить параметры</span>
           </button>}
           {tab === "review" && allow("edit") && !manual && (
             <button type="button" className="link" disabled={busy} onClick={() => open("details", true)}>Сменить исполнение</button>
@@ -211,18 +214,15 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
               </button>
             ))}
           </nav>
-          <small><Icon name="user" />{card.author_id === user.id ? user.display_name : card.author_id} · {
-            new Date(card.updated_at).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" })
-          }</small>
         </div>
       </header>
       {error && <div className="review-error" role="alert">
         {error}
         <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
       </div>}
-      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine || op.tools?.length || op.calculation) &&
+      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine || op.tools?.length || op.calculation || op.timing) &&
         <p className="plan-change-note">При смене выноски резьбы назначения снимаются с резьбовых операций.
-          При других изменениях данных чертежа или повторном распознавании снимаются назначения и расчёты всего маршрута.
+          При других изменениях данных чертежа или повторном распознавании снимаются назначения, расчёты и нормы времени всего маршрута.
           Порядок операций сохранится, прежняя версия останется в истории.</p>}
       {tab === "review" && <ReviewSheet card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
         page={page} setPage={setPage} selection={selection} setSelection={setSelection}
@@ -234,7 +234,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         <p>Исполнение {card.execution} · Рис. {card.figure}. После обработки появится предварительный маршрут.</p>
         <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
       </section> :
-        <ProcessPlan key={tab + ":" + card.id + ":" + card.version} card={card} reload={reload} save={savePlan}
+        <ProcessPlan key={tab + ":" + card.id + ":" + card.version} card={card} reload={reload} save={savePlan} saveTimes={saveTimes}
           handbook={(query, ref) => {
             open("search");
             setBookQuery({ query, ref });

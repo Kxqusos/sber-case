@@ -162,13 +162,14 @@ export function MachiningResult({ result, handbookId, compact }: {
         <span>Подача<strong>{formatValue(result.feed_mm_min)} мм/мин</strong></span>
       </div>
       {result.warnings.map((w, index) => <p className="machining-caution" key={index}>{w}</p>)}
-      {compact ? trace : <details open><summary>Формулы и источники</summary>{trace}</details>}
-      <div className="machining-estimate">
+      {compact ? trace : <details><summary>Формулы и источники</summary>{trace}</details>}
+      <details className="machining-estimate" open={compact || undefined}>
+        <summary>Оценка на одну поверхность</summary>
         <b>Укрупнённая оценка по приложению 1, с. 146</b>
         <p>{result.estimate.label}</p>
         <span>{result.estimate.formula} · {result.estimate.substitution} = <b>{formatValue(result.estimate.value)} {result.estimate.unit}</b></span>
         <small>Только для указанного вида обработки по длине поверхности, без добавочных ходов. В расчёт по режимам не входит.</small>
-      </div>
+      </details>
     </div>
   );
 }
@@ -299,7 +300,7 @@ export function MachiningEditor({ plan, kind, initial, previous, drillDiameters,
         </div>
         <p>{turning ? "Одинаковые проходы с постоянными оборотами. Для расчёта укажите максимальный диаметр обработки." :
           "Одинаковые отверстия без промежуточного вывода сверла. Врезание и перебег вместе составляют l₁. Учтите длину вершины один раз."}
-          {" "}Т₀ включает рабочий ход на одну деталь. Тшт и Тпз здесь не рассчитываются.</p>
+          {" "}После сохранения Т₀ учитывается при нормировании.</p>
         <Pages id={plan.calculation_handbook_id} pages={turning ? [235, 146] : [237, 238, 146]} />
         {!initial && !accepted && previous?.kind === kind && <button type="button" className="link" onClick={() => {
           if (dirty && !window.confirm("Заменить введённые параметры данными прежнего расчёта?")) return;

@@ -23,7 +23,7 @@ body {
 }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3, strong { color: var(--ink); font-weight: 600; }
-h1 { font-size: 30px; line-height: 42px; overflow-wrap: anywhere; }
+h1 { font-size: 25px; line-height: 32px; overflow-wrap: anywhere; }
 h2 { font-size: 19px; line-height: 27px; }
 h3, strong { font-size: 15px; line-height: 21px; }
 p, small { color: var(--muted); }
@@ -60,7 +60,7 @@ button, a, input, select { transition: background-color 120ms, border-color 120m
 .topbar, .brand, .topbar nav, .topbar nav a, .profile, .project, .profile summary,
 .back, .button, .link, .page-title, .badge, .notice { display: flex; align-items: center; }
 .topbar {
-  min-height: 68px;
+  min-height: 56px;
   padding: 0 var(--gutter);
   background: #122b34;
   color: white;
@@ -94,7 +94,7 @@ button, a, input, select { transition: background-color 120ms, border-color 120m
 
 main { max-width: 1720px; margin: auto; padding: 0 var(--gutter) 40px; }
 .panel { background: white; border: 1px solid var(--line); border-radius: 14px; }
-.page-title { min-height: 124px; justify-content: space-between; gap: 16px; }
+.page-title { min-height: 74px; justify-content: space-between; gap: 16px; }
 .page-title p { margin-top: 4px; }
 .button, .link, .back { gap: 8px; width: fit-content; font-weight: 500; }
 .button {
@@ -107,7 +107,7 @@ main { max-width: 1720px; margin: auto; padding: 0 var(--gutter) 40px; }
 }
 .button:hover { background: #075846; }
 .button:disabled { background: var(--canvas); color: #71828d; }
-.back { min-height: 74px; gap: 14px; color: var(--muted); }
+.back { min-height: 48px; gap: 10px; color: var(--muted); }
 .link { color: var(--primary); }
 .link:hover, .back:hover { text-decoration: underline; }
 .tile { width: 40px; height: 40px; flex-shrink: 0; background: var(--mint); }
@@ -135,11 +135,13 @@ main { max-width: 1720px; margin: auto; padding: 0 var(--gutter) 40px; }
   .project, .username { display: none; }
 }
 @media (max-width: 680px) {
-  .topbar { flex-wrap: wrap; gap: 12px; padding-block: 14px; }
-  .topbar nav { order: 1; width: 100%; }
-  .topbar nav a { flex: 1; justify-content: center; }
-  .page-title { flex-wrap: wrap; padding-block: 24px; }
+  .topbar { gap: 6px; padding-inline: 12px; }
+  .topbar .brand { font-size: 0; gap: 0; }
+  .topbar nav { flex: 1; gap: 2px; }
+  .topbar nav a { padding-inline: 8px; height: 36px; font-size: 13px; }
+  .topbar nav img, .topbar .profile summary > img { display: none; }
+  .page-title { flex-wrap: wrap; padding-block: 12px; }
   h1 { font-size: 26px; line-height: 34px; }
-  .back { min-height: 56px; }
+  .back { min-height: 44px; }
   input, select { font-size: 16px; }
 }

@@ -132,7 +132,15 @@ def calculate(kind: str, data: MachiningInput) -> dict:
     """One setup, constant diameter, feed and speed, identical sequential strokes."""
     _validate(kind, data)
     with localcontext(prec=80):
-        return _calculate(kind, data)
+        return _calculate(kind, data)[0]
+
+
+def duration(snapshot: dict) -> Decimal:
+    """Keep the original precision when multiplying working time by batch size."""
+    if snapshot["profile"] != PROFILE:
+        raise CalculationError("Обновите расчёт режимов перед нормированием.")
+    with localcontext(prec=80):
+        return _calculate(snapshot["kind"], MachiningInput(**snapshot["inputs"]))[1]
 
 
 def _calculate(kind, data):
@@ -222,9 +230,7 @@ def _calculate(kind, data):
         if turning
         else "Сверление без прерываний. Вывод сверла и позиционирование между отверстиями не учтены."
     )
-    notes.append(
-        "Т₀ учитывает рабочие ходы. Тшт и Тпз не определены. Исходные данные требуют проверки."
-    )
+    notes.append("Т₀ учитывает рабочие ходы. Для Тшт и Тпз используйте нормирование операции.")
     # Appendix 1 gives an independent estimate per surface, not a speed factor.
     coefficient = Decimal("0.17" if turning else "0.52")
     estimate = _line(
@@ -246,4 +252,4 @@ def _calculate(kind, data):
         "estimate": estimate,
         "warnings": notes,
         "pages": [235, 93, 111, 112, 101, 146] if turning else [237, 238, 93, 111, 112, 101, 146],
-    }
+    }, minutes

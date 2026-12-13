@@ -22,6 +22,7 @@ from app import (
     retrieval,
     rules,
     stock,
+    timing,
     vision,
 )
 from app.cards import active, detail, etag, get_row, require_edit, save_version
@@ -327,6 +328,12 @@ def process_plan(
     project_id: str, card_id: str, db: Access, equipment_version_id: Identifier | None = None
 ):
     card = get_row(db, project_id, card_id)
+    return _current_plan(db, card, equipment_version_id)
+
+
+def _current_plan(db, card, equipment_version_id):
+    """Revalidate a single card snapshot for display and time studies alike."""
+    project_id = card["project_id"]
     plan, options = _assemble(db, card, equipment_version_id)
     if options is None:
         return plan
@@ -342,6 +349,7 @@ def process_plan(
                 step["tools"] = []
             plan["warnings"].append("Перепроверьте назначенные инструменты. " + error.message)
         plan_edit.reconcile_calculations(plan, options)
+        plan_edit.reconcile_timing(plan, options, card["batch_size"])
     if card["catalog_snapshot_id"]:
         catalog = inventory.metadata(db, project_id, card["catalog_snapshot_id"])
         if catalog["row_count"]:
@@ -415,6 +423,57 @@ def preview_operation_calculation(
     return {"version": card["version"], "calculation": plan_edit.calculate(data.kind, data.inputs)}
 
 
+def _timing_preview(db, card, data: timing.TimingRequest):
+    if card["sample"]:
+        raise missing()
+    if data.version != card["version"]:
+        raise Problem(409, "version_conflict", "Паспорт изменился. Обновите маршрут.")
+    if active(card) or card["stage"] != "review":
+        raise Problem(409, "invalid_stage", "Дождитесь окончания сверки паспорта.")
+    saved = card["plan_edit"]
+    # Resolve a pinned register from the current card. A removed register must
+    # trigger the same stale-plan check as a switch to another one.
+    plan = _current_plan(db, card, None if saved else data.equipment_version_id)
+    if saved and data.equipment_version_id != plan["equipment_version_id"]:
+        raise Problem(409, "version_conflict", "Ведомость изменилась. Сначала сохраните маршрут.")
+    snapshot = plan_edit.timing_snapshot(plan, saved)
+    return snapshot, timing.preview(db, card["project_id"], plan, data)
+
+
+@router.post("/cards/{card_id}/process-plan/timing/preview", operation_id="previewTiming")
+def preview_timing(project_id: str, card_id: str, db: Access, data: timing.TimingRequest):
+    _, result = _timing_preview(db, get_row(db, project_id, card_id), data)
+    return result
+
+
+@router.put("/cards/{card_id}/process-plan/timing", operation_id="saveTiming")
+def save_timing(
+    project_id: str, card_id: str, db: Access, request: Request, data: timing.TimingRequest
+):
+    card = get_row(db, project_id, card_id, lock=True)
+    if card["sample"]:
+        raise missing()
+
+    def execute():
+        require_edit(card, request)
+        snapshot, result = _timing_preview(db, card, data)
+        computed = {op["id"]: op["timing"] for op in result["operations"]}
+        for step in snapshot["operations"]:
+            if value := computed[step["id"]]:
+                step["timing"] = value
+        summary = result["time_summary"]
+        count = summary["timed_count"]
+        if count:
+            snapshot["time_summary"] = summary
+        event = {
+            "reason": f"Нормирование времени. Операций с расчётом — {count} из {len(computed)}."
+        }
+        row = save_version(db, card, {"plan_edit": snapshot}, "plan_saved", event=event)
+        return 200, detail(row), {"ETag": etag(row)}
+
+    return command(db, request, data.model_dump(exclude_unset=True), execute)
+
+
 @router.put("/cards/{card_id}/process-plan", operation_id="saveProcessPlan")
 def save_process_plan(
     project_id: str, card_id: str, db: Access, request: Request, data: plan_edit.ProcessPlanEdit
@@ -448,6 +507,7 @@ def save_process_plan(
                     picks[step.id] = step.tools
             operation_tools.assign(db, card, options.fields, saved["operations"], picks)
             plan_edit.reconcile_calculations(saved, options, data)
+            plan_edit.reconcile_timing(saved, options, card["batch_size"])
             refs = [op["machine"]["evidence_id"] for op in saved["operations"] if op["machine"]]
             tools = [tool for op in saved["operations"] for tool in op["tools"]]
             calculations = sum("calculation" in op for op in saved["operations"])
@@ -484,8 +544,10 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
         # Free-form edits are user instructions to colleagues, not source material
         # for Qwen. Keep the current numbering for the remaining original steps.
         plan["operations"] = [op for op in plan["operations"] if op["origin"] == "automatic"]
+        plan.pop("time_summary", None)
         for operation in plan["operations"]:
             operation.pop("calculation", None)
+            operation.pop("timing", None)
     if _slots.acquire(blocking=False):
         try:
             proposal = plan_model.propose(plan)

@@ -20,6 +20,7 @@ from app import (
     review,
     rules,
     search,
+    time_standards,
 )
 from app.db import DB, demo_mode, demo_seed, engine, origins, storage
 from app.demo import seed
@@ -157,6 +158,7 @@ project.include_router(pages.router)
 project.include_router(reports.router)
 project.include_router(rules.router)
 project.include_router(search.router)
+project.include_router(time_standards.router)
 project.include_router(review.router)
 project.include_router(documents.router)
 project.include_router(cards.router)

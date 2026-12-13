@@ -1,68 +1,106 @@
-.registry { overflow: hidden; }
-.toolbar, .search, .sorting, .name, .pager, .pager nav { display: flex; align-items: center; }
-.toolbar { padding: 20px 21px; gap: 10px; min-height: 83px; flex-wrap: wrap; }
-.toolbar input, .toolbar select { border-color: var(--line); height: 42px; }
-.toolbar select { width: 151px; font-weight: 500; color: var(--text); }
-.toolbar select.chosen { width: 185px; }
-.toolbar select[aria-label="Автор"] { width: 146px; }
-.toolbar input:hover, .toolbar select:hover { border-color: #9cabb2; }
+/* Shared search and pagination controls also used in the document catalogues. */
+.search, .pager, .pager nav { display: flex; align-items: center; }
 .search { position: relative; width: min(350px, 100%); }
-.search img { position: absolute; left: 14px; }
+.search img { position: absolute; left: 14px; pointer-events: none; }
 .search input { padding-left: 42px; }
-.sorting { gap: 7px; color: var(--muted); font-size: 13px; margin-left: auto; }
-.grid-row {
-  display: grid;
-  grid-template-columns: minmax(0, 325fr) 155fr 202fr 220fr 206fr 190fr 26fr;
-  align-items: center;
-  padding: 0 21px;
-  overflow-wrap: anywhere;
-}
-.grid-row.heading { min-height: 44px; background: var(--subtle); font-size: 12px; font-weight: 500; color: var(--muted); }
-.entry { min-height: 82px; padding-block: 14px; }
-.entry + .entry { border-top: 1px solid var(--line); min-height: 83px; }
-.entry > :not(.badge, img) { padding-right: 10px; }
-.entry > img { justify-self: start; }
-.entry:hover, .pager button:hover:not(:disabled) { background: #f0faf5; }
-.entry:focus-visible { outline-offset: -3px; }
-.name { gap: 14px; min-width: 0; }
-.name small { display: block; font-size: 12px; line-height: 17px; margin-top: 3px; }
-.name small, .execution { font-family: var(--mono); }
 .pager { justify-content: space-between; padding: 0 12px 0 21px; border-top: 1px solid var(--line); min-height: 70px; }
 .pager nav { gap: 6px; }
 .pager button, .pager nav span { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; }
+.pager button:hover:not(:disabled) { background: #f0faf5; }
 .pager nav span { background: var(--mint); color: var(--primary); font-weight: 600; }
 
-@media (max-width: 1050px) {
-  .grid-row { grid-template-columns: minmax(0, 2fr) 1fr 1.2fr 1.5fr 1.2fr 1.2fr 18px; }
-  .sorting { display: none; }
+.page-title.registry-header { gap: 24px; }
+.registry-filters { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.registry-filters .search { min-width: 0; flex: 1 1 320px; max-width: 400px; }
+.registry-filters :is(input, select) { height: 38px; }
+.registry-filters select {
+  flex: 0 0 172px;
+  padding-inline: 12px 31px;
+  background-position: right 10px center;
 }
-@media (max-width: 940px) {
-  .grid-row.heading, .entry > img { display: none; }
-  .entry {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
-    padding-block: 18px;
-    border-top: 1px solid var(--line);
+.registry-filters select[aria-label="Автор"] { flex-basis: 152px; }
+.registry-filters .link { min-height: 36px; padding-inline: 5px; font-size: 13px; }
+.registry { overflow: hidden; }
+.registry table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; }
+.registry :is(th, td) { padding: 0 10px; text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+.registry tr > :first-child { padding-left: 18px; }
+.registry tr > :last-child { text-align: right; padding-right: 18px; }
+.registry thead th { height: 36px; background: var(--subtle); font-size: 12px; font-weight: 500; color: var(--muted); }
+.registry thead .registry-number { width: 108px; }
+.registry thead .registry-execution { width: 114px; }
+.registry thead .registry-stage { width: 164px; }
+.registry thead .registry-result { width: 166px; }
+.registry thead .registry-author { width: 164px; }
+.registry thead .registry-date { width: 154px; }
+.registry .entry { position: relative; height: 46px; border-top: 1px solid var(--line); font-size: 13px; }
+.registry .entry:is(:hover, :focus-within) { background: #f0faf5; }
+.registry-part a { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.registry-part a::after { content: ""; position: absolute; inset: 0; }
+.registry-part a:focus-visible { outline: none; }
+.registry-part a:focus-visible::after { outline: 3px solid #199f89; outline-offset: -3px; }
+.registry-part strong, .entry .registry-author { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.registry-part strong { font-size: 14px; line-height: 20px; font-weight: 550; }
+.registry .entry:is(:hover, :focus-within) strong { color: var(--primary); }
+.registry .entry small { font-size: 12px; line-height: 16px; }
+.registry-part small { flex: none; }
+.entry .registry-number, .entry .registry-execution { font: 13px/18px var(--mono); }
+.entry .registry-number small { display: block; }
+.entry .registry-result, .entry .registry-date { color: var(--muted); }
+.entry .registry-result[data-tone="warning"] { color: var(--warning); font-weight: 500; }
+.entry .registry-result[data-tone="error"] { color: var(--danger); font-weight: 500; }
+.registry .pager { min-height: 48px; padding-inline: 18px 12px; }
+
+@media (max-width: 1120px) {
+  .registry thead .registry-number { width: 88px; }
+  .registry thead .registry-execution { width: 102px; }
+  .registry thead .registry-stage { width: 150px; }
+  .registry thead .registry-result { width: 146px; }
+  .registry thead .registry-author { width: 126px; }
+  .registry thead .registry-date { width: 142px; }
+  .registry :is(th, td) { padding-inline: 7px; }
+}
+@media (max-width: 920px) {
+  .page-title.registry-header { flex-wrap: wrap; gap: 12px; padding-block: 14px; }
+  .registry-filters { order: 1; flex-basis: 100%; }
+  .registry-filters .search { max-width: none; }
+  .registry table, .registry tbody { display: block; }
+  .registry thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .registry .entry {
+    height: auto;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+    grid-template-areas: "part part stage" "number execution result" "author author date";
+    align-items: center;
+    gap: 3px 12px;
+    padding: 10px 14px;
   }
-  .entry .badge { grid-area: 1 / 2; justify-self: end; }
-  .entry .result, .entry time { text-align: right; padding-right: 0; }
-  .entry .execution { font: inherit; }
-  .entry .execution::before { content: attr(data-label) " "; }
-  .entry .author, .entry time { font-size: 13px; color: var(--muted); }
-  .entry time::after { content: " МСК"; }
+  .registry .entry:first-child { border-top: none; }
+  .registry .entry > :is(th, td) { min-width: 0; padding: 0; }
+  .entry .registry-part { grid-area: part; }
+  .entry .registry-number { grid-area: number; }
+  .entry .registry-execution { grid-area: execution; font-family: inherit; }
+  .entry .registry-execution::before { content: "Исп. "; color: var(--muted); }
+  .entry .registry-stage { grid-area: stage; justify-self: end; }
+  .entry .registry-stage .badge { max-width: 100%; white-space: normal; }
+  .registry .entry .registry-result { grid-area: result; text-align: right; }
+  .entry .registry-author { grid-area: author; color: var(--muted); }
+  .entry .registry-date { grid-area: date; }
+  .entry .registry-date::after { content: " МСК"; }
+  .entry .registry-author, .entry .registry-date { font-size: 12px; }
+  .entry .registry-part strong { white-space: normal; }
 }
 @media (max-width: 680px) {
-  .search { width: 100%; }
-  .toolbar { padding: 16px; }
-  .toolbar select, .toolbar select.chosen, .toolbar select[aria-label="Автор"] {
-    flex: 1 1 135px;
-    width: auto;
-    font-size: 14px;
-    padding-left: 10px;
-    padding-right: 30px;
-    background-position: right 8px center;
-  }
-  .entry { padding-inline: 16px; }
-  .entry .tile { display: none; }
-  .pager { padding-inline: 16px; }
+  .registry-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .registry-filters .search { grid-column: 1 / -1; grid-row: 1; width: auto; }
+  .registry-filters:has(.link) .search { margin-right: 80px; }
+  .registry-filters .link { grid-area: 1 / 2; justify-self: end; }
+  .registry-filters select { font-size: 14px; padding-left: 10px; }
+  .registry .pager { padding-inline: 14px; }
+}
+@media (max-width: 380px) {
+  .registry .entry { padding-inline: 10px; gap: 4px 8px; }
+  .registry-part a { display: block; }
+  .entry .registry-stage .badge { padding-inline: 7px; }
+  .entry .registry-result { font-size: 12px; }
+  .registry-filters select { padding-inline: 7px 25px; background-position: right 6px center; }
 }

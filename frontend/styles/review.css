@@ -6,17 +6,17 @@
   --review-fill: #dfe7eb;
   overflow-wrap: anywhere;
 }
-.review-header { margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter); background: white; margin-bottom: 24px; }
+.review-header { margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter); background: white; margin-bottom: 12px; }
 .review-title, .review-title-main > div, .review-subheader, .review-subheader > small, .review-subheader nav,
 .review-subheader button, .review-outline, .review-error, .drawing-toolbar, .drawing-file, .drawing-buttons,
 .drawing-buttons button, .drawing-caption, .drawing-focus, .drawing-pages, .review-between, .review-list button,
 .review-passport small, .review-bottom, .review-links, .review-originals > div, .review-options {
   display: flex; align-items: center;
 }
-.review-title { min-height: 85px; gap: 16px; }
+.review-title { min-height: 68px; gap: 12px; }
 .review-title-main { flex: 1; min-width: 0; }
 .review-title-main > div { gap: 10px; flex-wrap: wrap; margin-bottom: 2px; }
-.review-title-main h1 { font-size: 26px; line-height: 34px; }
+.review-title-main h1 { font-size: 22px; line-height: 29px; }
 .review-outline {
   padding: 0 15px; border: 1px solid #cbd6da; gap: 8px; height: 40px;
   border-radius: 8px; font-weight: 500; background: white;
@@ -26,7 +26,7 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
 .review-subheader { justify-content: space-between; gap: 16px; }
 .review-subheader nav { gap: 7px; min-width: 0; overflow-x: auto; }
 .review-subheader button {
-  height: 51px; padding: 3px 14px 0; gap: 8px; color: var(--muted);
+  height: 40px; padding: 3px 12px 0; gap: 7px; color: var(--muted);
   font-weight: 500; white-space: nowrap; border-bottom: 3px solid transparent;
 }
 .review-subheader button:hover:not(:disabled), .review-subheader button[aria-current] { color: var(--primary); }
@@ -37,7 +37,7 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
 .review-error { flex-wrap: wrap; background: white; color: var(--danger); padding: 14px 20px; gap: 16px; border-radius: 10px; margin-bottom: 16px; }
 .review-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(404px, 35.1%); gap: 24px; align-items: start; }
 .review-left { display: grid; gap: 16px; min-width: 0; }
-.review-panel { padding: 24px 22px 20px 24px; display: flex; flex-direction: column; gap: 18px; min-height: 704px; }
+.review-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .review-panel h2 { font-size: 20px; line-height: 28px; }
 .review-between { gap: 10px; justify-content: space-between; flex-wrap: wrap; }
 .review-passport { min-height: 132px; padding: 20px 22px; }
@@ -134,9 +134,16 @@ a.review-outline { padding: 0; height: 38px; width: 38px; flex-shrink: 0; justif
   .review-panel { min-height: auto; }
 }
 @media (max-width: 680px) {
-  .review-title { flex-wrap: wrap; padding-block: 16px; gap: 12px; }
-  .review-title-main { min-width: calc(100% - 58px); }
-  .review-title-main h1 { font-size: 23px; }
+  .review-title { flex-wrap: wrap; padding-block: 9px; gap: 8px; }
+  .review-title-main { min-width: calc(100% - 53px); }
+  .review-title:has(.edit-part) .review-title-main { min-width: 0; }
+  .review-title .edit-part { width: 34px; padding: 0; justify-content: center; }
+  .edit-part span { display: none; }
+  .review-title-main h1 { font-size: 18px; line-height: 23px; }
+  .review-title-main > div { gap: 4px; }
+  .review-title-main small { font-size: 12px; }
+  .review-title > button.review-outline { height: 30px; font-size: 13px; }
+  .review-header nav button img { display: none; }
   .review-subheader button { padding-inline: 8px; }
   .drawing-toolbar { flex-wrap: wrap; padding: 12px; }
   .drawing-buttons { justify-content: space-between; width: 100%; gap: 0; }

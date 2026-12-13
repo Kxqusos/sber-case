@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -243,6 +244,7 @@ def _invalidate_plan(row, state, event_type):
         for step in plan["operations"]:
             if step["kind"] == "threading":
                 step = {**step, "machine": None, "tools": []}
+                step.pop("timing", None)
                 if step["id"].startswith("auto-") and all(
                     step[k] == v for k, v in previous.items()
                 ):
@@ -250,10 +252,10 @@ def _invalidate_plan(row, state, event_type):
             steps.append(step)
         if steps != plan["operations"]:
             state["plan_edit"] = {**plan, "operations": steps}
-            return "Изменена выноска. Проверьте назначения на резьбовых операциях."
+            return "Изменена выноска. Проверьте назначения и нормы времени резьбовых операций."
         return None
     if not any(
-        step["machine"] or step.get("tools") or step.get("calculation")
+        step["machine"] or step.get("tools") or step.get("calculation") or step.get("timing")
         for step in plan["operations"]
     ):
         return None
@@ -262,12 +264,13 @@ def _invalidate_plan(row, state, event_type):
         for step in plan["operations"]:
             cleared = {**step, "machine": None, "tools": []}
             cleared.pop("calculation", None)
+            cleared.pop("timing", None)
             steps.append(cleared)
         state["plan_edit"] = {
             **plan,
             "operations": steps,
         }
-        return "Данные чертежа обновлены. Назначения станков, инструмента и расчёты сняты, порядок операций сохранён."
+        return "Данные чертежа обновлены. Назначения станков, инструмента, расчёты и нормы времени сняты. Порядок операций сохранён."
     return None
 
 
@@ -276,8 +279,17 @@ def save_version(
 ):
     """Update a locked current row and append its immutable representation together."""
     state = {**row, **changes}
-    if "plan_edit" not in changes and (note := _invalidate_plan(row, state, event_type)):
-        event = {"reason": note, **(event or {})}
+    if "plan_edit" not in changes:
+        note = _invalidate_plan(row, state, event_type)
+        if note:
+            event = {"reason": note, **(event or {})}
+        if state["plan_edit"] and (note or row["batch_size"] != state["batch_size"]):
+            from app import timing
+
+            # Refresh only the new version, including any unaffected operations
+            # after a thread callout change. Never modify a shared snapshot.
+            state["plan_edit"] = deepcopy(state["plan_edit"])
+            timing.refresh(state["plan_edit"], state["batch_size"])
     for key in ("fields", "latest_job", "findings", "selected_tool", "tool_request", "plan_edit"):
         if state[key] is not None:
             state[key] = json.dumps(state[key])

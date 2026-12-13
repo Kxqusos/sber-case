@@ -4,6 +4,7 @@ import { useRequest } from "./requests";
 import { useWorkspace } from "./workspace";
 import { EvidenceDialog } from "./evidence-dialog";
 import { MachiningResult } from "./machining";
+import { TimingResult, TimingSummary } from "./timing";
 import type { Card } from "@/lib/api";
 import { fieldName, formatValue, getHistory, getVersion, readingSource, type Decision } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
@@ -37,12 +38,14 @@ function Snapshot({ id, version, show }: { id: string; version: number; show: (i
       <strong>{value.name} · Исполнение {value.execution} · Рис. {value.figure}</strong>
       {value.plan_edit && <>
         <strong>Сохранённый маршрут · {value.plan_edit.operations.length} оп.</strong>
-        {value.plan_edit.operations.map(({ id, number, title, surface, description, machine, tools, calculation }) => (
+        {value.plan_edit.time_summary && <TimingSummary summary={value.plan_edit.time_summary} compact />}
+        {value.plan_edit.operations.map(({ id, number, title, surface, description, machine, tools, calculation, timing }) => (
           <div key={id}>
             <strong>{number} · {title}</strong>
             <small>{surface}</small>
             <p>{description}</p>
-            {calculation && <MachiningResult result={calculation} compact />}
+            {calculation && <details><summary>Режимы и основное время</summary><MachiningResult result={calculation} compact /></details>}
+            {timing && <TimingResult result={timing} />}
             {machine ? <div className="history-links">
               <button type="button" className="link" onClick={() => show(machine.evidence_id)}>
                 {machine.model || machine.machine} · Лист {machine.page}

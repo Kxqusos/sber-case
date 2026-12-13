@@ -154,6 +154,15 @@ export async function saveProcessPlan(id: string, data: Schema["ProcessPlanEdit"
   return versionedCard(response);
 }
 
+export async function saveTiming(id: string, data: Schema["TimingRequest"], etag: string, key: string) {
+  const response = await request(projectPath + "/cards/" + encode(id) + "/process-plan/timing", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "If-Match": etag, "Idempotency-Key": key },
+    body: JSON.stringify(data),
+  });
+  return versionedCard(response);
+}
+
 export async function updateCard(
   id: string, patch: Pick<Schema["CardPatch"], "name" | "execution" | "figure" | "batch_size">,
   etag: string, key: string,

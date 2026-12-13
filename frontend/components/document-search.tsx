@@ -3,7 +3,7 @@ import { contentUrl, json, projectPath, type Card, type Document, type Page, typ
 import { useDrawingLayout } from "@/lib/drawing";
 import { EvidenceDialog } from "./evidence-dialog";
 import { message, useRequest } from "./requests";
-import { Failure, Icon, numberOf, plural } from "./ui";
+import { Failure, Icon, plural } from "./ui";
 import "@/styles/document-search.css";
 
 type SearchItem = Schema["SearchItem"];
@@ -35,16 +35,15 @@ function IndexStatus() {
   const { value, error, retry } = useRequest(searchStatus);
   const vectors = value && value.model_configured && value.extension && value.vectors > 0;
   return (
-    <section className="panel search-index">
+    <details className="panel search-index">
+      <summary>Состояние поиска{value ? " · " + value.indexed + " из " + value.documents + " документов" : ""}</summary>
       <div className="review-between">
-        <h2>Индекс проекта</h2>
         <button type="button" className="link" onClick={retry}><Icon name="refresh-cw" />Обновить</button>
       </div>
       {error ? <Failure error={error} retry={retry} /> : !value ?
         <p role="status">Проверяем доступность источников…</p> : (
           <>
             <dl>
-              <dt>Документы</dt><dd>{value.indexed} из {value.documents}</dd>
               <dt>Фрагменты</dt><dd>{value.chunks}</dd>
               <dt>Векторы WeMM</dt><dd>{value.vectors}</dd>
             </dl>
@@ -63,7 +62,7 @@ function IndexStatus() {
             </details>
           </>
         )}
-    </section>
+    </details>
   );
 }
 
@@ -255,7 +254,6 @@ export function DocumentSearch({ card, document, initialScope = "project", initi
       <div className="query-work">
         <section className="panel query-panel">
           <h2>{handbook ? "Поиск по пособию" : "Поиск по документам"}</h2>
-          {card && <p>{numberOf(card.series_id)}　·　{card.name}　·　Исп. {card.execution}　·　Рис. {card.figure}</p>}
           <div className="query-scope" role="group" aria-label="Область поиска">
             <button type="button" aria-pressed={!handbook} onClick={() => chooseScope("project")}>Документы проекта</button>
             <button type="button" aria-pressed={handbook} onClick={() => chooseScope("handbook")}>
