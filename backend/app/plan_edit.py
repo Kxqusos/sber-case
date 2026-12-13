@@ -1,16 +1,14 @@
 """Reconcile editable operation text and order with server-owned references and resources."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.http import Problem
-from app.operations import machine_options
+from app.operation_tools import Pick
+from app.operations import OperationKind, machine_options
 from app.search import Identifier
 
-OperationKind = Literal[
-    "preparation", "turning", "milling", "threading", "casting", "finishing", "inspection"
-]
 OperationId = Annotated[str, Field(pattern=r"^(auto-[a-z0-9-]{1,60}|manual-[0-9a-f]{32})$")]
 NonEmpty = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, pattern=r"^[^\x00]+$")
@@ -25,6 +23,7 @@ class OperationEdit(BaseModel):
     surface: NonEmpty = Field(max_length=240)
     description: NonEmpty = Field(max_length=2000)
     machine_evidence_id: Identifier | None
+    tools: list[Pick] = Field(default_factory=list, max_length=20)
 
 
 class ProcessPlanEdit(BaseModel):
@@ -87,7 +86,8 @@ def snapshot(data: ProcessPlanEdit, options: Options):
                 )
         steps.append(
             {
-                **op.model_dump(exclude={"machine_evidence_id"}),
+                **op.model_dump(exclude={"machine_evidence_id", "tools"}),
+                "tools": [],
                 "number": f"{i * 5:03d}",
                 "machine": selected,
             }
@@ -131,7 +131,16 @@ def apply_saved(plan, saved, options: Options):
                 assigned = candidate(choices, machine["evidence_id"])
             if not assigned:
                 stale = True
-        result.append({**base, **entry, "origin": origin, "machine": assigned, "machines": choices})
+        result.append(
+            {
+                **base,
+                **entry,
+                "origin": origin,
+                "machine": assigned,
+                "machines": choices,
+                "tools": entry.get("tools", []),
+            }
+        )
     if not same_source:
         plan["warnings"].append(
             "Открыта другая ведомость. При сохранении останутся только назначения из неё."

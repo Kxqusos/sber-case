@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.7.0
+  version: 1.8.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -9,7 +9,8 @@ info:
     Каждая команда записи получает Idempotency-Key. Успешный повтор возвращает прежний результат до проверки устаревшей версии.
     Для команд над карточкой, заданием и членством передайте If-Match именно этого ресурса.
     Для фоновой команды используйте Location для опроса задания. При завершении повторно прочитайте карточку.
-    Списки возвращают items и next_cursor. Основная сортировка по updated_at и id по убыванию, для неизменяемых записей используется время события или создания.
+    Списки возвращают items и next_cursor. Для поиска инструмента по операции используется next_offset.
+    Основная сортировка по updated_at и id по убыванию, для неизменяемых записей используется время события или создания.
     Выпуск листа не разрешает производство и не резервирует складские позиции.
 servers:
   - url: /api/v1
@@ -1685,12 +1686,14 @@ paths:
     put:
       tags: [Review]
       operationId: saveProcessPlan
-      summary: Сохранить операции и назначенное оборудование либо восстановить автоматический маршрут
+      summary: Сохранить операции, оборудование и инструмент либо восстановить автоматический маршрут
       description: |-
         Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
         Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
         Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
-        доступной выбранной версии. Назначение не резервирует оборудование.
+        доступной выбранной версии. В каждой операции разрешено до 20 позиций режущего инструмента.
+        Сервер проверяет снимок склада и общую потребность по каждой строке во всех шагах.
+        Назначения не резервируют оборудование и остатки.
         Недопустимая стадия паспорта даёт 409 invalid_stage. Неверные поля и назначение дают 422 invalid_field
         и 422 invalid_selection соответственно.
         Для возврата к автоматическому маршруту передайте null в обоих полях.
@@ -1788,6 +1791,70 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/process-plan/tools/search:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Tools]
+      operationId: searchOperationTools
+      summary: Подобрать режущий инструмент по виду операции и снимку склада паспорта
+      description: |-
+        Поиск не изменяет маршрут, не резервирует позиции и не требует Idempotency-Key или If-Match.
+        Запрос и фильтры передаются в теле. Для точения доступны резцы и свёрла, для фрезерования —
+        фрезы и свёрла, для сверления — свёрла, для обработки резьбы — метчики и свёрла.
+        Для поиска нужна стадия review и доступный снимок склада. Без снимка сервер возвращает 422 inventory_unavailable.
+        Без подтверждённой выноски поиск метчиков возвращает пустой список и предупреждение.
+        Диаметр инструмента можно задать для свёрл и фрез. Количество задаёт технолог.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: Разрешённый источник запроса.
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OperationToolQuery'
+            example: {version: 4, operation_kind: drilling, kind: drill, unit: pcs, quantity: '2', diameter_mm: '3.6'}
+      responses:
+        '200':
+          description: Строки связанного снимка склада и результат проверки каждой позиции по отдельности.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationToolPage'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Версия паспорта изменилась (version_conflict) или стадия не допускает подбор (invalid_stage).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                error:
+                  code: version_conflict
+                  message: Данные изменились. Обновите паспорт детали.
+                  request_id: rq1
+                  retryable: false
         '422':
           $ref: '#/components/responses/ValidationError'
         '503':
@@ -3570,7 +3637,160 @@ components:
 
     OperationKind:
       type: string
-      enum: [preparation, turning, milling, threading, casting, finishing, inspection]
+      enum: [preparation, turning, milling, drilling, threading, casting, finishing, inspection]
+
+    CuttingToolKind:
+      type: string
+      enum: [turning_tool, drill, mill, tap]
+      description: Резец, сверло, фреза или метчик.
+
+    OperationToolQuantity:
+      type: string
+      pattern: '^[1-9][0-9]{0,14}$'
+      description: Количество инструмента для операции. Технолог задаёт его отдельно от партии деталей и числа отверстий.
+
+    CuttingDiameter:
+      type: [string, 'null']
+      pattern: '^(?:[1-9][0-9]{0,4}(?:\.[0-9]{1,5})?|0\.(?!0+$)[0-9]{1,5})$'
+      description: Положительный диаметр инструмента в миллиметрах, не более пяти знаков до и после точки.
+
+    OperationToolOffset:
+      type: integer
+      minimum: 0
+      maximum: 100000
+      default: 0
+
+    OperationToolLimit:
+      type: integer
+      minimum: 1
+      maximum: 50
+      default: 12
+
+    OperationToolQuery:
+      type: object
+      additionalProperties: false
+      required: [version, operation_kind, kind, unit, quantity]
+      properties:
+        version: {type: integer, minimum: 1}
+        operation_kind:
+          $ref: '#/components/schemas/OperationKind'
+        kind:
+          $ref: '#/components/schemas/CuttingToolKind'
+        unit:
+          $ref: '#/components/schemas/Unit'
+        quantity:
+          $ref: '#/components/schemas/OperationToolQuantity'
+        query: {type: string, maxLength: 160, pattern: '^[^\x00]*$'}
+        status:
+          type: [string, 'null']
+          enum: [candidate, shortage, clarify, null]
+          description: Отбор по состоянию складской строки для указанного количества.
+        diameter_mm:
+          $ref: '#/components/schemas/CuttingDiameter'
+        offset:
+          $ref: '#/components/schemas/OperationToolOffset'
+        limit:
+          $ref: '#/components/schemas/OperationToolLimit'
+      allOf:
+        - if: {properties: {kind: {const: turning_tool}}}
+          then: {properties: {operation_kind: {const: turning}, diameter_mm: {type: 'null'}}}
+        - if: {properties: {kind: {const: tap}}}
+          then: {properties: {operation_kind: {const: threading}, diameter_mm: {type: 'null'}}}
+        - if: {properties: {kind: {const: mill}}}
+          then: {properties: {operation_kind: {const: milling}}}
+        - if: {properties: {kind: {const: drill}}}
+          then: {properties: {operation_kind: {enum: [drilling, turning, milling, threading]}}}
+
+    OperationToolPick:
+      type: object
+      additionalProperties: false
+      required: [catalog_snapshot_id, row_id, kind, unit, quantity]
+      properties:
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        row_id:
+          $ref: '#/components/schemas/Id'
+          pattern: '^r[1-9][0-9]{0,5}$'
+        kind:
+          $ref: '#/components/schemas/CuttingToolKind'
+        unit:
+          $ref: '#/components/schemas/Unit'
+        quantity:
+          $ref: '#/components/schemas/OperationToolQuantity'
+        diameter_mm:
+          $ref: '#/components/schemas/CuttingDiameter'
+      if: {properties: {kind: {const: turning_tool}}}
+      then: {properties: {diameter_mm: {type: 'null'}}}
+
+    OperationTool:
+      type: object
+      additionalProperties: false
+      required: [catalog_snapshot_id, row_id, kind, unit, quantity, diameter_mm, as_of, row_number, evidence_id, raw_name, available, status, shortage, notes, drawing_evidence_id]
+      properties:
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        row_id:
+          $ref: '#/components/schemas/Id'
+          pattern: '^r[1-9][0-9]{0,5}$'
+        kind:
+          $ref: '#/components/schemas/CuttingToolKind'
+        unit:
+          $ref: '#/components/schemas/Unit'
+        quantity:
+          $ref: '#/components/schemas/OperationToolQuantity'
+        diameter_mm:
+          $ref: '#/components/schemas/CuttingDiameter'
+        as_of: {type: string, format: date}
+        row_number: {type: integer, minimum: 1}
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+          description: Ссылка на строку складской ведомости.
+        raw_name: {type: string}
+        available:
+          $ref: '#/components/schemas/Balance'
+        status:
+          type: string
+          enum: [candidate, shortage, clarify]
+          description: Кандидат для проверки технологом, дефицит или недостаточно данных для выбора.
+        shortage:
+          anyOf:
+            - $ref: '#/components/schemas/Balance'
+            - type: 'null'
+        notes:
+          type: array
+          items: {type: string}
+        drawing_evidence_id:
+          description: Для метчика — ссылка на подтверждённую выноску резьбы на чертеже.
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+
+    OperationToolPage:
+      type: object
+      additionalProperties: false
+      required: [version, catalog_snapshot_id, as_of, items, counts, total, next_offset, warning]
+      properties:
+        version: {type: integer, minimum: 1}
+        catalog_snapshot_id:
+          $ref: '#/components/schemas/Id'
+        as_of: {type: string, format: date}
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/OperationTool'
+        counts:
+          type: object
+          additionalProperties: false
+          required: [candidate, shortage, clarify]
+          description: Количество строк по каждому состоянию до применения фильтра status.
+          properties:
+            candidate: {type: integer, minimum: 0}
+            shortage: {type: integer, minimum: 0}
+            clarify: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+        next_offset: {type: [integer, 'null'], minimum: 0, maximum: 100000}
+        warning: {type: [string, 'null']}
 
     ProcessMachineList:
       type: object
@@ -3604,6 +3824,24 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Id'
             - type: 'null'
+        tools:
+          type: array
+          maxItems: 20
+          description: При пропуске поля сохраняются ранее выбранные позиции той же операции и вида работ после повторной проверки.
+            При смене вида работ прежние назначения снимаются. Пустой массив явно снимает назначения инструмента.
+          items:
+            $ref: '#/components/schemas/OperationToolPick'
+      allOf:
+        - if: {properties: {kind: {enum: [preparation, casting, finishing, inspection]}}}
+          then: {properties: {tools: {maxItems: 0}}}
+        - if: {properties: {kind: {const: turning}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [turning_tool, drill]}}}}}}
+        - if: {properties: {kind: {const: milling}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [mill, drill]}}}}}}
+        - if: {properties: {kind: {const: threading}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [tap, drill]}}}}}}
+        - if: {properties: {kind: {const: drilling}}}
+          then: {properties: {tools: {items: {properties: {kind: {const: drill}}}}}}
 
     ProcessPlanEdit:
       type: object
@@ -3653,6 +3891,12 @@ components:
           anyOf:
             - $ref: '#/components/schemas/MachineMatch'
             - type: 'null'
+        tools:
+          type: array
+          maxItems: 20
+          description: Сохранённые позиции инструмента. В прежних версиях поле может отсутствовать.
+          items:
+            $ref: '#/components/schemas/OperationTool'
 
     SavedProcessPlan:
       type: object
@@ -3673,7 +3917,7 @@ components:
     ProcessOperation:
       type: object
       additionalProperties: false
-      required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine]
+      required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine, tools]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -3704,6 +3948,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MachineMatch'
+        tools:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/OperationTool'
 
     BatchSize:
       type: [integer, 'null']

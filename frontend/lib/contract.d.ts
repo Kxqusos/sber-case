@@ -753,11 +753,13 @@ export interface paths {
          */
         get: operations["getProcessPlan"];
         /**
-         * Сохранить операции и назначенное оборудование либо восстановить автоматический маршрут
+         * Сохранить операции, оборудование и инструмент либо восстановить автоматический маршрут
          * @description Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
          *     Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
          *     Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
-         *     доступной выбранной версии. Назначение не резервирует оборудование.
+         *     доступной выбранной версии. В каждой операции разрешено до 20 позиций режущего инструмента.
+         *     Сервер проверяет снимок склада и общую потребность по каждой строке во всех шагах.
+         *     Назначения не резервируют оборудование и остатки.
          *     Недопустимая стадия паспорта даёт 409 invalid_stage. Неверные поля и назначение дают 422 invalid_field
          *     и 422 invalid_selection соответственно.
          *     Для возврата к автоматическому маршруту передайте null в обоих полях.
@@ -789,6 +791,36 @@ export interface paths {
         get: operations["listProcessMachines"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/tools/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Подобрать режущий инструмент по виду операции и снимку склада паспорта
+         * @description Поиск не изменяет маршрут, не резервирует позиции и не требует Idempotency-Key или If-Match.
+         *     Запрос и фильтры передаются в теле. Для точения доступны резцы и свёрла, для фрезерования —
+         *     фрезы и свёрла, для сверления — свёрла, для обработки резьбы — метчики и свёрла.
+         *     Для поиска нужна стадия review и доступный снимок склада. Без снимка сервер возвращает 422 inventory_unavailable.
+         *     Без подтверждённой выноски поиск метчиков возвращает пустой список и предупреждение.
+         *     Диаметр инструмента можно задать для свёрл и фрез. Количество задаёт технолог.
+         */
+        post: operations["searchOperationTools"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1327,7 +1359,84 @@ export interface components {
             conflicts: components["schemas"]["MachineMatch"][];
         };
         /** @enum {string} */
-        OperationKind: "preparation" | "turning" | "milling" | "threading" | "casting" | "finishing" | "inspection";
+        OperationKind: "preparation" | "turning" | "milling" | "drilling" | "threading" | "casting" | "finishing" | "inspection";
+        /**
+         * @description Резец, сверло, фреза или метчик.
+         * @enum {string}
+         */
+        CuttingToolKind: "turning_tool" | "drill" | "mill" | "tap";
+        /** @description Количество инструмента для операции. Технолог задаёт его отдельно от партии деталей и числа отверстий. */
+        OperationToolQuantity: string;
+        /** @description Положительный диаметр инструмента в миллиметрах, не более пяти знаков до и после точки. */
+        CuttingDiameter: string | null;
+        /** @default 0 */
+        OperationToolOffset: number;
+        /** @default 12 */
+        OperationToolLimit: number;
+        OperationToolQuery: {
+            version: number;
+            operation_kind: components["schemas"]["OperationKind"];
+            kind: components["schemas"]["CuttingToolKind"];
+            unit: components["schemas"]["Unit"];
+            quantity: components["schemas"]["OperationToolQuantity"];
+            query?: string;
+            /**
+             * @description Отбор по состоянию складской строки для указанного количества.
+             * @enum {string|null}
+             */
+            status?: "candidate" | "shortage" | "clarify" | null;
+            diameter_mm?: components["schemas"]["CuttingDiameter"];
+            offset?: components["schemas"]["OperationToolOffset"];
+            limit?: components["schemas"]["OperationToolLimit"];
+        } & (unknown & unknown & unknown & unknown);
+        OperationToolPick: {
+            catalog_snapshot_id: components["schemas"]["Id"];
+            row_id: components["schemas"]["Id"];
+            kind: components["schemas"]["CuttingToolKind"];
+            unit: components["schemas"]["Unit"];
+            quantity: components["schemas"]["OperationToolQuantity"];
+            diameter_mm?: components["schemas"]["CuttingDiameter"];
+        };
+        OperationTool: {
+            catalog_snapshot_id: components["schemas"]["Id"];
+            row_id: components["schemas"]["Id"];
+            kind: components["schemas"]["CuttingToolKind"];
+            unit: components["schemas"]["Unit"];
+            quantity: components["schemas"]["OperationToolQuantity"];
+            diameter_mm: components["schemas"]["CuttingDiameter"];
+            /** Format: date */
+            as_of: string;
+            row_number: number;
+            /** @description Ссылка на строку складской ведомости. */
+            evidence_id: components["schemas"]["Id"];
+            raw_name: string;
+            available: components["schemas"]["Balance"];
+            /**
+             * @description Кандидат для проверки технологом, дефицит или недостаточно данных для выбора.
+             * @enum {string}
+             */
+            status: "candidate" | "shortage" | "clarify";
+            shortage: components["schemas"]["Balance"] | null;
+            notes: string[];
+            /** @description Для метчика — ссылка на подтверждённую выноску резьбы на чертеже. */
+            drawing_evidence_id: components["schemas"]["Id"] | null;
+        };
+        OperationToolPage: {
+            version: number;
+            catalog_snapshot_id: components["schemas"]["Id"];
+            /** Format: date */
+            as_of: string;
+            items: components["schemas"]["OperationTool"][];
+            /** @description Количество строк по каждому состоянию до применения фильтра status. */
+            counts: {
+                candidate: number;
+                shortage: number;
+                clarify: number;
+            };
+            total: number;
+            next_offset: number | null;
+            warning: string | null;
+        };
         ProcessMachineList: {
             version: number;
             equipment_version_id: components["schemas"]["Id"];
@@ -1342,7 +1451,9 @@ export interface components {
             description: string;
             /** @description Ссылка на строку candidate выбранной версии ведомости или null для снятия назначения. */
             machine_evidence_id: components["schemas"]["Id"] | null;
-        };
+            /** @description При пропуске поля сохраняются ранее выбранные позиции той же операции и вида работ после повторной проверки. При смене вида работ прежние назначения снимаются. Пустой массив явно снимает назначения инструмента. */
+            tools?: components["schemas"]["OperationToolPick"][];
+        } & (unknown & unknown & unknown & unknown & unknown);
         ProcessPlanEdit: {
             equipment_version_id: components["schemas"]["Id"] | null;
             /** @description Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки и назначения. */
@@ -1357,6 +1468,8 @@ export interface components {
             surface: string;
             description: string;
             machine: components["schemas"]["MachineMatch"] | null;
+            /** @description Сохранённые позиции инструмента. В прежних версиях поле может отсутствовать. */
+            tools?: components["schemas"]["OperationTool"][];
         };
         SavedProcessPlan: {
             equipment_version_id: components["schemas"]["Id"] | null;
@@ -1378,6 +1491,7 @@ export interface components {
             /** @description Что нужно уточнить у специалиста до принятия решения. */
             needs: string[];
             machines: components["schemas"]["MachineMatch"][];
+            tools: components["schemas"]["OperationTool"][];
         };
         /** @description Размер партии в штуках задаётся отдельно от потребности в инструменте. null означает, что партия не задана. */
         BatchSize: number | null;
@@ -3968,6 +4082,74 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    searchOperationTools: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Разрешённый источник запроса. */
+                Origin: string;
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 4,
+                 *       "operation_kind": "drilling",
+                 *       "kind": "drill",
+                 *       "unit": "pcs",
+                 *       "quantity": "2",
+                 *       "diameter_mm": "3.6"
+                 *     }
+                 */
+                "application/json": components["schemas"]["OperationToolQuery"];
+            };
+        };
+        responses: {
+            /** @description Строки связанного снимка склада и результат проверки каждой позиции по отдельности. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationToolPage"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Версия паспорта изменилась (version_conflict) или стадия не допускает подбор (invalid_stage). */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "version_conflict",
+                     *         "message": "Данные изменились. Обновите паспорт детали.",
+                     *         "request_id": "rq1",
+                     *         "retryable": false
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };

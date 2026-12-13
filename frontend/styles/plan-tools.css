@@ -1,0 +1,27 @@
+.tool-mode { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; }
+.tool-mode button { background: white; font-weight: 500; border-radius: 8px; padding: 10px 15px; }
+.tool-mode button[aria-pressed=true] { color: white; background: var(--primary); }
+.tool-mode button[aria-pressed=false]:hover { color: var(--primary); }
+.tool-request-note { margin-bottom: 16px; }
+.tool-overview, .tool-by-operation, .tool-summary { min-width: 0; overflow-wrap: anywhere; }
+.tool-by-operation { padding: 24px 26px; }
+.tool-overview h2 { font-size: 20px; line-height: 28px; }
+.tool-by-operation > p { margin: 10px 0 20px; }
+.tool-operation { display: grid; gap: 12px; padding: 20px 0; border-top: 1px solid var(--line); }
+.tool-operation:last-child { padding-bottom: 0; }
+.tool-operation .link, .tool-summary .link, .attached-tool .link { font-size: 13px; }
+.tool-operation-title { display: flex; gap: 14px; align-items: center; flex: 1; min-width: 180px; }
+.tool-operation > small, .tool-operation > .link, .tool-operation > .attached-tool { margin-left: 61px; }
+.tool-summary-item, .attached-tool { display: grid; gap: 7px; font-size: 13px; }
+.tool-summary-item { border-top: 1px solid var(--line); padding-top: 14px; }
+.tool-summary-item b, .attached-tool b { font-weight: 600; color: var(--primary); }
+.attached-tool { min-width: 0; padding: 12px 16px; border-radius: 9px; background: var(--subtle); }
+.attached-tool strong, .tool-summary-item strong { font-size: 14px; }
+.tool-summary p, .tool-request-note { font-size: 13px; line-height: 19px; }
+.tool-blocked { background: #fff1d8; border-radius: 8px; color: var(--warning); padding: 12px 14px; }
+@media (max-width: 680px) {
+  .tool-by-operation { padding: 16px; }
+  .tool-operation > small, .tool-operation > .link, .tool-operation > .attached-tool { margin-left: 0; }
+  .tool-operation-title { min-width: 100%; }
+  .tool-mode button { font-size: 13px; padding: 8px; }
+}

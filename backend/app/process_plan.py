@@ -12,6 +12,7 @@ from app import (
     corpus,
     inventory,
     machines,
+    operation_tools,
     operations,
     plan_edit,
     plan_model,
@@ -292,12 +293,10 @@ def _assemble(db, card, equipment_version_id):
     ):
         warnings.append("В таблице нет однозначной связи исполнения с рисунком. Уточните карточку.")
         return plan, None
-    fields = {}
+    fields = _inputs(db, card, warnings)
     if kind not in {"shaft", "housing"}:
         plan["part_kind"] = "unknown"
         warnings.append("Тип детали не распознан. Можно добавить операции вручную.")
-    else:
-        fields = _inputs(db, card, warnings)
     if not selected:
         warnings.append(
             "Выберите одну ведомость для подбора оборудования."
@@ -307,7 +306,7 @@ def _assemble(db, card, equipment_version_id):
     elif not selected["ready"]:
         warnings.append("Индекс ведомости пока недоступен. Обновите маршрут после индексации.")
     rows = _equipment_rows(db, project_id, selected)
-    if fields:
+    if fields and kind in {"shaft", "housing"}:
         length = fields.get("length")
         if kind == "shaft" and length and length.get("unit") == "mm":
             if length["confirmed"]:
@@ -329,6 +328,19 @@ def process_plan(
         return plan
     if saved := card["plan_edit"]:
         plan_edit.apply_saved(plan, saved, options)
+        try:
+            picks = {step["id"]: operation_tools.saved_picks(step) for step in plan["operations"]}
+            operation_tools.assign(db, card, options.fields, plan["operations"], picks)
+        except Problem as error:
+            if error.status != 422:
+                raise
+            for step in plan["operations"]:
+                step["tools"] = []
+            plan["warnings"].append("Перепроверьте назначенные инструменты. " + error.message)
+    if card["catalog_snapshot_id"]:
+        catalog = inventory.metadata(db, project_id, card["catalog_snapshot_id"])
+        if catalog["row_count"]:
+            plan["as_of"] = catalog["as_of"]
     if not plan["operations"]:
         plan["warnings"].append(
             "Недостаточно данных. На вкладке «Сверка» распознайте чертёж или укажите значения с источниками."
@@ -344,7 +356,7 @@ def process_machines(
     project_id: str,
     card_id: str,
     db: Access,
-    kind: plan_edit.OperationKind,
+    kind: operations.OperationKind,
     equipment_version_id: Identifier,
 ):
     card = get_row(db, project_id, card_id)
@@ -354,6 +366,21 @@ def process_machines(
         "equipment_version_id": equipment_version_id,
         "items": options.manual(kind) if options else [],
     }
+
+
+@router.post("/cards/{card_id}/process-plan/tools/search", operation_id="searchOperationTools")
+def search_operation_tools(project_id: str, card_id: str, db: Access, data: operation_tools.Query):
+    card = get_row(db, project_id, card_id)
+    if card["sample"]:
+        raise missing()
+    if data.version != card["version"]:
+        raise Problem(
+            409, "version_conflict", "Паспорт изменился. Обновите маршрут перед подбором."
+        )
+    if active(card) or card["stage"] != "review":
+        raise Problem(409, "invalid_stage", "Дождитесь окончания сверки паспорта.")
+    fields = _inputs(db, card, []) if data.kind == "tap" else {}
+    return operation_tools.search(db, card, data, fields)
 
 
 @router.put("/cards/{card_id}/process-plan", operation_id="saveProcessPlan")
@@ -376,17 +403,30 @@ def save_process_plan(
             if options is None:
                 raise Problem(409, "invalid_stage", "Дождитесь сверки и проверьте исполнение.")
             saved = plan_edit.snapshot(data, options)
+            picks = {}
+            for step in data.operations:
+                previous = options.previous.get(step.id)
+                if (
+                    "tools" not in step.model_fields_set
+                    and previous
+                    and step.kind == previous["kind"]
+                ):
+                    picks[step.id] = operation_tools.saved_picks(previous)
+                else:
+                    picks[step.id] = step.tools
+            operation_tools.assign(db, card, options.fields, saved["operations"], picks)
             refs = [op["machine"]["evidence_id"] for op in saved["operations"] if op["machine"]]
+            tools = [tool for op in saved["operations"] for tool in op["tools"]]
             event = {
-                "reason": f"Операций — {len(saved['operations'])}. Назначений оборудования — {len(refs)}.",
-                "evidence_ids": list(dict.fromkeys(refs)),
+                "reason": f"Операций — {len(saved['operations'])}. Назначений оборудования — {len(refs)}. Позиций инструмента по операциям — {len(tools)}.",
+                "evidence_ids": list(dict.fromkeys([*refs, *(t["evidence_id"] for t in tools)])),
             }
         row = save_version(
             db, card, {"plan_edit": saved}, "plan_saved" if saved else "plan_reset", event=event
         )
         return 200, detail(row), {"ETag": etag(row)}
 
-    return command(db, request, data.model_dump(), execute)
+    return command(db, request, data.model_dump(exclude_unset=True), execute)
 
 
 class ProposalRequest(BaseModel):

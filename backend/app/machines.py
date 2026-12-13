@@ -7,6 +7,7 @@ from decimal import Decimal
 _KINDS = {
     "turning": re.compile(r"\b(?:токарн|ток\.\s*станок)"),
     "milling": re.compile(r"\bфрезерн"),
+    "drilling": re.compile(r"\b(?:сверлильн|радиально-сверлильн|вертикально-сверлильн)"),
     "threading": re.compile(r"\b(?:резьбо[ -]?нарезн|нарезани[ея] резьб)"),
 }
 _NUMBER = r"(?:[0-9]{1,3}(?: [0-9]{3}){1,3}|[0-9]{1,12})(?:[.,][0-9]{1,6})?"
@@ -79,6 +80,8 @@ def _groups(rows):
 
 def _matches(item, operation):
     machine = item["machine"].casefold()
+    if operation == "drilling" and re.search(r"заточн|для заточки", machine):
+        return False
     if operation == "milling" and re.search(r"заточн|шлице|зубо|центровальн", machine):
         return False
     return _KINDS[operation].search(machine) is not None
@@ -94,6 +97,11 @@ def _screen(item, operation, length_mm):
         )
     if operation == "threading":
         return "candidate", "В названии указано нарезание резьбы. Уточните диапазон и инструмент."
+    if operation == "drilling":
+        return (
+            "candidate",
+            "В названии указано сверление. Проверьте диапазон диаметров, глубину и оснастку.",
+        )
     limit = item["max_length_mm"]
     if not limit:
         return "unknown", "В строке нет однозначного предела длины в миллиметрах. Сверьте паспорт."

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, getCard, saveProcessPlan, type Schema } from "@/lib/api";
 import {
   createEvidence, getReviewJob, submitReview, type PdfAddress, type ReviewCommand, type Version,
@@ -26,6 +26,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const { user } = useWorkspace();
   const [current, setCurrent] = useState(initial);
   const [tab, setTab] = useState<Tab>(initial.card.stage === "draft" ? "review" : "plan");
+  const sections = useRef<HTMLElement>(null);
   const [focus, setFocus] = useState<string>();
   const [edit, setEdit] = useState(false);
   const [sending, setSending] = useState(false);
@@ -42,6 +43,13 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const job = card.latest_job;
   const pending = !!job && ["queued", "running", "retry_wait"].includes(job.status);
   const allow = (action: string) => card.available_actions.includes(action);
+
+  useEffect(() => {
+    const nav = sections.current;
+    if (nav && nav.scrollWidth > nav.clientWidth) {
+      nav.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [tab]);
 
   const refresh = useCallback(async () => {
     const next = await getCard(card.id);
@@ -191,7 +199,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
           ))}
         </div>
         <div className="review-subheader">
-          <nav aria-label="Разделы проверки">
+          <nav ref={sections} aria-label="Разделы проверки">
             {tabs.map(({ id, text, icon }) => (
               <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => open(id)}
                 disabled={sending || (id === "tools" && (card.stage === "draft" || card.stage === "processing"))}>
@@ -210,22 +218,23 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         {error}
         <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
       </div>}
-      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine) &&
-        <p className="plan-change-note">Изменение данных чертежа или повторное распознавание снимет назначения станков.
+      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine || op.tools?.length) &&
+        <p className="plan-change-note">При смене выноски резьбы назначения снимаются с резьбовых операций.
+          При других изменениях данных чертежа или повторном распознавании — со всего маршрута.
           Порядок операций сохранится, прежняя версия останется в истории.</p>}
       {tab === "review" && <ReviewSheet card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
         page={page} setPage={setPage} selection={selection} setSelection={setSelection}
         extract={extract} editCard={() => open("details", true)} tools={() => open("tools")}
         decide={(item, region) => submit({ path: "decisions", body: { items: [item] } }, region)} />}
-      {tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
-        onBack={() => open("review")} onReport={() => open("report")} />}
-      {tab === "plan" && (pending ? <section className="panel notice" role="status">
+      {(tab === "plan" || tab === "tools") && (pending ? <section className="panel notice" role="status">
         <Tile icon="scan-search" />
         <h2>{job?.type === "extract" ? "Читаем чертёж и собираем паспорт" : "Обновляем данные детали"}</h2>
         <p>Исполнение {card.execution} · Рис. {card.figure}. После обработки появится предварительный маршрут.</p>
         <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
       </section> :
-        <ProcessPlan key={card.id + ":" + card.version} card={card} reload={reload} save={savePlan}
+        <ProcessPlan key={tab + ":" + card.id + ":" + card.version} card={card} reload={reload} save={savePlan}
+          tapPanel={tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
+            onBack={() => { open("review"); setFocus("thread"); }} onReport={() => open("report")} />}
           review={(field) => { open("review"); setFocus(field); }} tools={() => open("tools")} />)}
       {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
         onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}

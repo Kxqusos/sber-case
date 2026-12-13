@@ -1,0 +1,37 @@
+.operation-tools, .operation-tool-search, .operation-tool-pick, .operation-tool-hit { display: grid; min-width: 0; gap: 12px; }
+.operation-tools { padding-top: 16px; border-top: 1px solid var(--line); }
+.operation-tools .link { text-align: left; }
+.operation-tools :is(small, p) { font-size: 13px; line-height: 19px; }
+.operation-tools strong { font-size: 14px; }
+.operation-tool-search {
+  padding: 16px; border: 1px solid var(--line); border-radius: 10px;
+}
+.operation-tool-filters, .operation-tool-sizes, .operation-pick-line {
+  display: grid; gap: 12px; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.operation-tool-sizes { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+.operation-pick-line { grid-template-columns: minmax(0, 1fr) 150px; align-items: center; }
+.operation-pick-line p { margin-top: 5px; }
+.operation-tool-pick { padding: 12px 14px; background: var(--mint); border-radius: 8px; }
+.operation-tool-pick.problem { background: #fff0ef; }
+.operation-tools [aria-invalid=true] { border-color: var(--danger); }
+.operation-tool-hit { border-top: 1px solid var(--line); padding-top: 14px; gap: 6px; }
+.operation-tool-hit > .review-between > strong { min-width: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+.operation-tool-hit > p { color: var(--ink); }
+.operation-tools .operation-tool-warning { color: var(--warning); }
+.operation-tool-links { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.operation-tool-hit > .review-between:last-child { margin-top: 4px; }
+.operation-paging { padding-top: 12px; border-top: 1px solid var(--line); }
+.operation-paging .link:disabled { opacity: .5; }
+@media (max-width: 680px) {
+  .operation-tool-filters, .operation-pick-line { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .operation-tool-sizes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .operation-tool-sizes > label:first-child:nth-last-child(3) { grid-column: 1 / -1; }
+  .operation-tool-search { padding: 12px; }
+  .operation-tool-pick { padding: 12px; }
+  .operation-tools .link, .operation-tools .editor-danger { min-height: 32px; }
+}
+.cutting-groups { display: flex; flex-wrap: wrap; gap: 6px; }
+.cutting-groups button { padding: 6px 10px; font-size: 13px; font-weight: 500; border-radius: 7px; background: var(--subtle); }
+.cutting-groups button:hover { color: var(--primary); }
+.cutting-groups button[aria-pressed=true] { color: var(--primary); background: var(--mint); }

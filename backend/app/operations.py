@@ -1,10 +1,21 @@
 """Evidence-bound suggestions and equipment screening for editable process plans."""
 
 from decimal import Decimal
+from typing import Literal
 
 from app.machines import match_machines
 
-PROFILE = "route-study-3"
+PROFILE = "route-study-4"
+OperationKind = Literal[
+    "preparation",
+    "turning",
+    "milling",
+    "drilling",
+    "threading",
+    "casting",
+    "finishing",
+    "inspection",
+]
 LABELS = {
     "material": "Материал",
     "mass": "Масса детали",
@@ -58,6 +69,20 @@ def machine_options(operation, fields, rows):
     return machines
 
 
+def thread_text(ambiguous):
+    if ambiguous:
+        return {
+            "title": "Проверка резьбовых отверстий",
+            "surface": "Выноски резьбы",
+            "description": "Выбрать одну выноску и уточнить обозначение.",
+        }
+    return {
+        "title": "Обработка резьбы",
+        "surface": "Отверстия по выноске",
+        "description": "Сопоставить маркировку с инструментом. Количество метчиков задаётся отдельно от числа отверстий.",
+    }
+
+
 def build_operations(kind, fields, rows):
     """Emit only steps with a local source. Preserve separate checks for exceptions."""
     operations = []
@@ -93,6 +118,7 @@ def build_operations(kind, fields, rows):
                 "id": f"auto-{operation}-{keys[0].replace('_', '-')}",
                 "origin": "automatic",
                 "machine": None,
+                "tools": [],
                 "number": f"{5 * (len(operations) + 1):03d}",
                 "kind": operation,
                 "title": title,
@@ -164,13 +190,9 @@ def build_operations(kind, fields, rows):
         ambiguous = not thread.get("value") or len(thread["evidence_ids"]) != 1
         add(
             "threading",
-            "Проверка резьбовых отверстий" if ambiguous else "Обработка резьбы",
-            "Выноски резьбы" if ambiguous else "Отверстия по выноске",
-            "Выбрать одну выноску и уточнить обозначение."
-            if ambiguous
-            else "Сопоставить маркировку с инструментом. Количество метчиков задаётся отдельно от числа отверстий.",
-            ("thread",),
-            ("Проверить шаг, тип отверстия и применимость инструмента к материалу.",),
+            **thread_text(ambiguous),
+            keys=("thread",),
+            needs=("Проверить шаг, тип отверстия и применимость инструмента к материалу.",),
             screen=not ambiguous,
         )
     if fields.get("nitriding", {}).get("value"):

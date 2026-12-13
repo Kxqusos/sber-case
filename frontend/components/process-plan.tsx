@@ -1,11 +1,13 @@
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, contentUrl, json, projectPath, type Card, type Schema } from "@/lib/api";
 import { fieldName, formatValue } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
 import { EvidenceDialog } from "./evidence-dialog";
 import { PartPassport } from "./part-passport";
 import { PlanEditor } from "./plan-editor";
+import { AttachedTools, groupedTools, PlanTools, PlanToolsSummary } from "./plan-tools";
+import { toolKinds, toolNames } from "./operation-tools";
 import { message, useRequest } from "./requests";
 import { Failure, Icon, numberOf, plural } from "./ui";
 import "@/styles/process-plan.css";
@@ -15,10 +17,11 @@ type Proposal = Schema["PlanProposal"];
 type Operation = Schema["ProcessOperation"];
 type Machine = Schema["MachineMatch"];
 type Show = (id: string) => void;
-type Edit = (id: string, machine?: Machine) => void;
+type Edit = (id: string, machine?: Machine, tools?: boolean) => void;
 type Props = {
   card: Card; reload: () => void; review: (field?: string) => void; tools: () => void;
   save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
+  tapPanel?: ReactNode;
 };
 
 const states = {
@@ -113,6 +116,7 @@ function Step({ item, card, show, suggestion, edit }: {
         <span className="plan-title"><strong>{item.title}</strong>
           <small>{item.surface}{suggestion && " · " + suggestion.method}
             {item.origin === "manual" ? " · Добавлено вручную" : item.origin === "edited" ? " · Изменено вручную" : ""}
+            {!!item.tools.length && " · Инструмент · " + plural(item.tools.length, "позиция", "позиции", "позиций")}
           </small>
         </span>
         {assigned ? <span className="badge succeeded plan-selected">{assigned.model || assigned.machine}</span> :
@@ -129,9 +133,16 @@ function Step({ item, card, show, suggestion, edit }: {
             <Icon name="crosshair1" />{position(assigned)}
           </button>
         </div>}
-        {edit && <button className="link" onClick={() => edit(item.id)}>
-          <Icon name="pencil" />{assigned ? "Изменить операцию или станок" : "Изменить операцию"}
-        </button>}
+        {edit && <div className="review-between">
+          <button className="link" onClick={() => edit(item.id)}>
+            <Icon name="pencil" />{assigned ? "Изменить операцию или станок" : "Изменить операцию"}
+          </button>
+          {!!toolKinds[item.kind].length && card.catalog_snapshot_id &&
+            <button type="button" className="link" onClick={() => edit(item.id, undefined, true)}>
+              <Icon name="review-wrench" />{item.tools.length ? "Изменить инструмент" : "Подобрать инструмент"}
+            </button>}
+        </div>}
+        <AttachedTools step={item} show={show} />
         <div>
           <p>{item.description}</p>
           <p>{item.reason}</p>
@@ -160,7 +171,7 @@ function Stock({ plan, show, tools }: { plan: Plan; show: Show; tools: () => voi
   return (
     <section className="panel plan-stock">
       <div className="review-between">
-        <h2>Инструмент</h2>
+        <h2>Метчики по выноске</h2>
         {plan.as_of && <small>Склад на {plan.as_of.split("-").reverse().join(".")}</small>}
       </div>
       {selected && <div>
@@ -180,7 +191,7 @@ function Stock({ plan, show, tools }: { plan: Plan; show: Show; tools: () => voi
           </button>
         </div>
       ))}
-      <button className="review-outline" onClick={tools}><Icon name="review-wrench" />К подбору инструмента</button>
+      <button className="review-outline" onClick={tools}><Icon name="review-wrench" />Инструмент по операциям</button>
     </section>
   );
 }
@@ -193,6 +204,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
   const context = [numberOf(card.series_id), card.name, "Исп. " + card.execution, "Рис. " + card.figure,
     plan.batch_size ? "Партия " + plan.batch_size + " шт." : "Партия не задана"].join(" · ");
   const tools = [...plan.tool_matches, ...plan.tool_previews];
+  const grouped = groupedTools(plan);
   return (
     <article className="plan-print">
       <h2>ТехКонтроль · Предварительный маршрут · Черновик</h2>
@@ -211,6 +223,10 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
         <section key={step.number}>
           <h3>{step.number} · {step.title} · {step.surface}{step.origin === "edited" && " · Правка технолога"}</h3>
           {step.machine && <p><b>Назначено · {step.machine.machine} · {step.machine.model}</b></p>}
+          {step.tools.map((tool) => <p key={tool.row_id}>
+            <b>{toolNames[tool.kind]} · Строка {tool.row_number} · {tool.quantity} {unitLabel(tool.unit)}</b> · {tool.raw_name}
+            {tool.drawing_evidence_id && <> · <a href={projectPath + "/evidence/" + encodeURIComponent(tool.drawing_evidence_id) + "/image"}>Выноска</a></>}
+          </p>)}
           <p>{step.description} {step.reason}</p>
           {proposal?.steps.filter((s) => s.number === step.number).map((s) =>
             <p key={s.number}><b>Qwen · {s.method}.</b> {s.rationale}</p>)}
@@ -220,11 +236,18 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
           {!!step.needs.length && <p>{step.needs.join(" ")}</p>}
         </section>
       ))}
-      {(!!withEquipment.length || !!tools.length || selected) && <div className="plan-appendix">
+      {(!!withEquipment.length || !!tools.length || !!grouped.length || selected) && <div className="plan-appendix">
         <h2>ТехКонтроль · Оборудование и инструмент · Черновик</h2>
         <strong>{context} · Версия паспорта {plan.version}</strong>
         {source && <p><a href={contentUrl(source.id)}>Ведомость {source.filename} · Ред. {source.revision} · {source.id}</a></p>}
         <p>Назначений — {plan.operations.filter((s) => s.machine).length}. Без бронирования. Проверьте паспорта, оснастку и загрузку участка.</p>
+        {!!grouped.length && <section>
+          <h3>Инструмент на весь маршрут · Склад на {plan.as_of?.split("-").reverse().join(".")} · {plan.catalog_snapshot_id}</h3>
+          {grouped.map(({ tool, total, numbers }) => <p key={tool.row_id}>
+            <b>Строка {tool.row_number} · {tool.raw_name}</b><br />
+            Оп. {numbers.join(", ")} · Нужно {total} {unitLabel(tool.unit)} · В наличии {tool.available} {unitLabel(tool.unit)}
+          </p>)}
+        </section>}
         {withEquipment.map((step) => (
           <section key={step.number}>
             <h3>{step.number} · {step.title}</h3>
@@ -233,10 +256,10 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
         ))}
       </div>}
       {(!!tools.length || selected) && <section>
-        <h3>Склад · {plan.as_of?.split("-").reverse().join(".")} · Снимок {plan.catalog_snapshot_id} · Без резервирования</h3>
+        <h3>Сверка метчиков по выноске · Отдельно от назначений на маршрут</h3>
         {!!plan.tool_previews.length && <p>Предварительные совпадения. Выноска резьбы не подтверждена.</p>}
         {selected ? <p>Выбор в паспорте · {selected.raw_name} · Заявка {selected.selection.quantity} {unitLabel(selected.selection.unit)}</p> :
-          <p>Позиция не выбрана. Проверьте применимость и количество.</p>}
+          <p>Отдельная заявка на метчики не подтверждена. Ниже показаны варианты для сверки.</p>}
         {tools.map((row) => <p key={row.row_id}>
           <b>Строка {row.row_number} · {row.raw_name} · Остаток {row.available} {unitLabel(row.unit)}</b>
           {row.quantity_check === "shortage" && " · Не хватает " + row.shortage + " " + unitLabel(row.unit)}
@@ -268,7 +291,7 @@ function PrintEquipment({ item }: { item: Operation }) {
   </>;
 }
 
-export function ProcessPlan({ card, reload, review, tools, save }: Props) {
+export function ProcessPlan({ card, reload, review, tools, save, tapPanel }: Props) {
   const [version, select] = useState("");
   const load = useCallback((signal: AbortSignal) => json<Plan>(projectPath + "/cards/" + encodeURIComponent(card.id) +
     "/process-plan" + (version ? "?equipment_version_id=" + encodeURIComponent(version) : ""), { signal }), [card.id, version]);
@@ -282,20 +305,20 @@ export function ProcessPlan({ card, reload, review, tools, save }: Props) {
       <button className="link" onClick={reload}>Обновить паспорт</button>
     </section>;
   }
-  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} />;
+  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} tapPanel={tapPanel} />;
 }
 
-function ReadyPlan({ card, plan, select, retry, reload, review, tools, save }: Props & {
+function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tapPanel }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const [source, show] = useState<string>();
-  const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine } }>();
+  const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean } }>();
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
   const editable = card.stage === "review" && card.available_actions.includes("edit");
-  const modelSteps = plan.operations.some((step) => step.origin === "automatic");
+  const modelSteps = !tapPanel && plan.operations.some((step) => step.origin === "automatic");
   const edit: Edit | undefined = editable && !resetting ?
-    (id, machine) => setEditor({ start: { id, machine } }) : undefined;
+    (id, machine, tools) => setEditor({ start: { id, machine, tools } }) : undefined;
 
   async function reset() {
     if (resetting || !window.confirm("Восстановить автоматические операции и снять назначения? Сохранённая версия останется в истории.")) return;
@@ -336,6 +359,16 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save }: P
   );
   const proposal = advice.value === "stale" ? undefined : advice.value ?? undefined;
   const generating = advice.value === undefined && !advice.error;
+  const dialogs = <>
+    {editor && <PlanEditor plan={plan} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
+      changedRegister={!!card.plan_edit && card.plan_edit.equipment_version_id !== plan.equipment_version_id} />}
+    {source && <EvidenceDialog id={source} close={() => show(undefined)} />}
+  </>;
+  if (tapPanel) return <>
+    <PlanTools plan={plan} show={show} review={review} tapPanel={tapPanel}
+      choose={edit && ((step) => step ? edit(step.id, undefined, true) : setEditor({}))} />
+    {dialogs}
+  </>;
   return (
     <div className="review-grid process-plan">
       <PartPassport card={card} plan={plan} review={review} />
@@ -420,13 +453,12 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save }: P
             <button className="button" disabled={!plan.operations.length || generating} onClick={() => window.print()}>Печать черновика</button>
           </div>
         </section>
+        {plan.operations.some((step) => step.tools.length > 0) && <PlanToolsSummary plan={plan} show={show} />}
         {card.stage === "review" && (plan.operations.some((step) => step.kind === "threading") ||
           !!plan.tool_matches.length || plan.selected_tool) && <Stock plan={plan} show={show} tools={tools} />}
       </aside>
       <PrintPlan plan={plan} card={card} proposal={proposal} />
-      {editor && <PlanEditor plan={plan} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
-        changedRegister={!!card.plan_edit && card.plan_edit.equipment_version_id !== plan.equipment_version_id} />}
-      {source && <EvidenceDialog id={source} close={() => show(undefined)} />}
+      {dialogs}
     </div>
   );
 }

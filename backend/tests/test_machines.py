@@ -134,6 +134,17 @@ def test_milling_and_threading_use_explicit_names_only():
     assert match_machines(rows, "unknown") == []
 
 
+def test_drilling_requires_a_drilling_machine_and_still_needs_capacity_checks():
+    rows = [
+        row(1, name="Радиально-сверлильный станок"),
+        row(2, name="Заточной станок для сверлильного инструмента"),
+        row(3, name="Токарный станок"),
+    ]
+    (drill,) = match_machines(rows, "drilling")
+    assert drill["row_number"] == "1" and drill["status"] == "candidate"
+    assert "диаметров" in drill["reason"]
+
+
 def test_foundry_limits_cannot_be_used_as_part_weight_or_as_machine_capacity():
     source = {
         "kind": "equipment_paragraph",

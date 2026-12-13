@@ -24,6 +24,7 @@ export function PartPassport({ card, plan, review }: Props) {
   const machines = new Set(plan.operations.flatMap((step) =>
     step.machines.filter((m) => m.status === "candidate").map((m) => m.evidence_id)));
   const provisional = fields.some((f) => !f.confirmed);
+  const toolCount = new Set(plan.operations.flatMap((step) => step.tools.map((tool) => tool.row_id))).size;
   return (
     <section className="panel part-passport">
       <div className="review-between">
@@ -47,7 +48,7 @@ export function PartPassport({ card, plan, review }: Props) {
       <div className="passport-totals">
         <span>Операции <b>{plan.operations.length}</b></span>
         <span>Кандидаты из ведомости <b>{machines.size}</b></span>
-        <span>Позиции инструмента <b>{plan.tool_matches.length + plan.tool_previews.length}</b></span>
+        <span>Инструмент на маршрут <b>{toolCount} поз.</b></span>
         <span>Партия <b>{plan.batch_size ? plan.batch_size.toLocaleString("ru-RU") + " шт." : "не задана"}</b></span>
       </div>
       {!!pending.length && <div className="passport-issues">

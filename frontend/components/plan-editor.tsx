@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, json, projectPath, type Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
+import { OperationTools, toolIssue, toolTotals } from "./operation-tools";
 import { message, useRequest } from "./requests";
 import { Failure, Icon, plural } from "./ui";
 import "@/styles/plan-editor.css";
@@ -8,10 +9,13 @@ import "@/styles/plan-editor.css";
 type Plan = Schema["ProcessPlan"];
 type Machine = Schema["MachineMatch"];
 type Kind = Schema["OperationKind"];
-type Draft = Omit<Schema["OperationEdit"], "machine_evidence_id"> & { machine: Machine | null };
+type Draft = Omit<Schema["OperationEdit"], "machine_evidence_id" | "tools"> & {
+  machine: Machine | null;
+  tools: Schema["OperationTool"][];
+};
 type Props = {
   plan: Plan;
-  start?: { id: string; machine?: Machine };
+  start?: { id: string; machine?: Machine; tools?: boolean };
   changedRegister: boolean;
   save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
   cancel: () => void;
@@ -19,7 +23,7 @@ type Props = {
 };
 
 const kinds: Record<Kind, string> = {
-  preparation: "Подготовка заготовки", casting: "Литьё", turning: "Точение", milling: "Фрезерование",
+  preparation: "Подготовка заготовки", casting: "Литьё", turning: "Точение", milling: "Фрезерование", drilling: "Сверление",
   threading: "Обработка резьбы", finishing: "Отделка и упрочнение", inspection: "Контроль",
 };
 const statuses = {
@@ -28,14 +32,17 @@ const statuses = {
 const numberOfStep = (index: number) => String((index + 1) * 5).padStart(3, "0");
 
 function original(plan: Plan): Draft[] {
-  return plan.operations.map(({ id, kind, title, surface, description, machine }) =>
-    ({ id, kind, title, surface, description, machine }));
+  return plan.operations.map(({ id, kind, title, surface, description, machine, tools }) =>
+    ({ id, kind, title, surface, description, machine, tools: tools ?? [] }));
 }
 
 function payload(steps: Draft[]): Schema["OperationEdit"][] {
-  return steps.map(({ id, kind, title, surface, description, machine }) => ({
+  return steps.map(({ id, kind, title, surface, description, machine, tools }) => ({
     id, kind, title: title.trim(), surface: surface.trim(), description: description.trim(),
     machine_evidence_id: machine?.evidence_id ?? null,
+    tools: tools.map(({ catalog_snapshot_id, row_id, kind, unit, quantity, diameter_mm }) => ({
+      catalog_snapshot_id, row_id, kind, unit, quantity, diameter_mm,
+    })),
   }));
 }
 
@@ -128,8 +135,9 @@ function MachineList({ plan, step, assign, show }: {
   );
 }
 
-function OperationFields({ plan, step, change, show }: {
+function OperationFields({ plan, step, change, show, totals, openTools }: {
   plan: Plan; step: Draft; change: (data: Partial<Draft>) => void; show: Props["show"];
+  totals: Map<string, bigint>; openTools: boolean;
 }) {
   const [choosing, choose] = useState(false);
   const manual = step.id.startsWith("manual-");
@@ -144,8 +152,9 @@ function OperationFields({ plan, step, change, show }: {
         </label>
         <label>Вид работ
           <select aria-label="Вид работ" value={step.kind} disabled={!manual} onChange={(e) => {
+            const kind = e.target.value as Kind;
             choose(false);
-            change({ kind: e.target.value as Kind, machine: null });
+            change({ kind, machine: null, tools: [] });
           }}>
             {Object.entries(kinds).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
@@ -186,6 +195,8 @@ function OperationFields({ plan, step, change, show }: {
       {!sourceFile?.ready ? <small>Для назначения нужна проиндексированная ведомость. Выберите её в паспорте перед редактированием.</small> :
         choosing && <MachineList key={step.kind} plan={plan} step={step} show={show}
           assign={(machine) => { change({ machine }); choose(false); }} />}
+      <OperationTools key={step.kind} initial={openTools} plan={plan} operation={step.kind}
+        selected={step.tools} totals={totals} show={show} change={(tools) => change({ tools })} />
     </div>
   );
 }
@@ -202,11 +213,14 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
   const values = payload(steps);
   const dirty = changedRegister || JSON.stringify(values) !== JSON.stringify(payload(original(plan)));
   const invalid = values.findIndex((op) => !op.title || !op.surface || !op.description);
+  const totals = toolTotals(steps);
+  const problem = steps.flatMap((step) => step.tools).find((row) => toolIssue(row, totals.get(row.row_id) ?? 0n));
 
   useEffect(() => {
     const dialog = root.current;
     dialog?.showModal();
-    if (start) dialog?.querySelector("#edit-" + start.id)?.scrollIntoView({ block: "nearest" });
+    if (start) dialog?.querySelector("#edit-" + start.id + (start.tools ? " .operation-tools" : ""))
+      ?.scrollIntoView({ block: start.tools ? "start" : "nearest" });
     return () => dialog?.close();
   }, [start]);
 
@@ -236,7 +250,7 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
 
   function add() {
     const id = "manual-" + crypto.randomUUID().replaceAll("-", "");
-    update([...steps, { id, kind: "inspection", title: "", surface: "", description: "", machine: null }]);
+    update([...steps, { id, kind: "inspection", title: "", surface: "", description: "", machine: null, tools: [] }]);
     edit(id);
   }
 
@@ -255,7 +269,7 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
   }
 
   async function submit() {
-    if (saving || !dirty || !steps.length) return;
+    if (saving || !dirty || !steps.length || problem) return;
     if (invalid >= 0) {
       edit(steps[invalid].id);
       setError("Заполните название, поверхность и описание операции " + numberOfStep(invalid) + ".");
@@ -299,7 +313,8 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
                   <span className="plan-number">{number}</span>
                   <span className="plan-title">
                     <strong>{step.title.trim() || "Новая операция"}</strong>
-                    <small>{kinds[step.kind]}{step.machine && " · " + (step.machine.model || step.machine.machine)}</small>
+                    <small>{kinds[step.kind]}{step.machine && " · " + (step.machine.model || step.machine.machine)}
+                      {!!step.tools.length && " · Инструмент " + step.tools.length + " поз."}</small>
                   </span>
                   <Icon name="chevron-down1" />
                 </button>
@@ -312,7 +327,8 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
                     disabled={steps.length === 1} onClick={() => remove(step, index)}><Icon name="x" /></button>
                 </div>
               </div>
-              {active && <OperationFields plan={plan} step={step} show={show}
+              {active && <OperationFields plan={plan} step={step} show={show} totals={totals}
+                openTools={start?.id === step.id && !!start.tools}
                 change={(change) => update(steps.map((op) => op.id === step.id ? { ...op, ...change } : op))} />}
             </article>
           );
@@ -331,11 +347,15 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
           }}>Восстановить</button>
         </div>}
         {error && <p role="alert">{error}</p>}
+        {problem && <p role="alert">
+          Строка {problem.row_number}. {toolIssue(problem, totals.get(problem.row_id) ?? 0n)}
+          {" Операции " + steps.flatMap((s, i) => s.tools.some((r) => r.row_id === problem.row_id) ? [numberOfStep(i)] : []).join(", ")}.
+        </p>}
         <div className="review-between">
-          <small role="status">{dirty ? "Есть несохранённые изменения" : "Без изменений"} · Назначений {steps.filter((s) => s.machine).length}</small>
+          <small role="status">{dirty ? "Изменения не сохранены" : "Без изменений"} · Станков {steps.filter((s) => s.machine).length} · Позиций инструмента {totals.size}</small>
           <div className="editor-actions">
             <button type="button" className="link" disabled={saving} onClick={discard}>Отменить</button>
-            <button type="button" className="button" disabled={saving || !dirty || !steps.length} onClick={submit}>
+            <button type="button" className="button" disabled={saving || !dirty || !steps.length || !!problem} onClick={submit}>
               {saving ? "Сохраняем…" : "Сохранить маршрут"}
             </button>
           </div>

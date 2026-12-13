@@ -251,6 +251,21 @@ def run(client: httpx.Client) -> None:
         "machine_evidence_id": None,
     }
     plan_url = f"{detail}/process-plan"
+    body(
+        client.post(
+            plan_url + "/tools/search",
+            json={
+                "version": plan["version"],
+                "kind": "drill",
+                "operation_kind": "drilling",
+                "quantity": "2",
+                "unit": "pcs",
+                "diameter_mm": "5",
+            },
+        ),
+        "ApiError",
+        422,
+    )
     edit_headers = write_headers()
     edit = {"operations": [step], "equipment_version_id": None}
     edited = body(client.put(plan_url, headers=edit_headers, json=edit), "Card")
@@ -258,6 +273,7 @@ def run(client: httpx.Client) -> None:
     check(
         manual["edited"]
         and manual["operations"][0]["origin"] == "manual"
+        and manual["operations"][0]["tools"] == []
         and edited["plan_edit"]["operations"][0]["id"] == step["id"]
         and edited["input_version"] == reviewed["input_version"],
         "Правка маршрута изменила исходные данные",

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import Connection, text
 
-from app import rules
+from app import operations, rules
 from app.documents import get_source
 from app.drawing import check_variant
 from app.http import CATALOG, USER, Access, Limit, Problem, command, missing, paginate, utc
@@ -218,8 +218,6 @@ def _invalidate_plan(row, state, event_type):
     if row["execution"] != state["execution"] or row["figure"] != state["figure"]:
         state["plan_edit"] = None
         return "Изменено исполнение или рисунок. Прежний маршрут сохранён в истории."
-    if not any(step["machine"] for step in plan["operations"]):
-        return None
 
     def confirmed(fields):
         return {(f["field"], f.get("scope")) for f in fields if f["confirmed"]}
@@ -227,17 +225,41 @@ def _invalidate_plan(row, state, event_type):
     def blockers(findings):
         return {f["id"] for f in findings if f["state"] == "open" and f.get("blocking")}
 
-    if (
-        event_type == "extraction_completed"
-        or confirmed(row["fields"]) - confirmed(state["fields"])
-        or blockers(state["findings"]) - blockers(row["findings"])
-        or _plan_inputs(row["fields"]) != _plan_inputs(state["fields"])
-    ):
+    before, after = _plan_inputs(row["fields"]), _plan_inputs(state["fields"])
+    changed = {key[0] for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+    changed.update(key[0] for key in confirmed(row["fields"]) - confirmed(state["fields"]))
+    reopened = blockers(state["findings"]) - blockers(row["findings"])
+    changed.update(f.get("field") for f in state["findings"] if f.get("id") in reopened)
+    if event_type != "extraction_completed" and changed == {"thread"}:
+        # Selecting one callout must not discard a previously planned turning
+        # or milling step. Only the threading setup depends on this decision.
+        thread = next((f for f in state["fields"] if f["field"] == "thread"), {})
+        reading = (
+            thread.get("accepted") if thread.get("confirmed") else thread.get("proposed")
+        ) or {}
+        ambiguous = not reading.get("value") or len(reading.get("evidence_ids", [])) != 1
+        previous = operations.thread_text(not ambiguous)
+        steps = []
+        for step in plan["operations"]:
+            if step["kind"] == "threading":
+                step = {**step, "machine": None, "tools": []}
+                if step["id"].startswith("auto-") and all(
+                    step[k] == v for k, v in previous.items()
+                ):
+                    step.update(operations.thread_text(ambiguous))
+            steps.append(step)
+        if steps != plan["operations"]:
+            state["plan_edit"] = {**plan, "operations": steps}
+            return "Изменена выноска. Проверьте назначения на резьбовых операциях."
+        return None
+    if not any(step["machine"] or step.get("tools") for step in plan["operations"]):
+        return None
+    if event_type == "extraction_completed" or changed:
         state["plan_edit"] = {
             **plan,
-            "operations": [{**step, "machine": None} for step in plan["operations"]],
+            "operations": [{**step, "machine": None, "tools": []} for step in plan["operations"]],
         }
-        return "Данные чертежа обновлены. Назначения оборудования сняты, порядок операций сохранён."
+        return "Данные чертежа обновлены. Назначения станков и инструмента сняты, порядок операций сохранён."
     return None
 
 

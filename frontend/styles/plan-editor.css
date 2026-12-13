@@ -35,7 +35,7 @@
 .editor-danger:hover { text-decoration: underline; }
 .editor-machine .link, .editor-assignment .link { text-align: left; }
 .plan-editor > footer {
-  position: sticky; bottom: 0; z-index: 1; padding-block: 14px; margin-bottom: -14px;
+  position: sticky; bottom: 0; z-index: 1; padding-block: 14px;
   background: white; border-top: 1px solid var(--line);
 }
 .plan-editor footer > p { margin: 0 0 12px; }
@@ -50,12 +50,11 @@
   .editor-columns, .editor-filters { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .editor-fields :is(input, select, textarea) { font-size: 16px; }
   .editor-actions { flex-wrap: wrap; gap: 10px; width: 100%; justify-content: space-between; }
-  .plan-editor > footer { margin-bottom: -6px; }
 }
 
 dialog.plan-editor {
   width: min(930px, 96vw); max-width: 96vw; max-height: 88dvh; margin: auto;
-  color: var(--text); overscroll-behavior: contain; overflow-wrap: anywhere; scroll-padding-block: 16px 100px;
+  padding-bottom: 0; color: var(--text); overscroll-behavior: contain; overflow-wrap: anywhere; scroll-padding-block: 16px 100px;
 }
 .plan-sequence .button > img { filter: brightness(0) invert(1); }
 .plan-editor::backdrop { background: rgb(18 43 52 / 54%); }
@@ -67,7 +66,6 @@ body:has(.plan-editor[open]) { overflow: hidden; }
 .plan-selected::before { flex-shrink: 0; }
 .plan-change-note { background: var(--review-warm); color: var(--warning); border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; }
 @media (max-width: 680px) {
-  dialog.plan-editor { max-height: 94dvh; width: 96vw; padding: 16px; }
-  .plan-editor > footer { bottom: 0; }
+  dialog.plan-editor { max-height: 94dvh; width: 96vw; padding: 16px 16px 0; }
   .plan-selected { max-width: 100%; }
 }

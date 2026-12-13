@@ -5,6 +5,7 @@ import { useWorkspace } from "./workspace";
 import { EvidenceDialog } from "./evidence-dialog";
 import type { Card } from "@/lib/api";
 import { fieldName, formatValue, getHistory, getVersion, readingSource, type Decision } from "@/lib/review";
+import { unitLabel } from "@/lib/tools";
 
 const titles: Record<string, string> = {
   created: "Создан черновик", updated: "Изменены данные паспорта",
@@ -35,7 +36,7 @@ function Snapshot({ id, version, show }: { id: string; version: number; show: (i
       <strong>{value.name} · Исполнение {value.execution} · Рис. {value.figure}</strong>
       {value.plan_edit && <>
         <strong>Сохранённый маршрут · {value.plan_edit.operations.length} оп.</strong>
-        {value.plan_edit.operations.map(({ id, number, title, surface, description, machine }) => (
+        {value.plan_edit.operations.map(({ id, number, title, surface, description, machine, tools }) => (
           <div key={id}>
             <strong>{number} · {title}</strong>
             <small>{surface}</small>
@@ -47,6 +48,15 @@ function Snapshot({ id, version, show }: { id: string; version: number; show: (i
                 {machine.row_number && " · Строка " + machine.row_number}
               </button>
             </div> : <small>Оборудование не назначено</small>}
+            {tools?.map((row) => <div key={row.row_id}>
+              <p>{row.raw_name} · Назначено {row.quantity} {unitLabel(row.unit)} · Остаток {row.available} {unitLabel(row.unit)}</p>
+              <div className="history-links">
+                <button className="link" onClick={() => show(row.evidence_id)}>
+                  Склад на {row.as_of.split("-").reverse().join(".")} · Строка {row.row_number}
+                </button>
+                {row.drawing_evidence_id && <button className="link" onClick={() => show(row.drawing_evidence_id!)}>Выноска</button>}
+              </div>
+            </div>)}
           </div>
         ))}
         <strong>Поля паспорта</strong>
