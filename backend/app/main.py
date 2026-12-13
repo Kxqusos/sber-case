@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from app import (
     cards,
     documents,
+    engineering_routes,
     evidence,
     inventory,
     pages,
@@ -153,6 +154,7 @@ def current_project(project_id: str, db: Access):
 
 project.include_router(inventory.router)
 project.include_router(process_plan.router)
+project.include_router(engineering_routes.router)
 project.include_router(evidence.router)
 project.include_router(pages.router)
 project.include_router(reports.router)

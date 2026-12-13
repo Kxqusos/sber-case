@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, getCard, saveProcessPlan, saveTiming, type Schema } from "@/lib/api";
+import { ApiError, changeRoute, getCard, saveProcessPlan, saveTiming, type RouteCommand, type Schema } from "@/lib/api";
 import {
   createEvidence, getReviewJob, submitReview, type PdfAddress, type ReviewCommand, type Version,
 } from "@/lib/review";
@@ -39,6 +39,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const commandKey = useCommandKey();
   const planKey = useCommandKey();
   const timingKey = useCommandKey();
+  const routeKey = useCommandKey();
   const { card, etag } = current;
   const job = card.latest_job;
   const pending = !!job && ["queued", "running", "retry_wait"].includes(job.status);
@@ -150,6 +151,13 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
     setStale(false);
   }
 
+  async function commitRoute(command: RouteCommand) {
+    const saved = await changeRoute(card.id, command, etag, routeKey({ command, etag }));
+    setCurrent((previous) => previous.card.version > saved.card.version ? previous : saved);
+    setError("");
+    setStale(false);
+  }
+
   function rerun(saved: Version) {
     // Do not race a user in another tab by re-reading an unrelated version before POST.
     setCurrent(saved);
@@ -235,6 +243,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
       </section> :
         <ProcessPlan key={tab + ":" + card.id + ":" + card.version} card={card} reload={reload} save={savePlan} saveTimes={saveTimes}
+          commitRoute={commitRoute}
           handbook={(query, ref) => {
             open("search");
             setBookQuery({ query, ref });

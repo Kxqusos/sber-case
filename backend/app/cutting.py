@@ -6,12 +6,23 @@ from decimal import Decimal
 from app import stock
 
 _ALLOWED = {
-    "turning": ("turning_tool", "drill"),
-    "milling": ("mill", "drill"),
-    "threading": ("tap", "drill"),
-    "drilling": ("drill",),
+    "turning": ("turning_tool", "drill", "reamer", "countersink"),
+    "milling": ("mill", "drill", "reamer", "countersink", "tap", "turning_tool"),
+    "threading": ("tap", "drill", "turning_tool", "countersink"),
+    "drilling": ("drill", "reamer", "countersink", "tap"),
+    "finishing": ("wheel",),
 }
-_NAMES = {"СВЕРЛО": "drill", "ФРЕЗА": "mill", "РЕЗЕЦ": "turning_tool", "МЕТЧИК": "tap"}
+NAMES = {
+    "drill": ("СВЕРЛО",),
+    "mill": ("ФРЕЗА",),
+    "turning_tool": ("РЕЗЕЦ",),
+    "tap": ("МЕТЧИК",),
+    "reamer": ("РАЗВЕРТКА",),
+    "countersink": ("ЗЕНКЕР", "ЗЕНКОВКА"),
+    "wheel": ("ШЛИФ КРУГ", "КРУГ ШЛИФОВАЛЬНЫЙ", "ШЛИФОВАЛЬНЫЙ КРУГ"),
+}
+_NAMES = {kind: re.compile(r"^(?:" + "|".join(names) + r")\b") for kind, names in NAMES.items()}
+SIZED = {"drill", "mill", "reamer", "countersink", "wheel"}
 # Search aliases never replace the original marking or identify a warehouse row.
 _SEARCH = str.maketrans("АВЕКМНОРСТУХ−–—×Ø⌀Ф", "ABEKMHOPCTYX---XDDD")
 _QUANTITY = re.compile(r"[1-9][0-9]{0,14}")
@@ -127,8 +138,7 @@ def classify(
     ):
         return None
     label = row["raw_name"].strip().upper().replace("Ё", "Е")
-    name = re.match(r"^\w+", label)
-    if not name or name[0] not in _NAMES or _NAMES[name[0]] != tool_kind:
+    if tool_kind not in _NAMES or not _NAMES[tool_kind].match(" ".join(label.split())):
         return None
     if query and not _matches(label, row["row_number"], query):
         return None
@@ -147,7 +157,7 @@ def classify(
     size = None
     notes = []
     missing = []
-    if tool_kind in ("drill", "mill"):
+    if tool_kind in SIZED:
         spec = re.sub(r",\s*(ШТ|КОМПЛ)\.?$", "", label)
         size = _diameter(spec)
         if size:

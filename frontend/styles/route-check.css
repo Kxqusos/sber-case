@@ -1,0 +1,23 @@
+.route-check {
+  width: min(620px,96vw); max-height: 90dvh; padding: 0; color: var(--ink);
+}
+.route-check[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+.route-check::backdrop { background: rgb(18 43 52 / 54%); }
+body:has(.route-check[open]) { overflow: hidden; }
+.route-check > header, .route-check > footer { padding: 14px 20px; }
+.route-check > header { border-bottom: 1px solid var(--line); }
+.route-check > footer { border-top: 1px solid var(--line); display: flex; gap: 16px; justify-content: flex-end; }
+.check-body { overflow: auto; padding: 16px 20px; display: grid; gap: 14px; }
+.check-body > section { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.check-body ul { margin: 6px 0; padding-left: 18px; color: var(--text); }
+.check-body li + li { margin-top: 4px; }
+.check-body label { display: grid; gap: 6px; }
+.check-body .route-consent { grid-template-columns: auto 1fr; align-items: start; gap: 10px; }
+.route-consent input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.route .route-foot .route-ready { color: var(--primary); }
+.route .route-foot .route-missing { color: var(--warning); }
+.route .route-foot .link { font-size: 13px; }
+@media (max-width: 680px) {
+  .route-check > header, .route-check > footer, .check-body { padding: 12px; }
+  .route-check .button { font-size: 13px; padding-inline: 9px; }
+}

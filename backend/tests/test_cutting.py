@@ -18,12 +18,35 @@ def row(label, *, number=47, unit="pcs", available="4"):
 
 
 def test_operation_kind_is_never_inferred_from_its_text():
-    assert cutting.allowed_kinds("turning") == ("turning_tool", "drill")
-    assert cutting.allowed_kinds("milling") == ("mill", "drill")
-    assert cutting.allowed_kinds("threading") == ("tap", "drill")
-    assert cutting.allowed_kinds("drilling") == ("drill",)
-    for name in ("casting", "finishing", "inspection", "preparation", "drill", ""):
+    assert cutting.allowed_kinds("turning") == ("turning_tool", "drill", "reamer", "countersink")
+    assert cutting.allowed_kinds("milling") == (
+        "mill",
+        "drill",
+        "reamer",
+        "countersink",
+        "tap",
+        "turning_tool",
+    )
+    assert cutting.allowed_kinds("threading") == ("tap", "drill", "turning_tool", "countersink")
+    assert cutting.allowed_kinds("drilling") == ("drill", "reamer", "countersink", "tap")
+    assert cutting.allowed_kinds("finishing") == ("wheel",)
+    for name in ("casting", "inspection", "preparation", "drill", ""):
         assert not cutting.allowed_kinds(name)
+
+
+@pytest.mark.parametrize(
+    ("label", "kind"),
+    [
+        ("Развёртка машинная Ø10", "reamer"),
+        ("Зенкер Ø10", "countersink"),
+        ("Зенковка D10", "countersink"),
+        ("Круг шлифовальный Ø10", "wheel"),
+    ],
+)
+def test_additional_tool_families_require_a_real_name(label, kind):
+    assert cutting.classify(row(label), kind, "pcs", "1", diameter_mm="10")["status"] == "candidate"
+    assert cutting.classify(row(label), kind, "pcs", "1", diameter_mm="20") is None
+    assert cutting.classify(row("Круг стальной Ø10"), kind, "pcs", "1") is None
 
 
 @pytest.mark.parametrize(

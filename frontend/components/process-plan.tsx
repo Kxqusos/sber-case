@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { useCallback, useState, type ReactNode } from "react";
-import { ApiError, contentUrl, json, projectPath, type Card, type Schema } from "@/lib/api";
+import { ApiError, contentUrl, json, projectPath, type Card, type RouteCommand, type Schema } from "@/lib/api";
 import { fieldName, formatValue } from "@/lib/review";
 import { MachiningResult } from "./machining";
 import { TimingEditor, TimingResult, TimingSummary } from "./timing";
+import { EngineeringEditor, EngineeringSummary, TransitionList } from "./engineering";
+import { RouteCheck, RouteDownload } from "./route-check";
 import { unitLabel } from "@/lib/tools";
 import { EvidenceDialog } from "./evidence-dialog";
 import { PartPassport } from "./part-passport";
@@ -25,6 +27,7 @@ type Props = {
   handbook: (question: string, reference?: Schema["MethodReference"]) => void;
   save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
   saveTimes: (data: Schema["TimingRequest"]) => Promise<void>;
+  commitRoute: (command: RouteCommand) => Promise<void>;
   tapPanel?: ReactNode;
 };
 
@@ -119,14 +122,17 @@ const questions: Record<string, string> = {
   tooling: "Какие исходные данные нужны для проектирования инструментальной наладки?",
 };
 
-function Step({ item, card, show, suggestion, edit, handbook, handbookId, time }: {
+function Step({ item, card, show, suggestion, edit, handbook, handbookId, time, study, engineering }: {
+  study?: Schema["EngineeringStudy"] | null;
+  engineering?: (id: string) => void;
   time?: (id: string) => void;
   handbookId?: string | null;
   handbook: Props["handbook"];
   item: Operation; card: Card; show: Show; suggestion?: Proposal["steps"][number]; edit?: Edit;
 }) {
   const conflict = item.machines.some((m) => m.status === "conflict");
-  const assigned = item.machine;
+  const transitions = study?.operations.find((op) => op.id === item.id)?.transitions;
+  const assigned = item.machine ?? transitions?.find((t) => t.machine)?.machine;
   const tool = item.tools[0];
   const equipment = assigned ? assigned.model || assigned.machine :
     conflict ? "Расхождение" : item.machines.length ? "Не назначено" : "—";
@@ -134,7 +140,9 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time }
     <details className="plan-step">
       <summary className="route-row" data-timed={!!item.timing} data-equipped={!!(assigned || item.machines.length || tool)}>
         <span className="plan-number">{item.number}</span>
-        <strong className="route-name" title={item.title}>{item.title}</strong>
+        <strong className="route-name" title={item.title}>{item.title}
+          {!!transitions?.length && <small className="transition-count" title="Число переходов"> · {transitions.length} пер.</small>}
+        </strong>
         <span className="route-area" title={item.surface}>{item.surface}</span>
         <span className={assigned ? "route-assigned" : conflict ? "route-alert" : "route-muted"} title={equipment}>{equipment}</span>
         <span className="route-tool" title={item.tools.map((t) => t.raw_name).join(", ")}>
@@ -155,7 +163,10 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time }
               <button type="button" className="link" onClick={() => edit(item.id, undefined, true)}>
                 {tool ? "Изменить инструмент" : "Подобрать инструмент"}
               </button>}
-            {(item.kind === "turning" || item.kind === "drilling") &&
+            {engineering && <button className="link" onClick={() => engineering(item.id)}>
+              {transitions?.length ? "Изменить переходы" : "Добавить переходы"}
+            </button>}
+            {!item.transition_basis && (item.kind === "turning" || item.kind === "drilling") &&
               <button className="link" type="button" onClick={() => edit(item.id, undefined, false, true)}>
                 {item.calculation ? "Изменить расчёт" : "Рассчитать режимы"}
               </button>}
@@ -165,6 +176,7 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time }
           </button>}
         </div>
         <p><b>{item.surface}.</b> {item.description}</p>
+        {study && <TransitionList study={study} operationId={item.id} handbookId={handbookId} />}
         {item.timing && <TimingResult result={item.timing} handbookId={handbookId} />}
         {item.calculation && <details className="step-more">
           <summary>Режимы · Т₀ {formatValue(item.calculation.time_min)} мин</summary>
@@ -269,6 +281,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
       <p><a href={contentUrl(plan.drawing_version_id)}>Чертёж {plan.drawing_version_id}</a></p>
       <strong>Для сверки. Допуск в производство отсутствует.</strong>
       {plan.time_summary && <TimingSummary summary={plan.time_summary} compact />}
+      {plan.engineering && <EngineeringSummary study={plan.engineering} handbookId={plan.calculation_handbook_id} compact />}
       <p>{plan.edited ? "Маршрут технолога." : "Предварительный маршрут по правилам."}{" "}
         {proposal?.status === "generated" ? "Подсказки локальной модели · " + proposal.model + " · " + proposal.prompt_version :
           "Без подсказок модели."}</p>
@@ -292,6 +305,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
           ))}</p>}
           {!!step.needs.length && <p>{step.needs.join(" ")}</p>}
           {step.calculation && <MachiningResult result={step.calculation} handbookId={plan.calculation_handbook_id} compact />}
+          {plan.engineering && <TransitionList study={plan.engineering} operationId={step.id} handbookId={plan.calculation_handbook_id} compact />}
           {step.timing && <TimingResult result={step.timing} handbookId={plan.calculation_handbook_id} compact />}
           {!!step.references.length && <p>Пособие · {step.references.map((ref) => (
             <a key={ref.evidence_id} href={projectPath + "/evidence/" + encodeURIComponent(ref.evidence_id) + "/image"}>
@@ -355,7 +369,7 @@ function PrintEquipment({ item }: { item: Operation }) {
   </>;
 }
 
-export function ProcessPlan({ card, reload, review, tools, save, saveTimes, tapPanel, handbook }: Props) {
+export function ProcessPlan({ card, reload, review, tools, save, saveTimes, commitRoute, tapPanel, handbook }: Props) {
   const [version, select] = useState("");
   const load = useCallback((signal: AbortSignal) => json<Plan>(projectPath + "/cards/" + encodeURIComponent(card.id) +
     "/process-plan" + (version ? "?equipment_version_id=" + encodeURIComponent(version) : ""), { signal }), [card.id, version]);
@@ -369,19 +383,21 @@ export function ProcessPlan({ card, reload, review, tools, save, saveTimes, tapP
       <button className="link" onClick={reload}>Обновить паспорт</button>
     </section>;
   }
-  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} saveTimes={saveTimes} tapPanel={tapPanel} handbook={handbook} />;
+  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} saveTimes={saveTimes} commitRoute={commitRoute} tapPanel={tapPanel} handbook={handbook} />;
 }
 
-function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, saveTimes, tapPanel, handbook }: Props & {
+function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, saveTimes, commitRoute, tapPanel, handbook }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const [source, show] = useState<string>();
   const [timeStep, setTimeStep] = useState<string>();
+  const [develop, setDevelop] = useState<{ start?: string }>();
+  const [checking, setChecking] = useState(false);
   const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean; calculate?: boolean } }>();
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
   const editable = card.stage === "review" && card.available_actions.includes("edit");
-  const modelSteps = !tapPanel && plan.operations.some((step) => step.origin === "automatic");
+  const modelSteps = !tapPanel && !card.plan_edit?.finalization && plan.operations.some((step) => step.origin === "automatic");
   const edit: Edit | undefined = editable && !resetting ?
     (id, machine, tools, calculate) => setEditor({ start: { id, machine, tools, calculate } }) : undefined;
   const saved = card.plan_edit;
@@ -394,9 +410,11 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
     })
   );
   const canTime = edit && !needsSave && plan.operations.length > 0;
+  const engineering = canTime ? (start?: string) => setDevelop({ start }) : undefined;
+  const final = card.plan_edit?.finalization;
 
   async function reset() {
-    if (resetting || !window.confirm("Восстановить автоматические операции, снять назначения и расчёты? Сохранённая версия останется в истории.")) return;
+    if (resetting || !window.confirm("Восстановить автоматический маршрут? Заготовка, переходы, назначения и расчёты останутся в истории.")) return;
     setResetting(true);
     setResetError("");
     try {
@@ -427,7 +445,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
     }
   }, [card.id, plan, equipment, modelSteps]);
   const advice = useRequest(advise);
-  if (advice.value === "stale" && !editor && !timeStep) return (
+  if (advice.value === "stale" && !editor && !timeStep && !develop && !checking) return (
     <section className="panel notice" role="alert">Данные или права доступа изменились. Обновите паспорт.
       <button className="link" onClick={() => { retry(); reload(); }}>Обновить паспорт</button>
     </section>
@@ -435,6 +453,10 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
   const proposal = advice.value === "stale" ? undefined : advice.value ?? undefined;
   const generating = advice.value === undefined && !advice.error;
   const dialogs = <>
+    {checking && <RouteCheck plan={plan} card={card} submit={commitRoute} close={() => setChecking(false)}
+      engineering={engineering} timing={canTime ? setTimeStep : undefined} review={review} />}
+    {develop && <EngineeringEditor plan={plan} card={card} start={develop.start}
+      save={(body) => commitRoute({ action: "engineering", body })} cancel={() => setDevelop(undefined)} />}
     {timeStep && <TimingEditor plan={plan} start={timeStep} save={saveTimes} cancel={() => setTimeStep(undefined)} />}
     {editor && <PlanEditor plan={plan} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
       changedRegister={!!card.plan_edit && card.plan_edit.equipment_version_id !== plan.equipment_version_id} />}
@@ -457,19 +479,21 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
         <div className="route-toolbar">
           <h2>Операции <span>{plan.operations.length}</span></h2>
           <div className="route-buttons">
-            <button type="button" className="link" disabled={!plan.operations.length} onClick={() => window.print()}>
-              <Icon name="file-text1" />Печать<span className="print-suffix">черновика</span>
-            </button>
+            <RouteDownload plan={plan} disabled={!plan.operations.length || needsSave || (!!final && !plan.finalization)} />
             {editable && <button className="review-outline" type="button" disabled={resetting} onClick={() => setEditor({})}>
               <Icon name="pencil" />Редактировать маршрут
+            </button>}
+            {engineering && <button className="review-outline" type="button" onClick={() => engineering()}>
+              Заготовка и переходы
             </button>}
             {canTime && <button className="button" type="button" onClick={() => setTimeStep(plan.operations[0].id)}>
               Нормирование
             </button>}
+            {final && <button className="review-outline" onClick={() => setChecking(true)}>Вернуть в работу</button>}
           </div>
         </div>
         {resetError && <p role="alert">{resetError} <button type="button" className="link" onClick={reload}>Обновить</button></p>}
-        {edit && needsSave && <p className="route-alert">Перед нормированием проверьте назначения и сохраните маршрут.</p>}
+        {edit && needsSave && <p className="route-alert">Для расчёта переходов и норм проверьте назначения и сохраните маршрут.</p>}
         {needsRegister && <label className="route-register">Ведомость оборудования
           <select value="" onChange={(e) => select(e.target.value)}>
             <option value="">Выберите ведомость</option>
@@ -482,6 +506,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
         </div>}
         {plan.operations.map((item) => <Step key={item.id} item={item} card={card} show={show} edit={edit} handbook={handbook}
           time={canTime ? setTimeStep : undefined} handbookId={plan.calculation_handbook_id}
+          study={plan.engineering} engineering={engineering}
           suggestion={proposal?.steps.find((s) => s.number === item.number)} />)}
         {!plan.operations.length && <div className="notice">
           <strong>В маршруте пока нет операций</strong>
@@ -497,7 +522,10 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
             : "Для итога укажите партию"}</strong>
         </div>}
         <div className="route-foot">
-          <span>{plan.edited ? "Маршрут технолога" : "Предварительный маршрут"}</span>
+          <span>{final ? final.designation + " · Зафиксирован" : plan.edited ? "Маршрут технолога" : "Предварительный маршрут"}</span>
+          <button type="button" className={"link " + (plan.route_check.complete ? "route-ready" : "route-missing")}
+            onClick={() => setChecking(true)}>Проверка маршрута · {plan.route_check.complete ?
+              final ? "готово" : "можно зафиксировать" : plan.route_check.issues.length}</button>
           {plan.length_basis === "proposed" && <button className="link" onClick={() => review("length")}>
             Сверить длину с чертежом
           </button>}
@@ -508,8 +536,12 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
         </div>
       </section>
       <aside className="plan-side">
+        {plan.engineering && <details className="panel route-supplement">
+          <summary>Заготовка и размеры</summary>
+          <EngineeringSummary study={plan.engineering} handbookId={plan.calculation_handbook_id} />
+        </details>}
         <details className="panel route-supplement">
-          <summary>Заготовка и оборудование</summary>
+          <summary>{plan.engineering ? "Ведомость оборудования" : "Заготовка и оборудование"}</summary>
           <div>
             <button type="button" className="link" onClick={retry}><Icon name="refresh-cw" />Обновить</button>
             {modelSteps && (advice.error ? <Failure error={advice.error} retry={advice.retry} /> :
@@ -527,7 +559,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
             </div>
           </div>}
           {!needsRegister && <>
-          {plan.equipment_sources.length > 1 ? <label>Ведомость оборудования
+          {!final && plan.equipment_sources.length > 1 ? <label>Ведомость оборудования
             <select value={plan.equipment_version_id ?? ""} onChange={(e) => select(e.target.value)}>
               <option value="">Выберите ведомость</option>
               {plan.equipment_sources.map((s) => <option value={s.id} key={s.id}>
@@ -564,6 +596,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
                 <button className="link" onClick={() => handbook(questions.timing)}>Норма времени</button>
               </div>}
             <small>Паспорт {plan.version} · Данные {plan.input_version} · {plan.profile}</small>
+            <button className="link" disabled={!plan.operations.length} onClick={() => window.print()}>Печать черновика</button>
             {proposal?.model && <small>{proposal.model} · {proposal.prompt_version}</small>}
             {editable && plan.edited && <button className="link" disabled={resetting} type="button" onClick={reset}>
               Восстановить автоматический маршрут

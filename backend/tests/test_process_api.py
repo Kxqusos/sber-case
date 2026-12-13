@@ -370,7 +370,9 @@ def test_proposal_preserves_card_and_only_uses_the_selected_register(client, dra
     assert plan["length_basis"] == "proposed" and plan["batch_size"] == 57
 
     def choose(current, menus):
-        assert current == plan and current["equipment_version_id"] == second
+        assert "route_check" not in current
+        assert current == {k: v for k, v in plan.items() if k != "route_check"}
+        assert current["equipment_version_id"] == second
         return {key: next(iter(options)) for key, options in menus.items()}
 
     monkeypatch.setenv("MODEL_SOCKET", "/test/unused")

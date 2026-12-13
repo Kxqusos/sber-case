@@ -9,6 +9,7 @@ _KINDS = {
     "milling": re.compile(r"\bфрезерн"),
     "drilling": re.compile(r"\b(?:сверлильн|радиально-сверлильн|вертикально-сверлильн)"),
     "threading": re.compile(r"\b(?:резьбо[ -]?нарезн|нарезани[ея] резьб)"),
+    "finishing": re.compile(r"\b(?:кругло|внутри|плоско|бесцентрово)?шлифовальн"),
 }
 _NUMBER = r"(?:[0-9]{1,3}(?: [0-9]{3}){1,3}|[0-9]{1,12})(?:[.,][0-9]{1,6})?"
 _MAX = r"\b(?:макс[.,]?|максимальная|наибольшая)\s*"
@@ -90,6 +91,8 @@ def _matches(item, operation):
 def _screen(item, operation, length_mm):
     if not item["model"]:
         return "unknown", "В строке не распознана модель. Уточните её по оригиналу."
+    if operation == "finishing":
+        return "candidate", "Проверьте вид шлифования, размер круга и пределы станка по паспорту."
     if operation == "milling":
         return (
             "candidate",

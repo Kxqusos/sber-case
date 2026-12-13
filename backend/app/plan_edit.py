@@ -45,6 +45,7 @@ class Options:
         self.rows = rows
         self.equipment_version_id = saved["equipment_version_id"] if saved else None
         self.previous = {op["id"]: op for op in saved["operations"]} if saved else {}
+        self.engineering = saved.get("engineering") if saved else None
         self._by_kind = {}
 
     def manual(self, kind):
@@ -175,7 +176,36 @@ def _same_timing_inputs(previous, step):
         previous["id"] == step["id"]
         and _same_setup(previous, step)
         and basis(previous) == basis(step)
+        and previous.get("transition_basis") == step.get("transition_basis")
+        and previous.get("transition_time_min") == step.get("transition_time_min")
     )
+
+
+def dimensions_changed(old, new, operation_id):
+    """Include the effect of machining a shared surface in a later operation."""
+    if not old or not new:
+        return bool(old) != bool(new)
+    if old["inputs"]["blank"] != new["inputs"]["blank"]:
+        return True
+
+    def dependencies(study):
+        used = {
+            t["surface_id"]
+            for op in study["inputs"]["operations"]
+            if op["id"] == operation_id
+            for t in op["transitions"]
+            if t.get("surface_id")
+        }
+        surfaces = {s["id"]: s for s in study["inputs"]["surfaces"] if s["id"] in used}
+        sizes = [
+            t["allowance"]
+            for op in study["operations"]
+            if op["id"] == operation_id
+            for t in op["transitions"]
+        ]
+        return surfaces, sizes
+
+    return dependencies(old) != dependencies(new)
 
 
 def reconcile_timing(plan, options: Options, batch_size: int | None):
@@ -188,7 +218,11 @@ def reconcile_timing(plan, options: Options, batch_size: int | None):
         previous = options.previous.get(step["id"])
         if not previous or not previous.get("timing"):
             continue
-        if same_register and _same_timing_inputs(previous, step):
+        if (
+            same_register
+            and _same_timing_inputs(previous, step)
+            and not dimensions_changed(options.engineering, plan.get("engineering"), step["id"])
+        ):
             step["timing"] = deepcopy(previous["timing"])
         elif "warnings" in plan:
             plan["warnings"].append(
@@ -203,8 +237,9 @@ def timing_snapshot(plan, saved):
     steps = []
     for step in plan["operations"]:
         item = {key: step[key] for key in fields}
-        if step.get("calculation"):
-            item["calculation"] = step["calculation"]
+        for field in ("calculation", "transition_basis", "transition_time_min"):
+            if field in step:
+                item[field] = step[field]
         steps.append(item)
     if saved and (
         saved["equipment_version_id"] not in (None, plan["equipment_version_id"])
@@ -219,7 +254,10 @@ def timing_snapshot(plan, saved):
             "version_conflict",
             "Назначения или расчёты изменились. Сначала проверьте и сохраните маршрут.",
         )
-    return {"equipment_version_id": plan["equipment_version_id"], "operations": steps}
+    snapshot = {"equipment_version_id": plan["equipment_version_id"], "operations": steps}
+    if plan.get("engineering"):
+        snapshot["engineering"] = plan["engineering"]
+    return snapshot
 
 
 def apply_saved(plan, saved, options: Options):

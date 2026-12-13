@@ -112,7 +112,7 @@ function initialRows(step: Step, clear = false) {
     example: c.example, page: c.page,
   }));
   if (rows.length) return rows;
-  return [...(step.calculation ? [] : [empty("basic")]), empty("auxiliary"), empty("service_rest"), empty("setup_total")];
+  return [...(step.calculation || step.transition_basis ? [] : [empty("basic")]), empty("auxiliary"), empty("service_rest"), empty("setup_total")];
 }
 
 function present(row: Row) {
@@ -356,7 +356,11 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
     const next: Row[][] = [];
     for (const op of steps) {
       const keys = ["auxiliary", "service", "rest", "setup", "finish"];
-      if (!op.calculation) keys.unshift("basic-" + op.kind);
+      if (op.transition_basis && !op.transition_time_min) {
+        next.push(initialRows(op, true));
+        continue;
+      }
+      if (!op.calculation && !op.transition_basis) keys.unshift("basic-" + op.kind);
       const group: Row[] = [];
       for (const key of keys) {
         const standard = entries.get("demo-" + key);
@@ -472,7 +476,11 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
             </div>
             {result && <TimingResult result={result} handbookId={book} />}
             <div className="timing-group">На деталь</div>
-            {step.calculation && <div className="timing-calculated">
+            {step.transition_basis && <div className="timing-calculated">
+              {step.transition_time_min ? <><b>Основное · {minutes(step.transition_time_min)}</b> По переходам</> :
+                <span className="timing-warning">Задайте время всех переходов перед нормированием этой операции.</span>}
+            </div>}
+            {!step.transition_basis && step.calculation && <div className="timing-calculated">
               <b>Основное · {minutes(step.calculation.time_min)}</b> Из расчёта режимов
             </div>}
             {rows.map((row, i) => (

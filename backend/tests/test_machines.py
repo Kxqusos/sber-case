@@ -24,6 +24,16 @@ def row(n, spec="", *, name="Токарный станок", model="X", table="5
     }
 
 
+def test_grinding_only_on_explicitly_named_machines():
+    rows = [
+        row(1, name="Круглошлифовальный станок"),
+        row(2, name="Печь"),
+        row(3, name="Полировальный"),
+    ]
+    (hit,) = match_machines(rows, "finishing")
+    assert hit["status"] == "candidate" and hit["row_number"] == "1"
+
+
 def test_conflicting_limits_override_length_screen_and_keep_both_original_rows():
     a = row(52, "Макс Ø обработки-630мм Макс длина обработки 15мм", max_length_mm="15")
     b = row(

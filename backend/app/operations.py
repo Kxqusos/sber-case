@@ -203,6 +203,7 @@ def build_operations(kind, fields, rows):
             "Разделить указанные поверхности и исключения. Проверить требования к упрочнению.",
             ("nitriding",),
             ("Согласовать последовательность обработки и способ контроля.",),
+            screen=False,
         )
     coating = fields.get("coating", {}).get("value")
     if coating and coating.casefold().strip() not in {"нет", "без покрытия", "-", "—", "–"}:
@@ -213,6 +214,7 @@ def build_operations(kind, fields, rows):
             "Сверить обозначение покрытия со строкой выбранного исполнения.",
             ("coating",),
             ("Уточнить подготовку поверхности и положение операции в маршруте.",),
+            screen=False,
         )
     if kind == "housing":
         for key, title, surface in (

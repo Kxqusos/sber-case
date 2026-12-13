@@ -100,6 +100,8 @@ def detail(row):
     if not row["sample"]:
         actions = card["available_actions"]
         actions.append("history")
+        if (row["plan_edit"] or {}).get("finalization"):
+            return card
         if row["stage"] == "processing":
             actions.append("manual_review")
         elif row["stage"] in ("review", "draft") and not active(row):
@@ -176,7 +178,7 @@ def active(row):
     return (row["latest_job"] or {}).get("status") in ("queued", "running", "retry_wait")
 
 
-def require_edit(row, request: Request, *, manual=False):
+def require_edit(row, request: Request, *, manual=False, reopen=False):
     if row["author_id"] != USER["id"]:
         raise Problem(403, "forbidden", "Вы не можете изменить эту карточку.")
     expected = request.headers.get("if-match")
@@ -186,6 +188,8 @@ def require_edit(row, request: Request, *, manual=False):
         raise Problem(412, "version_conflict", "Карточка изменилась. Сравните изменения.")
     if row["sample"] or row["stage"] not in ("draft", "review", "processing"):
         raise Problem(409, "invalid_stage", "Доступен только просмотр.")
+    if (row["plan_edit"] or {}).get("finalization") and not reopen:
+        raise Problem(409, "invalid_stage", "Маршрут зафиксирован. Сначала верните его в работу.")
     if active(row) and not (manual and row["latest_job"]["type"] == "extract"):
         raise Problem(409, "job_pending", "Дождитесь завершения задания.")
 
@@ -231,6 +235,20 @@ def _invalidate_plan(row, state, event_type):
     changed.update(key[0] for key in confirmed(row["fields"]) - confirmed(state["fields"]))
     reopened = blockers(state["findings"]) - blockers(row["findings"])
     changed.update(f.get("field") for f in state["findings"] if f.get("id") in reopened)
+    if plan.get("engineering") and (changed or event_type == "extraction_completed"):
+        # A chain can span several operations. Never retain its dimensions or time
+        # against a superseded drawing. Sources remain in the previous version.
+        steps = []
+        for step in plan["operations"]:
+            cleared = {**step, "machine": None, "tools": []}
+            for name in ("transition_basis", "transition_time_min", "calculation", "timing"):
+                cleared.pop(name, None)
+            steps.append(cleared)
+        state["plan_edit"] = {
+            "equipment_version_id": plan["equipment_version_id"],
+            "operations": steps,
+        }
+        return "Изменились данные чертежа. Прежняя геометрия, назначения и расчёты сохранены в истории."
     if event_type != "extraction_completed" and changed == {"thread"}:
         # Selecting one callout must not discard a previously planned turning
         # or milling step. Only the threading setup depends on this decision.

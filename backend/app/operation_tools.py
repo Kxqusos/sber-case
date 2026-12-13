@@ -12,7 +12,7 @@ from app.http import Problem
 from app.operations import OperationKind
 from app.search import Identifier
 
-ToolKind = Literal["turning_tool", "drill", "mill", "tap"]
+ToolKind = Literal["turning_tool", "drill", "mill", "tap", "reamer", "countersink", "wheel"]
 Diameter = Annotated[str, Field(pattern=r"^(?:0|[1-9][0-9]{0,4})(?:\.[0-9]{1,5})?$")]
 RowId = Annotated[str, Field(pattern=r"^r[1-9][0-9]{0,5}$")]
 
@@ -93,8 +93,8 @@ def _match(row, request, snapshot, thread, query=""):
 def search(db, card, request: Query, fields):
     if request.kind not in cutting.allowed_kinds(request.operation_kind):
         raise Problem(422, "invalid_field", "Выберите тип инструмента для указанной операции.")
-    if request.diameter_mm is not None and request.kind not in {"drill", "mill"}:
-        raise Problem(422, "invalid_field", "Фильтр диаметра доступен для свёрл и фрез.")
+    if request.diameter_mm is not None and request.kind not in cutting.SIZED:
+        raise Problem(422, "invalid_field", "Выбранный инструмент не поддерживает фильтр диаметра.")
     snapshot = _snapshot(db, card)
     page = {
         "version": card["version"],
@@ -113,20 +113,18 @@ def search(db, card, request: Query, fields):
         )
         return page
     # Name prefixes narrow the database read. Only the classifier can make a match.
-    prefix = {"turning_tool": "РЕЗЕЦ", "drill": "СВЕРЛО", "mill": "ФРЕЗА", "tap": "МЕТЧИК"}[
-        request.kind
-    ]
+    prefixes = [stock.normalize(prefix) + "%" for prefix in cutting.NAMES[request.kind]]
     rows = db.execute(
         text(
             inventory.ROWS
-            + """ AND unit=:unit AND replace(normalized,'Ё','Е') LIKE :prefix
+            + """ AND unit=:unit AND replace(normalized,'Ё','Е') LIKE ANY(CAST(:prefixes AS text[]))
              ORDER BY row_number"""
         ),
         {
             "project": card["project_id"],
             "snapshot": snapshot["id"],
             "unit": request.unit,
-            "prefix": stock.normalize(prefix) + "%",
+            "prefixes": prefixes,
         },
     ).mappings()
     end = request.offset + request.limit

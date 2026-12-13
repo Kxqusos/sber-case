@@ -349,6 +349,41 @@ def run(client: httpx.Client) -> None:
         and body(client.get(plan_url), "ProcessPlan")["operations"][1]["timing"]["from_calculation"],
         "Не сохранены нормы или связь с расчётом режимов",
     )
+    source = "Учебный пример, сценарий проверки"
+    engineering = {
+        "version": timed["version"], "equipment_version_id": None,
+        "inputs": {
+            "blank": {"shape": "block", "material": "Сталь", "density_kg_m3": "7850",
+                      "length_mm": "50", "width_mm": "50", "height_mm": "20", "source": source},
+            "surfaces": [{
+                "id": "hole", "name": "Отверстие", "kind": "inner", "axis": "local",
+                "nominal_mm": "10", "lower_mm": "0", "upper_mm": "0", "source": source,
+                "evidence_id": evidence["id"],
+            }],
+            "operations": [
+                {"id": step["id"], "shop": "2", "station": "1", "code": "0100", "transitions": []},
+                {"id": drilling["id"], "shop": "2", "station": "1", "code": "0200", "transitions": [
+                    {"id": "drill", "title": "Сверлить", "setup": "А", "method": "drilling",
+                     "surface_id": "hole",
+                     "allowance": {"per_side_mm": "5", "lower_mm": "0", "upper_mm": "0", "source": source},
+                     "mode": {"diameter_mm": "10", "length_mm": "18", "approach_mm": "2", "overrun_mm": "0",
+                              "count": 4, "speed_m_min": "20", "feed_mm_rev": "0.1",
+                              "selected_rpm": "600", "source": source}}
+                ]},
+            ],
+        },
+    }
+    work = body(client.post(plan_url + "/engineering/preview", json=engineering), "EngineeringStudy")
+    check(work["blank"]["mass_kg"] == "0.3925" and not work["complete"],
+          "Не совпала масса заготовки или не обнаружены пропуски")
+    saved = body(client.put(plan_url + "/engineering", headers=write_headers(), json=engineering), "Card")
+    checked = body(client.get(plan_url), "ProcessPlan")
+    check(checked["engineering"] == work and not checked["route_check"]["complete"]
+          and checked["operations"][1]["transition_time_min"] == "1.333333",
+          "Расчёт переходов не соответствует сохранённому маршруту")
+    sheet = client.get(plan_url + "/route-card.pdf", params={"version": saved["version"]})
+    check(sheet.content.startswith(b"%PDF") and "no-store" in sheet.headers["cache-control"],
+          "Черновик маршрутной карты недоступен")
     cleared = body(
         client.put(
             plan_url,

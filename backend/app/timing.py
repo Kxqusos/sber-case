@@ -4,7 +4,7 @@ from decimal import Decimal, localcontext
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import machining, time_standards
+from app import engineering_math, machining, time_standards
 from app.http import Problem
 from app.search import Identifier
 
@@ -92,7 +92,9 @@ def _resolve(step, items, records):
                 "example": row["example"] if row else False,
             }
         )
-    if step.get("calculation"):
+    if step.get("transition_basis") and not step.get("transition_time_min"):
+        reject("Заполните режимы и время всех переходов операции.")
+    if step.get("calculation") or step.get("transition_basis"):
         if "basic" in kinds:
             reject("Основное время уже рассчитано по режимам. Уберите повторный ввод Т₀.")
     elif "basic" not in kinds:
@@ -138,7 +140,13 @@ def _values(piece, setup, size):
 def _evaluate(step, data, size):
     components = data["components"]
     calc = step.get("calculation")
-    if calc:
+    transitions = step.get("transition_basis")
+    if transitions:
+        try:
+            basic = engineering_math.duration(transitions)
+        except machining.CalculationError as exc:
+            raise Problem(422, "invalid_field", str(exc)) from exc
+    elif calc:
         try:
             basic = machining.duration(calc)
         except machining.CalculationError as exc:
@@ -221,7 +229,7 @@ def _evaluate(step, data, size):
         example |= any((s or "").startswith("Учебный пример") for s in sources)
     data.update(
         profile="timing-1",
-        from_calculation=bool(calc),
+        from_calculation=bool(calc or transitions),
         example=example,
         lines=lines,
         basic_min=_show(basic),
@@ -287,7 +295,12 @@ def preview(db, project_id, plan, data):
                 "components": _resolve(step, entry.items, records),
             }
         operations.append(
-            {"id": step["id"], "timing": value, "calculation": step.get("calculation")}
+            {
+                "id": step["id"],
+                "timing": value,
+                "calculation": step.get("calculation"),
+                "transition_basis": step.get("transition_basis"),
+            }
         )
     summary = _total(operations, plan["batch_size"])
     return {

@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app import (
     corpus,
+    engineering,
     handbook,
     inventory,
     machines,
@@ -328,7 +329,7 @@ def process_plan(
     project_id: str, card_id: str, db: Access, equipment_version_id: Identifier | None = None
 ):
     card = get_row(db, project_id, card_id)
-    return _current_plan(db, card, equipment_version_id)
+    return engineering.check(card, _current_plan(db, card, equipment_version_id))
 
 
 def _current_plan(db, card, equipment_version_id):
@@ -349,6 +350,7 @@ def _current_plan(db, card, equipment_version_id):
                 step["tools"] = []
             plan["warnings"].append("Перепроверьте назначенные инструменты. " + error.message)
         plan_edit.reconcile_calculations(plan, options)
+        engineering.reconcile(db, card, plan, options)
         plan_edit.reconcile_timing(plan, options, card["batch_size"])
     if card["catalog_snapshot_id"]:
         catalog = inventory.metadata(db, project_id, card["catalog_snapshot_id"])
@@ -507,6 +509,7 @@ def save_process_plan(
                     picks[step.id] = step.tools
             operation_tools.assign(db, card, options.fields, saved["operations"], picks)
             plan_edit.reconcile_calculations(saved, options, data)
+            engineering.reconcile(db, card, saved, options, editing=True)
             plan_edit.reconcile_timing(saved, options, card["batch_size"])
             refs = [op["machine"]["evidence_id"] for op in saved["operations"] if op["machine"]]
             tools = [tool for op in saved["operations"] for tool in op["tools"]]
@@ -545,9 +548,13 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
         # for Qwen. Keep the current numbering for the remaining original steps.
         plan["operations"] = [op for op in plan["operations"] if op["origin"] == "automatic"]
         plan.pop("time_summary", None)
+        for field in ("engineering", "route_check", "finalization"):
+            plan.pop(field, None)
         for operation in plan["operations"]:
             operation.pop("calculation", None)
             operation.pop("timing", None)
+            operation.pop("transition_time_min", None)
+            operation.pop("transition_basis", None)
     if _slots.acquire(blocking=False):
         try:
             proposal = plan_model.propose(plan)

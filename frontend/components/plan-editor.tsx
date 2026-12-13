@@ -220,7 +220,8 @@ function OperationFields({ plan, step, change, show, totals, openTools, calculat
       </fieldset>
       {step.previous && !step.pending && !step.result &&
         <p className="plan-check">Условия операции изменились. Прежний расчёт снят. Проверьте параметры и пересчитайте время.</p>}
-      {(step.kind === "turning" || step.kind === "drilling") &&
+      {base?.transition_basis && <small>Режимы и основное время заданы в разделе «Заготовка и переходы».</small>}
+      {!base?.transition_basis && (step.kind === "turning" || step.kind === "drilling") &&
         <MachiningEditor key={step.kind + (step.setupRevision ?? 0)}
           plan={plan} kind={step.kind} initial={step.result} previous={step.previous}
           open={calculate || !!step.previous} drillDiameters={[...drills]} machine={step.machine}
@@ -299,7 +300,7 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
   }
 
   function remove(step: Draft, index: number) {
-    if (!window.confirm("Удалить операцию " + numberOfStep(index) + " из маршрута вместе с её назначением?")) return;
+    if (!window.confirm("Удалить операцию " + numberOfStep(index) + " вместе с переходами, назначениями и расчётами?")) return;
     remember({ step, index });
     update(steps.filter((op) => op.id !== step.id));
     if (expanded === step.id) expand(undefined);

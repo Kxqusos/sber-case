@@ -22,11 +22,15 @@ type Props = {
 
 export const toolNames: Record<Kind, string> = {
   turning_tool: "Резец", mill: "Фреза", drill: "Сверло", tap: "Метчик",
+  reamer: "Развёртка", countersink: "Зенкер или зенковка", wheel: "Шлифовальный круг",
 };
 
 export const toolKinds: Record<Operation, Kind[]> = {
-  turning: ["turning_tool", "drill"], milling: ["mill", "drill"], drilling: ["drill"],
-  threading: ["tap", "drill"], casting: [], inspection: [], preparation: [], finishing: [],
+  turning: ["turning_tool", "drill", "reamer", "countersink"],
+  milling: ["mill", "drill", "reamer", "countersink", "tap", "turning_tool"],
+  drilling: ["drill", "reamer", "countersink", "tap"],
+  threading: ["tap", "drill", "turning_tool", "countersink"],
+  casting: [], inspection: [], preparation: [], finishing: ["wheel"],
 };
 
 const quantityPattern = /^[1-9][0-9]{0,14}$/;
@@ -109,7 +113,7 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
   const [quantity, setQuantity] = useState("1");
   const [offset, setOffset] = useState(0);
   const [status, setStatus] = useState<Params["status"]>(null);
-  const usesDiameter = kind === "drill" || kind === "mill";
+  const usesDiameter = kind !== "turning_tool" && kind !== "tap";
   const mm = usesDiameter ? diameter.trim().replace(",", ".") : "";
   const invalidDiameter = !!mm && (!/^(?:0|[1-9]\d{0,4})(?:\.\d{1,5})?$/.test(mm) || Number(mm) <= 0);
   const invalidQuantity = !quantityPattern.test(quantity);

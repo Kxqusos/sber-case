@@ -5,6 +5,7 @@ import { useWorkspace } from "./workspace";
 import { EvidenceDialog } from "./evidence-dialog";
 import { MachiningResult } from "./machining";
 import { TimingResult, TimingSummary } from "./timing";
+import { EngineeringSummary, TransitionList } from "./engineering";
 import type { Card } from "@/lib/api";
 import { fieldName, formatValue, getHistory, getVersion, readingSource, type Decision } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
@@ -12,6 +13,7 @@ import { unitLabel } from "@/lib/tools";
 const titles: Record<string, string> = {
   created: "Создан черновик", updated: "Изменены данные паспорта",
   plan_saved: "Сохранён маршрут", plan_reset: "Восстановлен автоматический маршрут",
+  route_finalized: "Зафиксирован маршрут", route_reopened: "Маршрут возвращён в работу",
   extraction_started: "Запущено распознавание", extraction_completed: "Подготовлены предложения",
   extraction_failed: "Распознавание не удалось", manual_review: "Открыта ручная проверка",
   decisions: "Сохранено решение", check_started: "Запущена сверка", check_completed: "Сверка выполнена",
@@ -38,12 +40,15 @@ function Snapshot({ id, version, show }: { id: string; version: number; show: (i
       <strong>{value.name} · Исполнение {value.execution} · Рис. {value.figure}</strong>
       {value.plan_edit && <>
         <strong>Сохранённый маршрут · {value.plan_edit.operations.length} оп.</strong>
+        {value.plan_edit.finalization && <small>Карта {value.plan_edit.finalization.designation} · {value.plan_edit.finalization.author}</small>}
+        {value.plan_edit.engineering && <EngineeringSummary study={value.plan_edit.engineering} />}
         {value.plan_edit.time_summary && <TimingSummary summary={value.plan_edit.time_summary} compact />}
         {value.plan_edit.operations.map(({ id, number, title, surface, description, machine, tools, calculation, timing }) => (
           <div key={id}>
             <strong>{number} · {title}</strong>
             <small>{surface}</small>
             <p>{description}</p>
+            {value.plan_edit?.engineering && <TransitionList study={value.plan_edit.engineering} operationId={id} />}
             {calculation && <details><summary>Режимы и основное время</summary><MachiningResult result={calculation} compact /></details>}
             {timing && <TimingResult result={timing} />}
             {machine ? <div className="history-links">

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.11.0
+  version: 1.12.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -1710,6 +1710,220 @@ paths:
         '422': {$ref: '#/components/responses/ValidationError'}
         '503': {$ref: '#/components/responses/Unavailable'}
 
+  /projects/{project_id}/cards/{card_id}/process-plan/engineering/preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: previewEngineering
+      summary: Проверить переходы и рассчитать заготовку, припуски и режимы без записи
+      description: Для стадии review. Требуется разрешённый Origin. Неполные данные отражаются в issues.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EngineeringRequest'}
+            example:
+              version: 3
+              equipment_version_id: null
+              inputs:
+                blank:
+                  shape: round
+                  material: Учебный материал
+                  density_kg_m3: '7800'
+                  length_mm: '100'
+                  source: Учебный пример, условные размеры и плотность
+                surfaces:
+                  - id: cylinder-1
+                    name: Наружная поверхность
+                    kind: outer
+                    axis: diameter
+                    nominal_mm: '46'
+                    lower_mm: '-0.02'
+                    upper_mm: '0.02'
+                    source: Учебный пример, условный эскиз
+                operations:
+                  - id: auto-turning
+                    shop: '01'
+                    station: '02'
+                    code: '01'
+                    transitions:
+                      - id: turn-1
+                        title: Обточить поверхность
+                        setup: А
+                        surface_id: cylinder-1
+                        method: turning
+                        allowance:
+                          per_side_mm: '0.5'
+                          lower_mm: '-0.1'
+                          upper_mm: '0.1'
+                          source: Учебный пример, условный припуск
+                        mode:
+                          diameter_mm: '47'
+                          length_mm: '60'
+                          approach_mm: '2'
+                          overrun_mm: '1'
+                          count: 1
+                          speed_m_min: '90'
+                          feed_mm_rev: '0.2'
+                          source: Учебный пример, условный режим
+      responses:
+        '200':
+          description: Расчёты и замечания по порядку переходов.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EngineeringStudy'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/engineering:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    put:
+      tags: [Review]
+      operationId: saveEngineering
+      summary: Сохранить поверхности, заготовку и переходы с проверкой исходных данных
+      description: Передайте все операции текущего маршрута по порядку. Допускается сохранение неполной проработки. Сервер повторно рассчитывает значения и проверяет ссылки на оборудование и инструмент.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EngineeringRequest'}
+      responses:
+        '200':
+          description: Новая версия паспорта с исходными данными и результатами расчёта.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+            ETag: {$ref: '#/components/headers/EntityTag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Card'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/VersionConflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/finalize:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: finalizeRoute
+      summary: Зафиксировать завершённый учебный маршрут
+      description: Требуется явное подтверждение и успешная проверка полноты на сервере. Фиксация маршрута не разрешает выпуск в производство.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FinalizeRouteRequest'}
+            example: {version: 6, designation: 'МК-001', confirmed: true}
+      responses:
+        '200':
+          description: Паспорт с обозначением маршрутной карты, временем и автором завершения.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+            ETag: {$ref: '#/components/headers/EntityTag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Card'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/VersionConflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/reopen:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: reopenRoute
+      summary: Вернуть завершённый маршрут на доработку
+      description: Укажите причину возврата. Ранее зафиксированная версия остаётся в истории паспорта.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReopenRouteRequest'}
+            example: {version: 7, reason: 'Исправить обозначение участка.'}
+      responses:
+        '200':
+          description: Паспорт с маршрутом, доступным для доработки.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+            ETag: {$ref: '#/components/headers/EntityTag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Card'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/VersionConflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/route-card.pdf:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags: [Reports]
+      operationId: downloadRouteCard
+      summary: Получить маршрутную карту текущей версии в PDF
+      description: Укажите ожидаемую версию паспорта. Формирование карты не изменяет данные и не создаёт официальный выпуск.
+      parameters:
+        - name: version
+          in: query
+          required: true
+          description: Текущая версия паспорта, для которой пользователь открыл маршрут.
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Учебная маршрутная карта.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+            Content-Disposition: {$ref: '#/components/headers/Disposition'}
+          content:
+            application/pdf:
+              schema: {$ref: '#/components/schemas/BinaryFile'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
   /projects/{project_id}/cards/{card_id}/process-plan/timing/preview:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -1787,6 +2001,8 @@ paths:
         Использует текущую версию карточки, её чертёж и связанный снимок склада.
         В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
         Поле calculation возвращает сохранённый расчёт при совпадении условий операции и назначений.
+        При наличии переходов transition_basis содержит их исходные параметры, а transition_time_min — суммарное время без дублирования расчёта операции.
+        Перед завершением проверьте route_check. Поле finalization хранит сведения о зафиксированной учебной карте.
         Для просмотра страниц из calculation.pages используйте calculation_handbook_id и номер страницы DjVu.
         При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
         Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
@@ -1947,11 +2163,11 @@ paths:
       summary: Подобрать режущий инструмент по виду операции и снимку склада паспорта
       description: |-
         Поиск не изменяет маршрут, не резервирует позиции и не требует Idempotency-Key или If-Match.
-        Запрос и фильтры передаются в теле. Для точения доступны резцы и свёрла, для фрезерования —
-        фрезы и свёрла, для сверления — свёрла, для обработки резьбы — метчики и свёрла.
+        Запрос и фильтры передаются в теле. Тип инструмента проверяется по виду операции.
+        Развёртки доступны для точения, фрезерования и сверления. Для отделки доступен шлифовальный круг.
         Для поиска нужна стадия review и доступный снимок склада. Без снимка сервер возвращает 422 inventory_unavailable.
         Без подтверждённой выноски поиск метчиков возвращает пустой список и предупреждение.
-        Диаметр инструмента можно задать для свёрл и фрез. Количество задаёт технолог.
+        Диаметр инструмента можно задать для свёрл, фрез, развёрток, зенкеров, зенковок и кругов. Количество задаёт технолог.
       parameters:
         - name: Origin
           in: header
@@ -3873,10 +4089,13 @@ components:
       type: string
       enum: [preparation, turning, milling, drilling, threading, casting, finishing, inspection]
 
-    CuttingToolKind:
+    OperationToolKind:
       type: string
-      enum: [turning_tool, drill, mill, tap]
-      description: Резец, сверло, фреза или метчик.
+      enum: [turning_tool, drill, mill, tap, reamer, countersink, wheel]
+      description: Резец, сверло, фреза, метчик, развёртка, зенкер или зенковка, шлифовальный круг.
+
+    CuttingToolKind:
+      $ref: '#/components/schemas/OperationToolKind'
 
     OperationToolQuantity:
       type: string
@@ -3927,12 +4146,16 @@ components:
           $ref: '#/components/schemas/OperationToolLimit'
       allOf:
         - if: {properties: {kind: {const: turning_tool}}}
-          then: {properties: {operation_kind: {const: turning}, diameter_mm: {type: 'null'}}}
+          then: {properties: {operation_kind: {enum: [turning, milling, threading]}, diameter_mm: {type: 'null'}}}
         - if: {properties: {kind: {const: tap}}}
-          then: {properties: {operation_kind: {const: threading}, diameter_mm: {type: 'null'}}}
+          then: {properties: {operation_kind: {enum: [threading, drilling, milling]}, diameter_mm: {type: 'null'}}}
         - if: {properties: {kind: {const: mill}}}
           then: {properties: {operation_kind: {const: milling}}}
-        - if: {properties: {kind: {const: drill}}}
+        - if: {properties: {kind: {const: reamer}}}
+          then: {properties: {operation_kind: {enum: [turning, milling, drilling]}}}
+        - if: {properties: {kind: {const: wheel}}}
+          then: {properties: {operation_kind: {const: finishing}}}
+        - if: {properties: {kind: {enum: [drill, countersink]}}}
           then: {properties: {operation_kind: {enum: [drilling, turning, milling, threading]}}}
 
     OperationToolPick:
@@ -4212,6 +4435,300 @@ components:
                   - type: 'null'
         time_summary: {$ref: '#/components/schemas/TimeSummary'}
 
+    EngineeringKey:
+      type: string
+      pattern: '^[a-zA-Z0-9_-]{1,64}$'
+      description: Устойчивый код поверхности или перехода в пределах маршрута.
+
+    EngineeringDeviation:
+      type: string
+      pattern: '^-?(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$'
+      description: Отклонение от номинала в мм со знаком, до шести цифр в каждой части.
+
+    BlankInput:
+      type: object
+      additionalProperties: false
+      description: Размеры в мм. Пропущенные габариты определяются по размерным цепям. Для отливки и поковки укажите объём в см³. Плотность в кг/м³ задаётся со ссылкой на источник.
+      required: [shape, material, density_kg_m3, source]
+      properties:
+        shape: {type: string, enum: [round, tube, block, casting, forging]}
+        material: {type: string, minLength: 1, maxLength: 100, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+        density_kg_m3: {$ref: '#/components/schemas/MachiningPositive'}
+        source: {$ref: '#/components/schemas/MachiningSource'}
+        diameter_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        bore_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        length_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        width_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        height_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        volume_cm3: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+
+    SurfaceInput:
+      type: object
+      additionalProperties: false
+      description: Номинал и отклонения готовой поверхности в мм. Плоскость обрабатывается с одной стороны. local исключает размер из расчёта габаритов заготовки.
+      required: [id, name, kind, axis, nominal_mm, lower_mm, upper_mm, source]
+      properties:
+        id: {$ref: '#/components/schemas/EngineeringKey'}
+        name: {type: string, minLength: 1, maxLength: 120, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+        kind: {type: string, enum: [outer, inner, plane]}
+        axis: {type: string, enum: [diameter, bore, length, width, height, local]}
+        nominal_mm: {$ref: '#/components/schemas/MachiningPositive'}
+        lower_mm: {$ref: '#/components/schemas/EngineeringDeviation'}
+        upper_mm: {$ref: '#/components/schemas/EngineeringDeviation'}
+        source: {$ref: '#/components/schemas/MachiningSource'}
+        evidence_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+      allOf:
+        - if: {properties: {kind: {const: outer}}}
+          then: {properties: {axis: {enum: [diameter, local]}}}
+        - if: {properties: {kind: {const: inner}}}
+          then: {properties: {axis: {enum: [bore, local]}}}
+        - if: {properties: {kind: {const: plane}}}
+          then: {properties: {axis: {enum: [length, width, height, local]}}}
+
+    AllowanceBasis:
+      type: object
+      additionalProperties: false
+      description: Исходные составляющие минимального припуска на сторону в мкм. Для поверхностей вращения применяют rotation или centres, для плоскости — plane.
+      required: [rz_um, defect_um, deviation_um, setup_um, method]
+      properties:
+        rz_um: {$ref: '#/components/schemas/MachiningDecimal'}
+        defect_um: {$ref: '#/components/schemas/MachiningDecimal'}
+        deviation_um: {$ref: '#/components/schemas/MachiningDecimal'}
+        setup_um: {$ref: '#/components/schemas/MachiningDecimal'}
+        method: {type: string, enum: [rotation, centres, plane]}
+
+    AllowanceInput:
+      type: object
+      additionalProperties: false
+      description: Номинальный припуск на сторону в мм или аналитический расчёт при per_side_mm = null. Отклонения относятся к предыдущей стадии.
+      required: [per_side_mm, lower_mm, upper_mm, source]
+      properties:
+        per_side_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        lower_mm: {$ref: '#/components/schemas/EngineeringDeviation'}
+        upper_mm: {$ref: '#/components/schemas/EngineeringDeviation'}
+        source: {$ref: '#/components/schemas/MachiningSource'}
+        analytic: {anyOf: [{$ref: '#/components/schemas/AllowanceBasis'}, {type: 'null'}]}
+      if: {properties: {per_side_mm: {type: 'null'}}}
+      then: {required: [analytic], properties: {analytic: {type: object}}}
+      else: {properties: {analytic: {type: 'null'}}}
+
+    CutInput:
+      type: object
+      additionalProperties: false
+      description: Режим одного перехода. Размеры в мм, скорость в м/мин, частота в об/мин. Для фрезы укажите подачу на зуб и число зубьев, для резьбы шаг и число заходов, для метчика также обороты возврата. Для шлифования задайте минутную подачу стола. Остальным способам нужна подача на оборот.
+      required: [diameter_mm, length_mm, approach_mm, overrun_mm, count, speed_m_min, source]
+      properties:
+        diameter_mm: {$ref: '#/components/schemas/MachiningPositive'}
+        length_mm: {$ref: '#/components/schemas/MachiningPositive'}
+        approach_mm: {$ref: '#/components/schemas/MachiningDecimal'}
+        overrun_mm: {$ref: '#/components/schemas/MachiningDecimal'}
+        count: {type: integer, minimum: 1, maximum: 10000}
+        speed_m_min: {$ref: '#/components/schemas/MachiningPositive'}
+        feed_mm_rev: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        feed_mm_tooth: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        teeth: {type: [integer, 'null'], minimum: 1, maximum: 500}
+        pitch_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        starts: {type: [integer, 'null'], minimum: 1, maximum: 20}
+        return_rpm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        selected_rpm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        table_feed_mm_min: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        source: {$ref: '#/components/schemas/MachiningSource'}
+
+    TransitionInput:
+      type: object
+      additionalProperties: false
+      description: Код перехода уникален в маршруте. Ресурсы проверяются по доступным станкам операции и закреплённым строкам склада. Для manual используйте время в минутах с основанием. Незавершённый переход можно сохранить для уточнения.
+      required: [id, title, setup, method]
+      properties:
+        id: {$ref: '#/components/schemas/EngineeringKey'}
+        title: {type: string, minLength: 1, maxLength: 240, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+        setup: {type: string, minLength: 1, maxLength: 60, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+        surface_id: {anyOf: [{$ref: '#/components/schemas/EngineeringKey'}, {type: 'null'}]}
+        method: {type: string, enum: [turning, drilling, milling, tapping, thread_turning, boring, reaming, countersinking, grinding, manual]}
+        machine_evidence_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        tool_row_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        allowance: {anyOf: [{$ref: '#/components/schemas/AllowanceInput'}, {type: 'null'}]}
+        mode: {anyOf: [{$ref: '#/components/schemas/CutInput'}, {type: 'null'}]}
+        manual_min: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
+        manual_source: {anyOf: [{$ref: '#/components/schemas/MachiningSource'}, {type: 'null'}]}
+      if: {properties: {method: {const: manual}}}
+      then: {properties: {mode: {type: 'null'}, allowance: {type: 'null'}}}
+      else: {properties: {manual_min: {type: 'null'}, manual_source: {type: 'null'}}}
+
+    RoutingOperationInput:
+      type: object
+      additionalProperties: false
+      description: Идентификатор существующей операции, цех, участок, код и переходы по порядку. В черновике допускаются незаполненные реквизиты.
+      required: [id, shop, station, code, transitions]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        shop: {type: string, maxLength: 60, pattern: '^[^\x00-\x1f]*$'}
+        station: {type: string, maxLength: 60, pattern: '^[^\x00-\x1f]*$'}
+        code: {type: string, maxLength: 60, pattern: '^[^\x00-\x1f]*$'}
+        transitions: {type: array, maxItems: 40, items: {$ref: '#/components/schemas/TransitionInput'}}
+
+    EngineeringInput:
+      type: object
+      additionalProperties: false
+      description: Передайте все операции текущей версии в исходном порядке. Всего до 240 переходов. Расчёт цепей ведётся от последнего перехода к заготовке.
+      required: [surfaces, operations]
+      properties:
+        blank: {anyOf: [{$ref: '#/components/schemas/BlankInput'}, {type: 'null'}]}
+        surfaces: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/SurfaceInput'}}
+        operations: {type: array, minItems: 1, maxItems: 60, items: {$ref: '#/components/schemas/RoutingOperationInput'}}
+
+    EngineeringRequest:
+      type: object
+      additionalProperties: false
+      description: Версия паспорта и ведомость служат для сверки с текущим состоянием маршрута.
+      required: [version, equipment_version_id, inputs]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        inputs: {$ref: '#/components/schemas/EngineeringInput'}
+
+    BlankResult:
+      type: object
+      additionalProperties: false
+      description: Расчётные габариты в мм, объём в см³ и масса в кг. Недостающие величины возвращаются как null.
+      required: [dimensions, volume_cm3, mass_kg, lines]
+      properties:
+        dimensions:
+          type: object
+          additionalProperties: false
+          required: [diameter_mm, bore_mm, length_mm, width_mm, height_mm]
+          properties:
+            diameter_mm: {type: [string, 'null']}
+            bore_mm: {type: [string, 'null']}
+            length_mm: {type: [string, 'null']}
+            width_mm: {type: [string, 'null']}
+            height_mm: {type: [string, 'null']}
+        volume_cm3: {type: [string, 'null']}
+        mass_kg: {type: [string, 'null']}
+        lines: {type: array, items: {$ref: '#/components/schemas/MachiningLine'}}
+
+    SurfaceResult:
+      type: object
+      additionalProperties: false
+      description: Начальный и конечный размеры поверхности, суммарный припуск на сторону в мм.
+      required: [id, initial_mm, final_mm, total_per_side_mm, lines]
+      properties:
+        id: {$ref: '#/components/schemas/EngineeringKey'}
+        initial_mm: {type: string}
+        final_mm: {type: string}
+        total_per_side_mm: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/MachiningLine'}}
+
+    AllowanceResult:
+      type: object
+      additionalProperties: false
+      description: Номинальные размеры до и после перехода в мм, предельные припуски в мм на сторону.
+      required: [before_mm, after_mm, minimum_mm, maximum_mm, lines]
+      properties:
+        before_mm: {type: string}
+        after_mm: {type: string}
+        minimum_mm: {type: string}
+        maximum_mm: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/MachiningLine'}}
+
+    CutResult:
+      type: object
+      additionalProperties: false
+      description: Частота вращения, минутная подача, скорость резания и основное время перехода.
+      required: [rpm, feed_mm_min, speed_m_min, time_min, lines]
+      properties:
+        rpm: {type: string}
+        feed_mm_min: {type: string}
+        speed_m_min: {type: string}
+        time_min: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/MachiningLine'}}
+
+    TransitionResult:
+      type: object
+      additionalProperties: false
+      required: [id, allowance, mode, time_min, machine, tool]
+      properties:
+        id: {$ref: '#/components/schemas/EngineeringKey'}
+        allowance: {anyOf: [{$ref: '#/components/schemas/AllowanceResult'}, {type: 'null'}]}
+        mode: {anyOf: [{$ref: '#/components/schemas/CutResult'}, {type: 'null'}]}
+        time_min: {type: [string, 'null']}
+        machine: {anyOf: [{$ref: '#/components/schemas/MachineMatch'}, {type: 'null'}]}
+        tool: {anyOf: [{$ref: '#/components/schemas/OperationTool'}, {type: 'null'}]}
+
+    RoutingOperationResult:
+      type: object
+      additionalProperties: false
+      description: Основное время в минутах складывается до округления. При отсутствии полного набора времён возвращается null.
+      required: [id, basic_min, transitions]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        basic_min: {type: [string, 'null']}
+        transitions: {type: array, maxItems: 40, items: {$ref: '#/components/schemas/TransitionResult'}}
+
+    RouteIssue:
+      type: object
+      additionalProperties: false
+      description: Препятствие для завершения маршрута с указанием места для проверки.
+      required: [message, operation_id, transition_id, surface_id]
+      properties:
+        message: {type: string}
+        operation_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        transition_id: {anyOf: [{$ref: '#/components/schemas/EngineeringKey'}, {type: 'null'}]}
+        surface_id: {anyOf: [{$ref: '#/components/schemas/EngineeringKey'}, {type: 'null'}]}
+
+    EngineeringStudy:
+      type: object
+      additionalProperties: false
+      description: Серверный результат расчёта заготовки, поверхностей и переходов. Полнота всей маршрутной карты дополнительно проверяется в route_check.
+      required: [profile, inputs, blank, surfaces, operations, issues, complete]
+      properties:
+        profile: {type: string}
+        inputs: {$ref: '#/components/schemas/EngineeringInput'}
+        blank: {anyOf: [{$ref: '#/components/schemas/BlankResult'}, {type: 'null'}]}
+        surfaces: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/SurfaceResult'}}
+        operations: {type: array, minItems: 1, maxItems: 60, items: {$ref: '#/components/schemas/RoutingOperationResult'}}
+        issues: {type: array, items: {$ref: '#/components/schemas/RouteIssue'}}
+        complete: {type: boolean}
+
+    RouteCheck:
+      type: object
+      additionalProperties: false
+      description: Проверка полноты маршрута с учётом расчётов, назначений и норм времени.
+      required: [complete, issues]
+      properties:
+        complete: {type: boolean}
+        issues: {type: array, items: {$ref: '#/components/schemas/RouteIssue'}}
+
+    RouteFinalization:
+      type: object
+      additionalProperties: false
+      description: Фиксация учебной версии маршрутной карты без допуска к производству.
+      required: [version, at, author, designation]
+      properties:
+        version: {type: integer, minimum: 1}
+        at: {$ref: '#/components/schemas/Utc'}
+        author: {type: string}
+        designation: {type: string, minLength: 1, maxLength: 100, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+
+    FinalizeRouteRequest:
+      type: object
+      additionalProperties: false
+      description: Явное подтверждение полноты текущего маршрута.
+      required: [version, designation, confirmed]
+      properties:
+        version: {type: integer, minimum: 1}
+        designation: {type: string, minLength: 1, maxLength: 100, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+        confirmed: {type: boolean, const: true}
+
+    ReopenRouteRequest:
+      type: object
+      additionalProperties: false
+      description: Вернуть завершённый маршрут на доработку с указанием причины.
+      required: [version, reason]
+      properties:
+        version: {type: integer, minimum: 1}
+        reason: {$ref: '#/components/schemas/MachiningSource'}
+
     MachiningDecimal:
       type: string
       pattern: '^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$'
@@ -4444,16 +4961,18 @@ components:
             properties:
               calculation:
                 $ref: '#/components/schemas/TurningFactorLimits'
-        - if: {properties: {kind: {enum: [preparation, casting, finishing, inspection]}}}
+        - if: {properties: {kind: {enum: [preparation, casting, inspection]}}}
           then: {properties: {tools: {maxItems: 0}}}
         - if: {properties: {kind: {const: turning}}}
-          then: {properties: {tools: {items: {properties: {kind: {enum: [turning_tool, drill]}}}}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [turning_tool, drill, reamer, countersink]}}}}}}
         - if: {properties: {kind: {const: milling}}}
-          then: {properties: {tools: {items: {properties: {kind: {enum: [mill, drill]}}}}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [mill, drill, reamer, countersink, tap, turning_tool]}}}}}}
         - if: {properties: {kind: {const: threading}}}
-          then: {properties: {tools: {items: {properties: {kind: {enum: [tap, drill]}}}}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [tap, drill, turning_tool, countersink]}}}}}}
         - if: {properties: {kind: {const: drilling}}}
-          then: {properties: {tools: {items: {properties: {kind: {const: drill}}}}}}
+          then: {properties: {tools: {items: {properties: {kind: {enum: [drill, reamer, countersink, tap]}}}}}}
+        - if: {properties: {kind: {const: finishing}}}
+          then: {properties: {tools: {items: {properties: {kind: {const: wheel}}}}}}
 
     ProcessPlanEdit:
       type: object
@@ -4491,6 +5010,12 @@ components:
       additionalProperties: false
       required: [id, number, kind, title, surface, description, machine]
       properties:
+        transition_time_min: {type: [string, 'null'], description: Суммарное основное время переходов в минутах.}
+        transition_basis:
+          description: Исходные данные для суммирования времени переходов без промежуточного округления.
+          anyOf:
+            - $ref: '#/components/schemas/RoutingOperationInput'
+            - type: 'null'
         timing:
           anyOf:
             - $ref: '#/components/schemas/OperationTiming'
@@ -4524,6 +5049,14 @@ components:
       additionalProperties: false
       required: [equipment_version_id, operations]
       properties:
+        engineering:
+          anyOf:
+            - $ref: '#/components/schemas/EngineeringStudy'
+            - type: 'null'
+        finalization:
+          anyOf:
+            - $ref: '#/components/schemas/RouteFinalization'
+            - type: 'null'
         time_summary:
           anyOf:
             - $ref: '#/components/schemas/TimeSummary'
@@ -4560,6 +5093,12 @@ components:
       additionalProperties: false
       required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine, tools, references]
       properties:
+        transition_time_min: {type: [string, 'null'], description: Суммарное основное время переходов в минутах.}
+        transition_basis:
+          description: Исходные данные для суммирования времени переходов без промежуточного округления.
+          anyOf:
+            - $ref: '#/components/schemas/RoutingOperationInput'
+            - type: 'null'
         timing:
           anyOf:
             - $ref: '#/components/schemas/OperationTiming'
@@ -4684,8 +5223,9 @@ components:
     ProcessPlan:
       type: object
       additionalProperties: false
-      description: Предварительный маршрут с расчётами режимов и основного времени точения и сверления. Допуск в производство отсутствует.
+      description: Учебный маршрут с переходами, расчётами, проверкой полноты и состоянием маршрутной карты. Допуск в производство отсутствует.
       required:
+        - route_check
         - card_id
         - edited
         - version
@@ -4707,6 +5247,15 @@ components:
         - catalog_snapshot_id
         - as_of
       properties:
+        route_check: {$ref: '#/components/schemas/RouteCheck'}
+        engineering:
+          anyOf:
+            - $ref: '#/components/schemas/EngineeringStudy'
+            - type: 'null'
+        finalization:
+          anyOf:
+            - $ref: '#/components/schemas/RouteFinalization'
+            - type: 'null'
         time_summary:
           anyOf:
             - $ref: '#/components/schemas/TimeSummary'
@@ -6349,7 +6898,7 @@ components:
         event_type:
           type: string
           minLength: 1
-          description: События маршрута — plan_saved при сохранении и plan_reset при возврате к автоматическим операциям.
+          description: События маршрута — plan_saved при сохранении, plan_reset при возврате к автоматическим операциям, route_finalized при завершении и route_reopened при возврате на доработку.
         actor_id:
           anyOf:
             - $ref: '#/components/schemas/Id'

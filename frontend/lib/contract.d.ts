@@ -754,6 +754,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/cards/{card_id}/process-plan/engineering/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Проверить переходы и рассчитать заготовку, припуски и режимы без записи
+         * @description Для стадии review. Требуется разрешённый Origin. Неполные данные отражаются в issues.
+         */
+        post: operations["previewEngineering"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/engineering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Сохранить поверхности, заготовку и переходы с проверкой исходных данных
+         * @description Передайте все операции текущего маршрута по порядку. Допускается сохранение неполной проработки. Сервер повторно рассчитывает значения и проверяет ссылки на оборудование и инструмент.
+         */
+        put: operations["saveEngineering"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Зафиксировать завершённый учебный маршрут
+         * @description Требуется явное подтверждение и успешная проверка полноты на сервере. Фиксация маршрута не разрешает выпуск в производство.
+         */
+        post: operations["finalizeRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Вернуть завершённый маршрут на доработку
+         * @description Укажите причину возврата. Ранее зафиксированная версия остаётся в истории паспорта.
+         */
+        post: operations["reopenRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/route-card.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Получить маршрутную карту текущей версии в PDF
+         * @description Укажите ожидаемую версию паспорта. Формирование карты не изменяет данные и не создаёт официальный выпуск.
+         */
+        get: operations["downloadRouteCard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/cards/{card_id}/process-plan/timing/preview": {
         parameters: {
             query?: never;
@@ -821,6 +946,8 @@ export interface paths {
          * @description Использует текущую версию карточки, её чертёж и связанный снимок склада.
          *     В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
          *     Поле calculation возвращает сохранённый расчёт при совпадении условий операции и назначений.
+         *     При наличии переходов transition_basis содержит их исходные параметры, а transition_time_min — суммарное время без дублирования расчёта операции.
+         *     Перед завершением проверьте route_check. Поле finalization хранит сведения о зафиксированной учебной карте.
          *     Для просмотра страниц из calculation.pages используйте calculation_handbook_id и номер страницы DjVu.
          *     При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
          *     Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
@@ -893,11 +1020,11 @@ export interface paths {
         /**
          * Подобрать режущий инструмент по виду операции и снимку склада паспорта
          * @description Поиск не изменяет маршрут, не резервирует позиции и не требует Idempotency-Key или If-Match.
-         *     Запрос и фильтры передаются в теле. Для точения доступны резцы и свёрла, для фрезерования —
-         *     фрезы и свёрла, для сверления — свёрла, для обработки резьбы — метчики и свёрла.
+         *     Запрос и фильтры передаются в теле. Тип инструмента проверяется по виду операции.
+         *     Развёртки доступны для точения, фрезерования и сверления. Для отделки доступен шлифовальный круг.
          *     Для поиска нужна стадия review и доступный снимок склада. Без снимка сервер возвращает 422 inventory_unavailable.
          *     Без подтверждённой выноски поиск метчиков возвращает пустой список и предупреждение.
-         *     Диаметр инструмента можно задать для свёрл и фрез. Количество задаёт технолог.
+         *     Диаметр инструмента можно задать для свёрл, фрез, развёрток, зенкеров, зенковок и кругов. Количество задаёт технолог.
          */
         post: operations["searchOperationTools"];
         delete?: never;
@@ -1479,10 +1606,11 @@ export interface components {
         /** @enum {string} */
         OperationKind: "preparation" | "turning" | "milling" | "drilling" | "threading" | "casting" | "finishing" | "inspection";
         /**
-         * @description Резец, сверло, фреза или метчик.
+         * @description Резец, сверло, фреза, метчик, развёртка, зенкер или зенковка, шлифовальный круг.
          * @enum {string}
          */
-        CuttingToolKind: "turning_tool" | "drill" | "mill" | "tap";
+        OperationToolKind: "turning_tool" | "drill" | "mill" | "tap" | "reamer" | "countersink" | "wheel";
+        CuttingToolKind: components["schemas"]["OperationToolKind"];
         /** @description Количество инструмента для операции. Технолог задаёт его отдельно от партии деталей и числа отверстий. */
         OperationToolQuantity: string;
         /** @description Положительный диаметр инструмента в миллиметрах, не более пяти знаков до и после точки. */
@@ -1506,7 +1634,7 @@ export interface components {
             diameter_mm?: components["schemas"]["CuttingDiameter"];
             offset?: components["schemas"]["OperationToolOffset"];
             limit?: components["schemas"]["OperationToolLimit"];
-        } & (unknown & unknown & unknown & unknown);
+        } & (unknown & unknown & unknown & unknown & unknown & unknown);
         OperationToolPick: {
             catalog_snapshot_id: components["schemas"]["Id"];
             row_id: components["schemas"]["Id"];
@@ -1660,6 +1788,200 @@ export interface components {
             }[];
             time_summary: components["schemas"]["TimeSummary"];
         };
+        /** @description Устойчивый код поверхности или перехода в пределах маршрута. */
+        EngineeringKey: string;
+        /** @description Отклонение от номинала в мм со знаком, до шести цифр в каждой части. */
+        EngineeringDeviation: string;
+        /** @description Размеры в мм. Пропущенные габариты определяются по размерным цепям. Для отливки и поковки укажите объём в см³. Плотность в кг/м³ задаётся со ссылкой на источник. */
+        BlankInput: {
+            /** @enum {string} */
+            shape: "round" | "tube" | "block" | "casting" | "forging";
+            material: string;
+            density_kg_m3: components["schemas"]["MachiningPositive"];
+            source: components["schemas"]["MachiningSource"];
+            diameter_mm?: components["schemas"]["MachiningPositive"] | null;
+            bore_mm?: components["schemas"]["MachiningPositive"] | null;
+            length_mm?: components["schemas"]["MachiningPositive"] | null;
+            width_mm?: components["schemas"]["MachiningPositive"] | null;
+            height_mm?: components["schemas"]["MachiningPositive"] | null;
+            volume_cm3?: components["schemas"]["MachiningPositive"] | null;
+        };
+        /** @description Номинал и отклонения готовой поверхности в мм. Плоскость обрабатывается с одной стороны. local исключает размер из расчёта габаритов заготовки. */
+        SurfaceInput: {
+            id: components["schemas"]["EngineeringKey"];
+            name: string;
+            /** @enum {string} */
+            kind: "outer" | "inner" | "plane";
+            /** @enum {string} */
+            axis: "diameter" | "bore" | "length" | "width" | "height" | "local";
+            nominal_mm: components["schemas"]["MachiningPositive"];
+            lower_mm: components["schemas"]["EngineeringDeviation"];
+            upper_mm: components["schemas"]["EngineeringDeviation"];
+            source: components["schemas"]["MachiningSource"];
+            evidence_id?: components["schemas"]["Id"] | null;
+        } & (unknown & unknown & unknown);
+        /** @description Исходные составляющие минимального припуска на сторону в мкм. Для поверхностей вращения применяют rotation или centres, для плоскости — plane. */
+        AllowanceBasis: {
+            rz_um: components["schemas"]["MachiningDecimal"];
+            defect_um: components["schemas"]["MachiningDecimal"];
+            deviation_um: components["schemas"]["MachiningDecimal"];
+            setup_um: components["schemas"]["MachiningDecimal"];
+            /** @enum {string} */
+            method: "rotation" | "centres" | "plane";
+        };
+        /** @description Номинальный припуск на сторону в мм или аналитический расчёт при per_side_mm = null. Отклонения относятся к предыдущей стадии. */
+        AllowanceInput: {
+            per_side_mm: components["schemas"]["MachiningPositive"] | null;
+            lower_mm: components["schemas"]["EngineeringDeviation"];
+            upper_mm: components["schemas"]["EngineeringDeviation"];
+            source: components["schemas"]["MachiningSource"];
+            analytic?: components["schemas"]["AllowanceBasis"] | null;
+        };
+        /** @description Режим одного перехода. Размеры в мм, скорость в м/мин, частота в об/мин. Для фрезы укажите подачу на зуб и число зубьев, для резьбы шаг и число заходов, для метчика также обороты возврата. Для шлифования задайте минутную подачу стола. Остальным способам нужна подача на оборот. */
+        CutInput: {
+            diameter_mm: components["schemas"]["MachiningPositive"];
+            length_mm: components["schemas"]["MachiningPositive"];
+            approach_mm: components["schemas"]["MachiningDecimal"];
+            overrun_mm: components["schemas"]["MachiningDecimal"];
+            count: number;
+            speed_m_min: components["schemas"]["MachiningPositive"];
+            feed_mm_rev?: components["schemas"]["MachiningPositive"] | null;
+            feed_mm_tooth?: components["schemas"]["MachiningPositive"] | null;
+            teeth?: number | null;
+            pitch_mm?: components["schemas"]["MachiningPositive"] | null;
+            starts?: number | null;
+            return_rpm?: components["schemas"]["MachiningPositive"] | null;
+            selected_rpm?: components["schemas"]["MachiningPositive"] | null;
+            table_feed_mm_min?: components["schemas"]["MachiningPositive"] | null;
+            source: components["schemas"]["MachiningSource"];
+        };
+        /** @description Код перехода уникален в маршруте. Ресурсы проверяются по доступным станкам операции и закреплённым строкам склада. Для manual используйте время в минутах с основанием. Незавершённый переход можно сохранить для уточнения. */
+        TransitionInput: {
+            id: components["schemas"]["EngineeringKey"];
+            title: string;
+            setup: string;
+            surface_id?: components["schemas"]["EngineeringKey"] | null;
+            /** @enum {string} */
+            method: "turning" | "drilling" | "milling" | "tapping" | "thread_turning" | "boring" | "reaming" | "countersinking" | "grinding" | "manual";
+            machine_evidence_id?: components["schemas"]["Id"] | null;
+            tool_row_id?: components["schemas"]["Id"] | null;
+            allowance?: components["schemas"]["AllowanceInput"] | null;
+            mode?: components["schemas"]["CutInput"] | null;
+            manual_min?: components["schemas"]["MachiningPositive"] | null;
+            manual_source?: components["schemas"]["MachiningSource"] | null;
+        };
+        /** @description Идентификатор существующей операции, цех, участок, код и переходы по порядку. В черновике допускаются незаполненные реквизиты. */
+        RoutingOperationInput: {
+            id: components["schemas"]["Id"];
+            shop: string;
+            station: string;
+            code: string;
+            transitions: components["schemas"]["TransitionInput"][];
+        };
+        /** @description Передайте все операции текущей версии в исходном порядке. Всего до 240 переходов. Расчёт цепей ведётся от последнего перехода к заготовке. */
+        EngineeringInput: {
+            blank?: components["schemas"]["BlankInput"] | null;
+            surfaces: components["schemas"]["SurfaceInput"][];
+            operations: components["schemas"]["RoutingOperationInput"][];
+        };
+        /** @description Версия паспорта и ведомость служат для сверки с текущим состоянием маршрута. */
+        EngineeringRequest: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            inputs: components["schemas"]["EngineeringInput"];
+        };
+        /** @description Расчётные габариты в мм, объём в см³ и масса в кг. Недостающие величины возвращаются как null. */
+        BlankResult: {
+            dimensions: {
+                diameter_mm: string | null;
+                bore_mm: string | null;
+                length_mm: string | null;
+                width_mm: string | null;
+                height_mm: string | null;
+            };
+            volume_cm3: string | null;
+            mass_kg: string | null;
+            lines: components["schemas"]["MachiningLine"][];
+        };
+        /** @description Начальный и конечный размеры поверхности, суммарный припуск на сторону в мм. */
+        SurfaceResult: {
+            id: components["schemas"]["EngineeringKey"];
+            initial_mm: string;
+            final_mm: string;
+            total_per_side_mm: string;
+            lines: components["schemas"]["MachiningLine"][];
+        };
+        /** @description Номинальные размеры до и после перехода в мм, предельные припуски в мм на сторону. */
+        AllowanceResult: {
+            before_mm: string;
+            after_mm: string;
+            minimum_mm: string;
+            maximum_mm: string;
+            lines: components["schemas"]["MachiningLine"][];
+        };
+        /** @description Частота вращения, минутная подача, скорость резания и основное время перехода. */
+        CutResult: {
+            rpm: string;
+            feed_mm_min: string;
+            speed_m_min: string;
+            time_min: string;
+            lines: components["schemas"]["MachiningLine"][];
+        };
+        TransitionResult: {
+            id: components["schemas"]["EngineeringKey"];
+            allowance: components["schemas"]["AllowanceResult"] | null;
+            mode: components["schemas"]["CutResult"] | null;
+            time_min: string | null;
+            machine: components["schemas"]["MachineMatch"] | null;
+            tool: components["schemas"]["OperationTool"] | null;
+        };
+        /** @description Основное время в минутах складывается до округления. При отсутствии полного набора времён возвращается null. */
+        RoutingOperationResult: {
+            id: components["schemas"]["Id"];
+            basic_min: string | null;
+            transitions: components["schemas"]["TransitionResult"][];
+        };
+        /** @description Препятствие для завершения маршрута с указанием места для проверки. */
+        RouteIssue: {
+            message: string;
+            operation_id: components["schemas"]["Id"] | null;
+            transition_id: components["schemas"]["EngineeringKey"] | null;
+            surface_id: components["schemas"]["EngineeringKey"] | null;
+        };
+        /** @description Серверный результат расчёта заготовки, поверхностей и переходов. Полнота всей маршрутной карты дополнительно проверяется в route_check. */
+        EngineeringStudy: {
+            profile: string;
+            inputs: components["schemas"]["EngineeringInput"];
+            blank: components["schemas"]["BlankResult"] | null;
+            surfaces: components["schemas"]["SurfaceResult"][];
+            operations: components["schemas"]["RoutingOperationResult"][];
+            issues: components["schemas"]["RouteIssue"][];
+            complete: boolean;
+        };
+        /** @description Проверка полноты маршрута с учётом расчётов, назначений и норм времени. */
+        RouteCheck: {
+            complete: boolean;
+            issues: components["schemas"]["RouteIssue"][];
+        };
+        /** @description Фиксация учебной версии маршрутной карты без допуска к производству. */
+        RouteFinalization: {
+            version: number;
+            at: components["schemas"]["Utc"];
+            author: string;
+            designation: string;
+        };
+        /** @description Явное подтверждение полноты текущего маршрута. */
+        FinalizeRouteRequest: {
+            version: number;
+            designation: string;
+            /** @constant */
+            confirmed: true;
+        };
+        /** @description Вернуть завершённый маршрут на доработку с указанием причины. */
+        ReopenRouteRequest: {
+            version: number;
+            reason: components["schemas"]["MachiningSource"];
+        };
         /** @description Десятичная строка с точкой, до шести цифр в каждой части. */
         MachiningDecimal: string;
         /** @description Строго положительная величина. */
@@ -1766,13 +2088,17 @@ export interface components {
             calculation?: components["schemas"]["MachiningInput"] | null;
             /** @description При пропуске поля сохраняются ранее выбранные позиции той же операции и вида работ после повторной проверки. При смене вида работ прежние назначения снимаются. Пустой массив явно снимает назначения инструмента. */
             tools?: components["schemas"]["OperationToolPick"][];
-        } & (unknown & unknown & unknown & unknown & unknown & unknown & unknown);
+        } & (unknown & unknown & unknown & unknown & unknown & unknown & unknown & unknown);
         ProcessPlanEdit: {
             equipment_version_id: components["schemas"]["Id"] | null;
             /** @description Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки, назначения и расчёты. */
             operations: components["schemas"]["OperationEdit"][] | null;
         };
         SavedOperation: {
+            /** @description Суммарное основное время переходов в минутах. */
+            transition_time_min?: string | null;
+            /** @description Исходные данные для суммирования времени переходов без промежуточного округления. */
+            transition_basis?: components["schemas"]["RoutingOperationInput"] | null;
             timing?: components["schemas"]["OperationTiming"] | null;
             id: components["schemas"]["Id"];
             /** @description Номер по позиции с шагом 5, например 005. */
@@ -1788,6 +2114,8 @@ export interface components {
             calculation?: components["schemas"]["MachiningCalculation"] | null;
         };
         SavedProcessPlan: {
+            engineering?: components["schemas"]["EngineeringStudy"] | null;
+            finalization?: components["schemas"]["RouteFinalization"] | null;
             time_summary?: components["schemas"]["TimeSummary"] | null;
             equipment_version_id: components["schemas"]["Id"] | null;
             operations: components["schemas"]["SavedOperation"][];
@@ -1808,6 +2136,10 @@ export interface components {
             reason: string;
         };
         ProcessOperation: {
+            /** @description Суммарное основное время переходов в минутах. */
+            transition_time_min?: string | null;
+            /** @description Исходные данные для суммирования времени переходов без промежуточного округления. */
+            transition_basis?: components["schemas"]["RoutingOperationInput"] | null;
             timing?: components["schemas"]["OperationTiming"] | null;
             id: components["schemas"]["Id"];
             number: string;
@@ -1863,8 +2195,11 @@ export interface components {
                 evidence_ids: components["schemas"]["Id"][];
             }[];
         };
-        /** @description Предварительный маршрут с расчётами режимов и основного времени точения и сверления. Допуск в производство отсутствует. */
+        /** @description Учебный маршрут с переходами, расчётами, проверкой полноты и состоянием маршрутной карты. Допуск в производство отсутствует. */
         ProcessPlan: {
+            route_check: components["schemas"]["RouteCheck"];
+            engineering?: components["schemas"]["EngineeringStudy"] | null;
+            finalization?: components["schemas"]["RouteFinalization"] | null;
             time_summary?: components["schemas"]["TimeSummary"] | null;
             card_id: components["schemas"]["Id"];
             /** @description В маршруте применены сохранённые правки инженера. */
@@ -2325,7 +2660,7 @@ export interface components {
         /** @description Для событий системы actor_id равен null. Адреса оснований относятся к версии на момент решения. */
         HistoryEvent: {
             id: components["schemas"]["Id"];
-            /** @description События маршрута — plan_saved при сохранении и plan_reset при возврате к автоматическим операциям. */
+            /** @description События маршрута — plan_saved при сохранении, plan_reset при возврате к автоматическим операциям, route_finalized при завершении и route_reopened при возврате на доработку. */
             event_type: string;
             actor_id: components["schemas"]["Id"] | null;
             occurred_at: components["schemas"]["Utc"];
@@ -4382,6 +4717,286 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewEngineering: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 3,
+                 *       "equipment_version_id": null,
+                 *       "inputs": {
+                 *         "blank": {
+                 *           "shape": "round",
+                 *           "material": "Учебный материал",
+                 *           "density_kg_m3": "7800",
+                 *           "length_mm": "100",
+                 *           "source": "Учебный пример, условные размеры и плотность"
+                 *         },
+                 *         "surfaces": [
+                 *           {
+                 *             "id": "cylinder-1",
+                 *             "name": "Наружная поверхность",
+                 *             "kind": "outer",
+                 *             "axis": "diameter",
+                 *             "nominal_mm": "46",
+                 *             "lower_mm": "-0.02",
+                 *             "upper_mm": "0.02",
+                 *             "source": "Учебный пример, условный эскиз"
+                 *           }
+                 *         ],
+                 *         "operations": [
+                 *           {
+                 *             "id": "auto-turning",
+                 *             "shop": "01",
+                 *             "station": "02",
+                 *             "code": "01",
+                 *             "transitions": [
+                 *               {
+                 *                 "id": "turn-1",
+                 *                 "title": "Обточить поверхность",
+                 *                 "setup": "А",
+                 *                 "surface_id": "cylinder-1",
+                 *                 "method": "turning",
+                 *                 "allowance": {
+                 *                   "per_side_mm": "0.5",
+                 *                   "lower_mm": "-0.1",
+                 *                   "upper_mm": "0.1",
+                 *                   "source": "Учебный пример, условный припуск"
+                 *                 },
+                 *                 "mode": {
+                 *                   "diameter_mm": "47",
+                 *                   "length_mm": "60",
+                 *                   "approach_mm": "2",
+                 *                   "overrun_mm": "1",
+                 *                   "count": 1,
+                 *                   "speed_m_min": "90",
+                 *                   "feed_mm_rev": "0.2",
+                 *                   "source": "Учебный пример, условный режим"
+                 *                 }
+                 *               }
+                 *             ]
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["EngineeringRequest"];
+            };
+        };
+        responses: {
+            /** @description Расчёты и замечания по порядку переходов. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineeringStudy"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveEngineering: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства берётся из Member.etag. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EngineeringRequest"];
+            };
+        };
+        responses: {
+            /** @description Новая версия паспорта с исходными данными и результатами расчёта. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    ETag: components["headers"]["EntityTag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    finalizeRoute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства берётся из Member.etag. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 6,
+                 *       "designation": "МК-001",
+                 *       "confirmed": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["FinalizeRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description Паспорт с обозначением маршрутной карты, временем и автором завершения. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    ETag: components["headers"]["EntityTag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    reopenRoute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства берётся из Member.etag. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 7,
+                 *       "reason": "Исправить обозначение участка."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReopenRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description Паспорт с маршрутом, доступным для доработки. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    ETag: components["headers"]["EntityTag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    downloadRouteCard: {
+        parameters: {
+            query: {
+                /** @description Текущая версия паспорта, для которой пользователь открыл маршрут. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Учебная маршрутная карта. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    "Content-Disposition": components["headers"]["Disposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": components["schemas"]["BinaryFile"];
+                };
+            };
             401: components["responses"]["SessionRequired"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
