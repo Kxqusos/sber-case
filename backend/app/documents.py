@@ -26,7 +26,7 @@ def version(row):
         "document_id": row["id"],
         "kind": row["kind"],
         "revision": 1,
-        "media_type": "application/pdf",
+        "media_type": "image/vnd.djvu" if row["kind"] == "handbook" else "application/pdf",
         "searchable": row["searchable"],
         "created_at": utc(row["created_at"]),
         "updated_at": utc(row["updated_at"]),
@@ -212,7 +212,12 @@ def preview(project_id: str, id: str, db: Access):
 @router.get("/document-versions/{id}/content", operation_id="downloadDocumentVersion")
 def content(project_id: str, id: str, db: Access):
     row = get_source(db, project_id, id)
-    path = storage / f"{id}.pdf"
+    handbook = row["kind"] == "handbook"
+    path = storage / (id + (".djvu" if handbook else ".pdf"))
     if not path.is_file():
         raise OSError
-    return FileResponse(path, media_type="application/pdf", filename=row["filename"])
+    return FileResponse(
+        path,
+        media_type="image/vnd.djvu" if handbook else "application/pdf",
+        filename=row["filename"],
+    )

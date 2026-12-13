@@ -18,6 +18,7 @@
   .inventory td:first-child, .inventory td:last-child { width: 24%; font-size: 12px; }
   .sources-tabs button { padding-inline: 5px; font-size: 13px; }
 }
+.documents-title { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; justify-self: end; justify-content: flex-end; }
 .source-actions .link { font-size: 13px; }
 @media (min-width: 941px) {

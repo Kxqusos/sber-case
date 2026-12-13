@@ -58,6 +58,20 @@ def run(client: httpx.Client) -> None:
     profiles = body(client.get(f"{project}/rulesets"), "RulesetPage")["items"]
     check(profiles and profiles[0]["rules"], "Нет учебного профиля")
     body(client.get(f"{project}/search/status"), "SearchStatus")
+    methods = body(
+        client.post(
+            f"{project}/search",
+            json={"query": "припуск", "scope": "handbook", "answer": False},
+        ),
+        "SearchResult",
+    )
+    check(
+        all(
+            item["kind"] == "handbook" and item["address"]["type"] == "djvu"
+            for item in methods["items"]
+        ),
+        "В поиске по методикам появились фрагменты других источников",
+    )
 
     pdf = PdfWriter()
     pdf.add_blank_page(width=595, height=842)

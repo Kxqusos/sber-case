@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Path, Query, Response
 
-from app import drawing
+from app import djvu, drawing
 from app.db import storage
 from app.documents import get_source
 from app.evidence import get_evidence
@@ -22,6 +22,8 @@ slots = BoundedSemaphore(2)
 @router.get("/document-versions/{id}/layout", operation_id="getDrawingLayout")
 def layout(project_id: str, id: str, db: Access, page: Annotated[int, Query(ge=1)] = 1):
     source = get_source(db, project_id, id)
+    if source["kind"] != "drawing":
+        raise missing()
     if not source["pages"] or page > source["pages"]:
         raise missing()
     if page == 1 and source["drawing_layout"] is not None:
@@ -45,7 +47,10 @@ def _image(source, page: int, bbox: list[float], edge: int) -> Response:
     if not slots.acquire(timeout=4):
         raise Problem(503, "busy", "Предпросмотр занят. Повторите запрос.")
     try:
-        png = render_region(storage / f"{source['version_id']}.pdf", page, bbox, edge)
+        if source["kind"] == "handbook":
+            png = djvu.render_page(storage / f"{source['version_id']}.djvu", page, edge)
+        else:
+            png = render_region(storage / f"{source['version_id']}.pdf", page, bbox, edge)
     except InvalidDocument:
         raise Problem(422, "invalid_document", "Не удалось открыть выбранный лист.") from None
     finally:
@@ -70,7 +75,11 @@ def drawing_page(project_id: str, id: str, page: Annotated[int, Path(ge=1)], db:
 def evidence_image(project_id: str, id: str, db: Access):
     evidence = get_evidence(project_id, id, db)
     area = evidence["address"]
-    if area["type"] != "pdf":
+    if area["type"] not in ("pdf", "djvu"):
         raise missing()
     source = get_source(db, project_id, evidence["document_version_id"])
+    if (area["type"] == "djvu") != (source["kind"] == "handbook"):
+        raise missing()
+    if area["type"] == "djvu":
+        return _image(source, area["page"], [0, 0, 1, 1], 2300)
     return _image(source, area["page"], area["bbox"], 1200)

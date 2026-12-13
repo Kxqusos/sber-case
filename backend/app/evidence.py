@@ -1,4 +1,4 @@
-"""Immutable PDF regions, bound to the exact imported drawing."""
+"""Immutable PDF regions and currently published handbook passages."""
 
 from typing import Annotated, Literal
 
@@ -85,20 +85,29 @@ def get_linked(db, row, evidence_ids: list[str]):
     return [found[i] for i in evidence_ids]
 
 
+def _visible_evidence(project_id):
+    """Keep DjVu links in sync with the same successful import and index as search."""
+    from app import retrieval
+
+    query = f"""
+        SELECT src.* FROM evidence src WHERE src.project_id=:project
+        AND (src.address->>'type' <> 'djvu' OR EXISTS (
+            SELECT 1 {retrieval.FRAGMENTS}
+            WHERE {retrieval.ORIGINAL} AND d.kind='handbook' AND f.kind='handbook'
+                AND e.id=src.id AND d.version_id=src.document_version_id
+        ))
+    """
+    return query, {"project": project_id, "revision": retrieval.INDEX_VERSION}
+
+
 @router.get("/evidence/{id}", operation_id="getEvidence")
 def get_evidence(project_id: str, id: str, db: Access):
     if id.startswith("stock-"):
         from app.inventory import row_evidence
 
         return row_evidence(db, project_id, id)
-    row = (
-        db.execute(
-            text("SELECT * FROM evidence WHERE project_id=:project AND id=:id"),
-            {"project": project_id, "id": id},
-        )
-        .mappings()
-        .first()
-    )
+    query, params = _visible_evidence(project_id)
+    row = db.execute(text(query + " AND id=:id"), {**params, "id": id}).mappings().first()
     if not row:
         raise missing()
     return as_evidence(row)
@@ -116,8 +125,9 @@ def list_evidence(
     execution: str | None = None,
 ):
     get_source(db, project_id, id)
-    query = SOURCES
-    params = {"project": project_id, "version": id}
+    query, params = _visible_evidence(project_id)
+    query += " AND document_version_id=:version"
+    params["version"] = id
     if page is not None:
         query += " AND CAST(address->>'page' AS integer)=:page"
         params["page"] = page
@@ -132,6 +142,8 @@ def list_evidence(
 @router.post("/document-versions/{id}/evidence", operation_id="createEvidence", status_code=201)
 def create_evidence(project_id: str, id: str, db: Access, request: Request, data: EvidenceInput):
     source = get_source(db, project_id, id)
+    if source["kind"] != "drawing":
+        raise Problem(422, "invalid_evidence", "Выделять области можно только на чертеже.")
     if data.address.page > source["pages"]:
         raise Problem(422, "invalid_evidence", "Такого листа в документе нет.")
 

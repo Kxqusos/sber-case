@@ -8,6 +8,9 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-ins
 
 FROM python:3.13-slim
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN apt-get -o Acquire::Retries=2 update \
+    && apt-get install -y --no-install-recommends djvulibre-bin util-linux \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN useradd --system --uid 10001 --no-create-home service \
     && mkdir /app/storage && chown service /app/storage

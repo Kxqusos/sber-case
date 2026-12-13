@@ -187,7 +187,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Скачать исходный PDF или XLSX */
+        /** Скачать исходный PDF, XLSX или DjVu */
         get: operations["downloadDocumentVersion"];
         put?: never;
         post?: never;
@@ -209,7 +209,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Получить предпросмотр первой страницы импортированного PDF */
+        /** Получить предпросмотр первой страницы PDF или DjVu */
         get: operations["getDrawingPreview"];
         put?: never;
         post?: never;
@@ -233,7 +233,7 @@ export interface paths {
         };
         /**
          * Определить обозначение, таблицу исполнений и выноски на листе
-         * @description Разбор текстового слоя и геометрии PDF. При отсутствии таблицы возвращается пустой список. Выбор подтверждает пользователь.
+         * @description Разбор текстового слоя и геометрии чертежа PDF. При отсутствии таблицы возвращается пустой список. Разметка пособия DjVu недоступна.
          */
         get: operations["getDrawingLayout"];
         put?: never;
@@ -282,7 +282,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Открыть лист чертежа по номеру, начиная с 1 */
+        /** Открыть лист PDF или страницу DjVu по номеру в файле, начиная с 1 */
         get: operations["getDrawingPage"];
         put?: never;
         post?: never;
@@ -304,7 +304,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Открыть выделенный фрагмент PDF по идентификатору основания */
+        /** Открыть фрагмент PDF или страницу пособия по идентификатору основания */
         get: operations["getEvidenceImage"];
         put?: never;
         post?: never;
@@ -463,7 +463,7 @@ export interface paths {
         put?: never;
         /**
          * Найти до пяти фрагментов и при необходимости запросить ответ с основаниями
-         * @description Чтение без изменения данных. Текст вопроса передаётся в теле запроса. Для cookie обязателен разрешённый Origin.
+         * @description Чтение без изменения данных. Текст вопроса передаётся в теле запроса. Для cookie обязателен разрешённый Origin. Для поиска по методике из паспорта укажите card_id и scope=handbook без execution.
          */
         post: operations["searchDocuments"];
         delete?: never;
@@ -748,6 +748,7 @@ export interface paths {
         /**
          * Получить предварительный маршрут для сверки инженером
          * @description Использует текущую версию карточки, её чертёж и связанный снимок склада.
+         *     В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
          *     При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
          *     Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
          */
@@ -1132,7 +1133,7 @@ export interface components {
         /** @enum {string} */
         Basis: "drawing" | "standard" | "inventory" | "equipment" | "project";
         /** @enum {string} */
-        DocumentKind: "drawing" | "inventory" | "equipment";
+        DocumentKind: "drawing" | "inventory" | "equipment" | "handbook";
         /** @enum {string} */
         ReportMode: "draft" | "issued";
         /** @description Разрешённые действия для текущего пользователя. Сервер повторно проверяет полномочия при записи. */
@@ -1179,12 +1180,13 @@ export interface components {
         };
         /** Format: binary */
         BinaryFile: string;
-        /** @description drawing — PDF до 50 000 000 байт и 20 страниц. equipment — PDF до 50 000 000 байт и 100 страниц. inventory — XLSX до 25 000 000 байт и 100 000 строк. Фактический формат и размеры проверяет сервер. */
+        /** @description drawing — PDF до 50 000 000 байт и 20 страниц. equipment — PDF до 50 000 000 байт и 100 страниц. inventory — XLSX до 25 000 000 байт и 100 000 строк. Фактический формат и размеры проверяет сервер. Пособие DjVu импортирует администратор локальной командой. */
         Upload: {
-            kind: components["schemas"]["DocumentKind"];
+            /** @enum {string} */
+            kind: "drawing" | "inventory" | "equipment";
             file: components["schemas"]["BinaryFile"];
         };
-        /** @description Статус относится к импорту. Скачивать можно только прошедшие проверку версии. */
+        /** @description Статус относится к импорту. Скачивать можно только прошедшие проверку версии. Для handbook доступен DjVu до 50 000 000 байт и 500 страниц, импортированный локально. */
         DocumentVersion: {
             id: components["schemas"]["Id"];
             document_id: components["schemas"]["Id"];
@@ -1194,7 +1196,7 @@ export interface components {
             /** @description Версия допускается к индексации. Синтетические образцы исключены. */
             searchable?: boolean;
             /** @enum {string} */
-            media_type: "application/pdf" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            media_type: "application/pdf" | "image/vnd.djvu" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
             size_bytes: number;
             sha256: components["schemas"]["Sha256"];
             pages: number | null;
@@ -1256,6 +1258,15 @@ export interface components {
                 number
             ];
         };
+        /** @description Номер полной страницы DjVu в файле, считая с единицы. Печатный номер может отличаться. */
+        DjvuAddress: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "djvu";
+            page: number;
+        };
         /** @description Физический диапазон с включёнными концами. Номера строк с единицы. */
         SheetAddress: {
             /**
@@ -1278,10 +1289,10 @@ export interface components {
             section: string;
             paragraph: number;
         };
-        EvidenceAddress: components["schemas"]["PdfAddress"] | components["schemas"]["SheetAddress"] | components["schemas"]["TextAddress"];
-        /** @description Вручную выделенная область. Сервер проверяет адрес, тип и доступ к версии, затем получает выдержку из исходника. */
+        EvidenceAddress: components["schemas"]["PdfAddress"] | components["schemas"]["DjvuAddress"] | components["schemas"]["SheetAddress"] | components["schemas"]["TextAddress"];
+        /** @description Вручную выделенная область чертежа. Ссылки на страницы DjVu создаёт только индексатор. */
         EvidenceCreate: {
-            address: components["schemas"]["EvidenceAddress"];
+            address: components["schemas"]["PdfAddress"];
             execution?: components["schemas"]["Execution"];
             figure?: string;
         };
@@ -1475,6 +1486,21 @@ export interface components {
             equipment_version_id: components["schemas"]["Id"] | null;
             operations: components["schemas"]["SavedOperation"][];
         };
+        /** @description Ссылка на учебную методику. Применимость к конкретной операции проверяет технолог. */
+        MethodReference: {
+            evidence_id: components["schemas"]["Id"];
+            document_version_id: components["schemas"]["Id"];
+            /** @description Номер страницы в файле DjVu. */
+            page: number;
+            /** @description Номер параграфа из оглавления. */
+            section?: string | null;
+            /** @description Название раздела с номером. */
+            title: string;
+            /** @description Код темы для подбора методики. */
+            topic: string;
+            /** @description Зачем сопоставить раздел с операцией. */
+            reason: string;
+        };
         ProcessOperation: {
             id: components["schemas"]["Id"];
             number: string;
@@ -1492,6 +1518,8 @@ export interface components {
             needs: string[];
             machines: components["schemas"]["MachineMatch"][];
             tools: components["schemas"]["OperationTool"][];
+            /** @description Методические ссылки, отдельно от фрагментов чертежа. Пустой список, если оснований нет. */
+            references: components["schemas"]["MethodReference"][];
         };
         /** @description Размер партии в штуках задаётся отдельно от потребности в инструменте. null означает, что партия не задана. */
         BatchSize: number | null;
@@ -1573,6 +1601,13 @@ export interface components {
         };
         SearchRequest: {
             query: string;
+            /**
+             * @description По умолчанию project охватывает чертежи и ведомости. Для методики выберите handbook. Явная версия DjVu ограничивает поиск пособием. Для PDF область handbook недопустима.
+             * @enum {string}
+             */
+            scope?: "project" | "handbook";
+            /** @description Номер параграфа внутри одной версии пособия. */
+            handbook_section?: string;
             /** @default text */
             mode: components["schemas"]["SearchMode"];
             card_id?: components["schemas"]["Id"];
@@ -1586,7 +1621,7 @@ export interface components {
             document_version_id: components["schemas"]["Id"];
             filename: components["schemas"]["Name"];
             text: string;
-            address: components["schemas"]["PdfAddress"];
+            address: components["schemas"]["PdfAddress"] | components["schemas"]["DjvuAddress"];
             execution: string | null;
             figure: string | null;
             score: number;
@@ -2281,7 +2316,7 @@ export interface components {
         Author: components["schemas"]["Id"];
         /** @description Назначенный проверяющий. */
         Assignee: components["schemas"]["Id"];
-        /** @description Номер страницы PDF. */
+        /** @description Номер страницы в исходном PDF или DjVu, начиная с 1. */
         Page: number;
         /** @description Имя листа XLSX. */
         Sheet: string;
@@ -2724,6 +2759,7 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": components["schemas"]["BinaryFile"];
+                    "image/vnd.djvu": components["schemas"]["BinaryFile"];
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": components["schemas"]["BinaryFile"];
                 };
             };
@@ -2748,7 +2784,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Первая страница чертежа и число листов в документе. */
+            /** @description Первая страница и число листов в документе. */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["PrivateCache"];
@@ -2769,7 +2805,7 @@ export interface operations {
     getDrawingLayout: {
         parameters: {
             query?: {
-                /** @description Номер страницы PDF. */
+                /** @description Номер страницы в исходном PDF или DjVu, начиная с 1. */
                 page?: components["parameters"]["Page"];
             };
             header?: never;
@@ -2847,11 +2883,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Изображение и метаданные исходного PDF. */
+            /** @description Полное изображение страницы в формате PNG и метаданные исходного документа. */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["PrivateCache"];
-                    /** @description Имя исходного PDF в UTF-8 с процентным кодированием. */
+                    /** @description Имя исходного файла в UTF-8 с процентным кодированием. */
                     "X-Filename": string;
                     "X-Page-Count": number;
                     [name: string]: unknown;
@@ -2882,11 +2918,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Изображение и метаданные исходного PDF. */
+            /** @description Изображение PNG с областью PDF или всей страницей DjVu и метаданные документа. */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["PrivateCache"];
-                    /** @description Имя исходного PDF в UTF-8 с процентным кодированием. */
+                    /** @description Имя исходного файла в UTF-8 с процентным кодированием. */
                     "X-Filename": string;
                     "X-Page-Count": number;
                     [name: string]: unknown;
@@ -2906,7 +2942,7 @@ export interface operations {
     listEvidence: {
         parameters: {
             query?: {
-                /** @description Номер страницы PDF. */
+                /** @description Номер страницы в исходном PDF или DjVu, начиная с 1. */
                 page?: components["parameters"]["Page"];
                 /** @description Имя листа XLSX. */
                 sheet?: components["parameters"]["Sheet"];

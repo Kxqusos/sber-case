@@ -28,6 +28,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const [tab, setTab] = useState<Tab>(initial.card.stage === "draft" ? "review" : "plan");
   const sections = useRef<HTMLElement>(null);
   const [focus, setFocus] = useState<string>();
+  const [bookQuery, setBookQuery] = useState<{ query: string; ref?: Schema["MethodReference"] }>();
   const [edit, setEdit] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -96,6 +97,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
 
   function open(next: Tab, editing = false) {
     setTab(next);
+    setBookQuery(undefined);
     setFocus(undefined);
     setEdit(editing);
     setSelection(undefined);
@@ -233,6 +235,11 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
       </section> :
         <ProcessPlan key={tab + ":" + card.id + ":" + card.version} card={card} reload={reload} save={savePlan}
+          handbook={(query, ref) => {
+            open("search");
+            setBookQuery({ query, ref });
+            sections.current?.scrollIntoView({ block: "start" });
+          }}
           tapPanel={tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
             onBack={() => { open("review"); setFocus("thread"); }} onReport={() => open("report")} />}
           review={(field) => { open("review"); setFocus(field); }} tools={() => open("tools")} />)}
@@ -240,7 +247,8 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}
       {tab === "rules" && <CardRules card={card} busy={busy}
         run={(body) => submit({ path: "checks", body })} />}
-      {tab === "search" && <DocumentSearch key={card.input_version} card={card} />}
+      {tab === "search" && <DocumentSearch key={card.input_version + "/" + (bookQuery?.query ?? "")} card={card}
+        initialScope={bookQuery ? "handbook" : "project"} initialQuery={bookQuery?.query} reference={bookQuery?.ref} />}
       {tab === "history" && <ReviewHistory card={card} />}
       {tab === "details" && renderDetails(current, reload, edit && !busy, rerun)}
     </div>

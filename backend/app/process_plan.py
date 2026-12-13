@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from app import (
     corpus,
+    handbook,
     inventory,
     machines,
     operation_tools,
@@ -348,6 +349,7 @@ def process_plan(
         return plan
     if any(op["kind"] == "threading" for op in plan["operations"]):
         _stock(db, card, options.fields.get("thread"), plan)
+    handbook.attach_references(db, project_id, plan["operations"])
     return plan
 
 

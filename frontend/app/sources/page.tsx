@@ -23,11 +23,15 @@ const tabs = [
 ] as const;
 type SourceTab = typeof tabs[number][0];
 type FileVersion = Schema["DocumentVersion"];
+const documentKinds: Record<FileVersion["kind"], string> = {
+  drawing: "Чертёж", equipment: "Оборудование", inventory: "Склад", handbook: "Методическое пособие",
+};
 
 export default function Sources() {
   const { project } = useWorkspace();
   const [tab, setTab] = useState<SourceTab>("documents");
   const [document, setDocument] = useState<FileVersion>();
+  const [handbook, setHandbook] = useState(false);
   const back = () => setTab("documents");
   if (tab === "rules") return (
     <>
@@ -45,17 +49,22 @@ export default function Sources() {
       <nav className="sources-tabs" aria-label="Виды источников">
         {tabs.map(([id, label]) => (
           <button key={id} aria-current={tab === id ? "page" : undefined}
-            onClick={() => { setTab(id); setDocument(undefined); }}>{label}</button>
+            onClick={() => { setTab(id); setDocument(undefined); setHandbook(false); }}>{label}</button>
         ))}
       </nav>
-      {tab === "documents" && <Documents search={(file) => { setDocument(file); setTab("search"); }} />}
+      {tab === "documents" && <Documents search={(file) => {
+        setDocument(file);
+        setHandbook(!file || file.kind === "handbook");
+        setTab("search");
+      }} />}
       {tab === "stock" && <Inventory />}
-      {tab === "search" && <DocumentSearch key={document?.id} document={document} />}
+      {tab === "search" && <DocumentSearch key={document?.id ?? String(handbook)} document={document}
+        initialScope={handbook ? "handbook" : "project"} />}
     </>
   );
 }
 
-function Documents({ search }: { search: (file: FileVersion) => void }) {
+function Documents({ search }: { search: (file?: FileVersion) => void }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const load = useCallback(() => listDocuments(cursors.at(-1)), [cursors]);
   const { value, error, retry } = useRequest(load);
@@ -64,21 +73,24 @@ function Documents({ search }: { search: (file: FileVersion) => void }) {
     <section className="panel">
       <div className="documents-title">
         <h2>Документы проекта</h2>
-        <button type="button" className="link" onClick={retry}>Обновить</button>
+        <div className="source-actions">
+          <button type="button" className="link" onClick={() => search()}><Icon name="book-open" />Найти в пособии</button>
+          <button type="button" className="link" onClick={retry}>Обновить</button>
+        </div>
       </div>
       {error ? <Failure error={error} retry={retry} /> : !value ? (
         <p className="notice" role="status">Загружаем документы…</p>
       ) : !value.items.length ? (
-        <p className="notice">Документов пока нет. Загрузите PDF при создании проверки.</p>
+        <p className="notice">Документов пока нет. Загрузите PDF при создании паспорта детали.</p>
       ) : (
         <>
           {value.items.map(({ id, latest_version: file }) => (
             <div className="document" key={id}>
               <span className="name">
-                <Tile />
+                {file.kind === "handbook" ? <span className="tile"><Icon name="book-open" /></span> : <Tile />}
                 <span>
                   <strong>{file.filename}</strong>
-                  <small>{file.kind === "equipment" ? "Оборудование" : file.kind === "drawing" ? "Чертёж" : "Склад"}　·　{fileInfo(file.size_bytes, file.pages)}</small>
+                  <small>{documentKinds[file.kind]}　·　{fileInfo(file.size_bytes, file.pages)}</small>
                 </span>
               </span>
               <span className={`badge ${file.status}`}>{statusNames[file.status]}</span>
@@ -87,11 +99,11 @@ function Documents({ search }: { search: (file: FileVersion) => void }) {
                 {file.kind === "equipment" && file.searchable !== false && (
                   <Link href={"/sources/equipment/" + encodeURIComponent(file.id)} className="link">Сверить строки</Link>
                 )}
-                {file.media_type === "application/pdf" && file.searchable !== false && (
+                {(file.media_type === "application/pdf" || file.kind === "handbook") && file.searchable !== false && (
                   <button className="link" onClick={() => search(file)}>Найти в документе</button>
                 )}
                 <a className="link" target="_blank" rel="noopener noreferrer" href={contentUrl(file.id)}>
-                  {file.media_type === "application/pdf" ? "Скачать PDF" : "Скачать XLSX"}
+                  {file.kind === "handbook" ? "Скачать DjVu" : file.media_type === "application/pdf" ? "Скачать PDF" : "Скачать XLSX"}
                 </a>
               </span>}
             </div>

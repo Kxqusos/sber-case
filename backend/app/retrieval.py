@@ -1,4 +1,4 @@
-"""Private PDF index, exact pgvector retrieval and reciprocal-rank fusion."""
+"""Private PDF and DjVu indexes, exact pgvector retrieval and reciprocal-rank fusion."""
 
 import argparse
 import hashlib
@@ -10,6 +10,7 @@ from collections import defaultdict
 
 from sqlalchemy import text
 
+from app import handbook
 from app.cards import get_row
 from app.db import demo_mode, engine, storage
 from app.documents import get_source
@@ -26,11 +27,12 @@ MAX_CHUNKS = 2000
 
 # Only successful original imports. Synthetic cards, generated reports and
 # operator comments cannot become retrieval sources.
-DOCUMENTS = """
+DOCUMENTS = f"""
     FROM documents d JOIN jobs j
       ON j.project_id=d.project_id AND j.version_id=d.version_id AND j.status='succeeded'
     LEFT JOIN search_documents s ON s.project_id=d.project_id
-      AND s.document_version_id=d.version_id AND s.revision=:revision
+      AND s.document_version_id=d.version_id AND s.revision=CASE WHEN d.kind='handbook'
+          THEN '{handbook.INDEX_VERSION}' ELSE :revision END
 """
 ORIGINAL = """
     d.project_id=:project AND NOT EXISTS (
@@ -100,10 +102,13 @@ def status(db, project_id: str) -> dict:
         .mappings()
         .one()
     )
+    has_book = db.scalar(
+        text(f"SELECT EXISTS(SELECT 1 {DOCUMENTS} WHERE {ORIGINAL} AND d.kind='handbook')"), params
+    )
     return {
         **docs,
         **counts,
-        "index_version": INDEX_VERSION,
+        "index_version": INDEX_VERSION + (f" · {handbook.INDEX_VERSION}" if has_book else ""),
         "model_version": embeddings.PROFILE,
         "extension": bool(_extension(db)),
         "model_configured": embeddings.available(),
@@ -130,14 +135,26 @@ def _literal(vector) -> str:
     return json.dumps([v / norm for v in vector], separators=(",", ":"), allow_nan=False)
 
 
-def _scope(db, project_id, card_id, document_version_id, execution):
+def _scope(db, project_id, card_id, document_version_id, execution, scope="project"):
     """The card's execution and source revision are authoritative, even on free-form queries."""
     filters = [ORIGINAL]
     params = _params(project_id)
     if document_version_id:
-        get_source(db, project_id, document_version_id)
+        source = get_source(db, project_id, document_version_id)
+        if source["kind"] == "handbook":
+            scope = "handbook"
+        elif scope == "handbook":
+            raise Problem(422, "invalid_field", "Выберите методическое пособие.")
         filters.append("d.version_id=:version")
         params["version"] = document_version_id
+    if scope == "handbook":
+        if card_id:
+            get_row(db, project_id, card_id)
+        if execution:
+            raise Problem(422, "invalid_execution", "Для методики исполнение не применяется.")
+        filters.append("d.kind='handbook' AND f.kind='handbook'")
+        return " AND ".join(filters), {**params, "revision": handbook.INDEX_VERSION}
+    filters.append("d.kind <> 'handbook'")
     if card_id:
         card = get_row(db, project_id, card_id)
         if document_version_id and document_version_id != card["drawing_version_id"]:
@@ -221,6 +238,7 @@ def _lexical(db, where, params, query):
         "codes": codes,
         "natural_query": natural,
         "hints": [key for key, pattern in _HINTS.items() if re.search(pattern, natural)],
+        "topics": handbook.topics(query),
         "lexical": " OR ".join(dict.fromkeys(tokens)),
         "pool": NEIGHBOURS,
     }
@@ -239,15 +257,18 @@ def _lexical(db, where, params, query):
                   (execution=ANY(CAST(:codes AS text[])) AND kind='variant') AS variant,
                   (length(metadata->>'model')>1 AND
                      strpos(:natural_query,lower(metadata->>'model')) > 0) AS machine,
-                  coalesce(metadata->>'field',kind)=ANY(CAST(:hints AS text[])) AS hint
+                  coalesce(metadata->>'field',kind)=ANY(CAST(:hints AS text[])) AS hint,
+                  (kind='handbook' AND metadata->>'topic'=ANY(CAST(:topics AS text[]))) AS topic,
+                  metadata->>'anchor'='true' AS opening
            FROM eligible CROSS JOIN question
         )
         SELECT evidence_id, relevance
            + CASE WHEN named THEN 0.6 ELSE 0 END
            + CASE WHEN variant THEN 0.6 ELSE 0 END
            + CASE WHEN hint THEN 0.3 ELSE 0 END
-           + CASE WHEN machine THEN 1 ELSE 0 END AS score
-        FROM scored WHERE matched OR machine OR (named AND (hint OR variant))
+           + CASE WHEN machine THEN 1 ELSE 0 END
+           + CASE WHEN topic AND opening THEN 1 WHEN topic THEN 0.25 ELSE 0 END AS score
+        FROM scored WHERE matched OR machine OR (named AND (hint OR variant)) OR (topic AND opening)
         ORDER BY score DESC, evidence_id LIMIT :pool
     """),
             params,
@@ -320,9 +341,17 @@ def search(
     card_id=None,
     document_version_id=None,
     execution=None,
+    scope="project",
+    handbook_section=None,
 ) -> dict:
-    where, params = _scope(db, project_id, card_id, document_version_id, execution)
-    if mode != "vector":
+    where, params = _scope(db, project_id, card_id, document_version_id, execution, scope)
+    book = params["revision"] == handbook.INDEX_VERSION
+    if handbook_section is not None:
+        if not book or not document_version_id or scope != "handbook":
+            raise Problem(422, "invalid_field", "Выберите версию пособия и его раздел.")
+        where += " AND f.metadata->>'section'=:book_section"
+        params["book_section"] = handbook_section
+    if mode != "vector" and not book:
         where, params = _focus(db, where, params, query)
     used = mode
     warning = None
@@ -331,7 +360,7 @@ def search(
         dense, warning = _dense(db, where, params, query)
         if warning:
             used = "text"
-            if mode == "vector":
+            if mode == "vector" and not book:
                 where, params = _focus(db, where, params, query)
     lexical = _lexical(db, where, params, query) if used != "vector" else []
     ranked = (
@@ -359,7 +388,7 @@ def search(
         "mode": mode,
         "used_mode": used,
         "warning": warning,
-        "index_version": INDEX_VERSION,
+        "index_version": params["revision"],
         "items": items,
         "answer": None,
     }
@@ -374,11 +403,11 @@ def _claim(db, params, *, vectors):
             text("""
              SELECT EXISTS(SELECT 1 FROM search_vectors v JOIN search_fragments f
                ON f.project_id=v.project_id AND f.evidence_id=v.evidence_id
-             WHERE v.project_id=:project AND v.profile=:profile AND f.revision=:revision
+             WHERE v.project_id=:project AND v.profile=:profile AND f.revision IN (:revision,:book_revision)
                AND v.state='failed' AND v.lease_until>now()
                AND v.updated_at>now() - interval '30 seconds')
         """),
-            params,
+            {**params, "book_revision": handbook.INDEX_VERSION},
         ):
             return None
         table, keys, source, after, scope = (
@@ -416,6 +445,8 @@ def _claim(db, params, *, vectors):
     if not job:
         return None
     data = {**params, **job}
+    if data["document_kind"] == "handbook":
+        data["revision"] = handbook.INDEX_VERSION
     claim = (
         db.execute(
             text(f"""
@@ -438,19 +469,39 @@ def _claim(db, params, *, vectors):
 def _parse(job: dict) -> list[dict]:
     from app import corpus
 
-    path = storage / (job["version_id"] + ".pdf")
+    book = job["document_kind"] == "handbook"
+    path = storage / (job["version_id"] + (".djvu" if book else ".pdf"))
     with path.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != job["sha256"]:
             raise ValueError("Changed source")
     rows = []
-    for order, part in enumerate(corpus.chunks(path, job["pages"], kind=job["document_kind"])):
-        address = EvidenceInput.model_validate(
-            {k: part[k] for k in ("address", "figure", "execution") if part.get(k) is not None}
-        )
+    parts = (
+        handbook.chunks(path, job["pages"])
+        if book
+        else corpus.chunks(path, job["pages"], kind=job["document_kind"])
+    )
+    for order, part in enumerate(parts):
+        if book:
+            addr = part["address"]
+            if (
+                part["kind"] != "handbook"
+                or set(addr) != {"page", "type"}
+                or addr["type"] != "djvu"
+                or type(addr["page"]) is not int
+                or addr["page"] < 1
+            ):
+                raise ValueError("Invalid handbook page")
+            figure = execution = None
+        else:
+            region = EvidenceInput.model_validate(
+                {k: part[k] for k in ("address", "figure", "execution") if part.get(k) is not None}
+            )
+            addr = region.address.model_dump()
+            figure, execution = region.figure, region.execution
         body, meta = part["text"].strip(), part.get("metadata") or {}
         if (
             order >= MAX_CHUNKS
-            or address.address.page > job["pages"]
+            or addr["page"] > job["pages"]
             or not body
             or len(body) > 4000
             or "\0" in body
@@ -471,14 +522,16 @@ def _parse(job: dict) -> list[dict]:
                 "eid": "src-" + digest,
                 "kind": part["kind"],
                 "body": body,
-                "address": address.address.model_dump_json(),
-                "execution": address.execution,
-                "figure": address.figure,
+                "address": json.dumps(addr),
+                "execution": execution,
+                "figure": figure,
                 "metadata": json.dumps(meta),
                 "words": " ".join(_tokens(body)),
-                "heading": " ".join(_tokens(meta.get("designation", ""))),
+                "heading": " ".join(_tokens(meta.get("title" if book else "designation", ""))),
             }
         )
+    if book and not rows:
+        raise ValueError("Empty handbook")
     return rows
 
 
@@ -491,7 +544,10 @@ def _encode(job):
         image = render_region(
             storage / (job["version_id"] + ".pdf"), rect["page"], rect["bbox"], 640
         )
-    return _literal(embeddings.embed(job["raw_text"], image=image))
+    body = job["raw_text"]
+    if job["document_kind"] == "handbook" and job["metadata"].get("title"):
+        body = job["metadata"]["title"] + "\n" + body
+    return _literal(embeddings.embed(body, image=image))
 
 
 def _publish(db, job, *, vectors, schema, result):
@@ -539,7 +595,7 @@ def _publish(db, job, *, vectors, schema, result):
 
 
 def run_once(*, text_only: bool = False, document_version_id: str | None = None) -> bool:
-    """Finish at most one PDF or one vector. Review and import jobs take priority."""
+    """Finish at most one document or vector. Review and import jobs take priority."""
     from app import embeddings
 
     if not demo_mode:
@@ -569,7 +625,7 @@ def run_once(*, text_only: bool = False, document_version_id: str | None = None)
 
 def _retry(db, params, *, document_version=None, text_only=False):
     for table, scope in (
-        ("search_documents", "revision=:revision"),
+        ("search_documents", "revision IN (:revision,:book_revision)"),
         ("search_vectors", "profile=:profile"),
     ):
         if text_only and table == "search_vectors":
@@ -580,18 +636,20 @@ def _retry(db, params, *, document_version=None, text_only=False):
             else:
                 scope += """ AND evidence_id IN (
                     SELECT evidence_id FROM search_fragments WHERE project_id=:project
-                    AND document_version_id=:target_version AND revision=:revision)"""
+                    AND document_version_id=:target_version AND revision IN (:revision,:book_revision))"""
         db.execute(
             text(f"""
             UPDATE {table} SET state='running',lease_until=now(),attempt=0
             WHERE project_id=:project AND {scope} AND state='failed'
         """),
-            {**params, "target_version": document_version},
+            {**params, "target_version": document_version, "book_revision": handbook.INDEX_VERSION},
         )
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Индекс исходных PDF учебного проекта")
+    parser = argparse.ArgumentParser(
+        description="Индекс исходных PDF и пособий DjVu учебного проекта"
+    )
     parser.add_argument("--limit", type=int)
     parser.add_argument("--document-version")
     parser.add_argument("--retry", action="store_true")

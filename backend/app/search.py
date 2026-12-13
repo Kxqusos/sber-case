@@ -21,6 +21,10 @@ class SearchRequest(BaseModel):
         ),
     ]
     mode: Literal["text", "vector", "hybrid"] = "text"
+    scope: Literal["project", "handbook"] = "project"
+    handbook_section: (
+        Annotated[str, StringConstraints(pattern=r"^[0-9]{1,4}\.[0-9]{1,4}$")] | None
+    ) = None
     card_id: Identifier | None = None
     document_version_id: Identifier | None = None
     execution: Identifier | None = None

@@ -106,3 +106,10 @@
 .plan-metadata summary { font-size: 13px; color: var(--primary); }
 .plan-metadata small { display: block; margin-top: 6px; }
 .plan-basis .link { display: inline-flex; }
+.method-links { padding: 16px; border-radius: 10px; background: var(--subtle); }
+.method-links h3 { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
+.method-topic { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.method-topic strong { font-size: 14px; }
+.method-topic p, .plan-method p { margin: 4px 0 0; font-size: 13px; line-height: 19px; color: var(--text); }
+.method-topic .history-links { margin-top: 10px; }
+.plan-method .history-links { margin: 0; }

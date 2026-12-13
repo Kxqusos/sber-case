@@ -20,6 +20,7 @@ type Show = (id: string) => void;
 type Edit = (id: string, machine?: Machine, tools?: boolean) => void;
 type Props = {
   card: Card; reload: () => void; review: (field?: string) => void; tools: () => void;
+  handbook: (question: string, reference?: Schema["MethodReference"]) => void;
   save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
   tapPanel?: ReactNode;
 };
@@ -104,7 +105,19 @@ function sourceName(card: Card, id: string, index: number) {
   return fieldName(field.field) + (refs.length > 1 ? " · " + (refs.indexOf(id) + 1) : "");
 }
 
-function Step({ item, card, show, suggestion, edit }: {
+const questions: Record<string, string> = {
+  blank: "От чего зависит выбор заготовки?",
+  route: "Как сравнивают варианты технологического маршрута?",
+  machines: "Что нужно определить перед выбором станка?",
+  allowance: "Какие данные нужны для расчёта припусков?",
+  cutting: "Как определяют режимы резания?",
+  timing: "Из чего складывается техническая норма времени?",
+  records: "Как оформляют технологическую документацию?",
+  tooling: "Какие исходные данные нужны для проектирования инструментальной наладки?",
+};
+
+function Step({ item, card, show, suggestion, edit, handbook }: {
+  handbook: Props["handbook"];
   item: Operation; card: Card; show: Show; suggestion?: Proposal["steps"][number]; edit?: Edit;
 }) {
   const conflict = item.machines.some((m) => m.status === "conflict");
@@ -160,6 +173,24 @@ function Step({ item, card, show, suggestion, edit }: {
           <strong>Перед выбором технологии</strong>
           <ul>{item.needs.map((text) => <li key={text}>{text}</li>)}</ul>
         </div>}
+        {!!item.references.length && <section className="method-links">
+          <h3><Icon name="book-open" />Методика операции</h3>
+          <small>Учебное пособие · Перед применением сверьте рекомендации с условиями предприятия.</small>
+          {item.references.map((ref) => (
+            <div className="method-topic" key={ref.evidence_id}>
+              <strong>{ref.title}</strong>
+              <p>{ref.reason}</p>
+              <div className="history-links">
+                <button className="link" type="button" onClick={() => show(ref.evidence_id)}>
+                  <Icon name="crosshair1" />Скан · Страница {ref.page}
+                </button>
+                <button className="link" type="button" onClick={() => handbook(questions[ref.topic] ?? ref.title, ref)}>
+                  <Icon name="search" />Спросить по разделу
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>}
         {!!item.machines.length && <Equipment item={item} show={show} edit={edit} />}
       </div>
     </details>
@@ -234,6 +265,11 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
             <a key={id} href={projectPath + "/evidence/" + encodeURIComponent(id) + "/image"}>{sourceName(card, id, i)}</a>
           ))}</p>}
           {!!step.needs.length && <p>{step.needs.join(" ")}</p>}
+          {!!step.references.length && <p>Пособие · {step.references.map((ref) => (
+            <a key={ref.evidence_id} href={projectPath + "/evidence/" + encodeURIComponent(ref.evidence_id) + "/image"}>
+              {ref.section ? "§ " + ref.section : ref.title} · с. {ref.page}
+            </a>
+          ))}</p>}
         </section>
       ))}
       {(!!withEquipment.length || !!tools.length || !!grouped.length || selected) && <div className="plan-appendix">
@@ -291,7 +327,7 @@ function PrintEquipment({ item }: { item: Operation }) {
   </>;
 }
 
-export function ProcessPlan({ card, reload, review, tools, save, tapPanel }: Props) {
+export function ProcessPlan({ card, reload, review, tools, save, tapPanel, handbook }: Props) {
   const [version, select] = useState("");
   const load = useCallback((signal: AbortSignal) => json<Plan>(projectPath + "/cards/" + encodeURIComponent(card.id) +
     "/process-plan" + (version ? "?equipment_version_id=" + encodeURIComponent(version) : ""), { signal }), [card.id, version]);
@@ -305,10 +341,10 @@ export function ProcessPlan({ card, reload, review, tools, save, tapPanel }: Pro
       <button className="link" onClick={reload}>Обновить паспорт</button>
     </section>;
   }
-  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} tapPanel={tapPanel} />;
+  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} tapPanel={tapPanel} handbook={handbook} />;
 }
 
-function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tapPanel }: Props & {
+function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tapPanel, handbook }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const [source, show] = useState<string>();
@@ -390,7 +426,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
         {plan.length_basis === "proposed" && <p className="plan-basis">
           Для предварительного отбора использована длина из PDF. <button className="link" onClick={() => review("length")}>Сверить размер</button>
         </p>}
-        {plan.operations.map((item) => <Step key={item.id} item={item} card={card} show={show} edit={edit}
+        {plan.operations.map((item) => <Step key={item.id} item={item} card={card} show={show} edit={edit} handbook={handbook}
           suggestion={proposal?.steps.find((s) => s.number === item.number)} />)}
         {!plan.operations.length && <div className="notice">
           <strong>Пока недостаточно данных для маршрута</strong>
@@ -453,6 +489,17 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
             <button className="button" disabled={!plan.operations.length || generating} onClick={() => window.print()}>Печать черновика</button>
           </div>
         </section>
+        {plan.operations.some((step) => step.references.length > 0) &&
+          <section className="panel plan-method">
+            <h2>Подготовка расчётов</h2>
+            <p>В каждой операции есть ссылки на страницы пособия. Выберите тему, чтобы задать вопрос по методике.</p>
+            <div className="history-links">
+              <button className="link" onClick={() => handbook(questions.allowance)}>Припуски</button>
+              <button className="link" onClick={() => handbook(questions.cutting)}>Режимы резания</button>
+              <button className="link" onClick={() => handbook(questions.timing)}>Норма времени</button>
+            </div>
+            <small>Для расчёта по заказу нужны проверенные условия операции и нормы предприятия.</small>
+          </section>}
         {plan.operations.some((step) => step.tools.length > 0) && <PlanToolsSummary plan={plan} show={show} />}
         {card.stage === "review" && (plan.operations.some((step) => step.kind === "threading") ||
           !!plan.tool_matches.length || plan.selected_tool) && <Stock plan={plan} show={show} tools={tools} />}

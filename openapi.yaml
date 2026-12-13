@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.8.0
+  version: 1.9.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -425,7 +425,7 @@ paths:
     get:
       tags:
         - Documents
-      summary: Скачать исходный PDF или XLSX
+      summary: Скачать исходный PDF, XLSX или DjVu
       operationId: downloadDocumentVersion
       responses:
         '200':
@@ -437,6 +437,9 @@ paths:
               $ref: '#/components/headers/Disposition'
           content:
             application/pdf:
+              schema:
+                $ref: '#/components/schemas/BinaryFile'
+            image/vnd.djvu:
               schema:
                 $ref: '#/components/schemas/BinaryFile'
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
@@ -460,11 +463,11 @@ paths:
     get:
       tags:
         - Documents
-      summary: Получить предпросмотр первой страницы импортированного PDF
+      summary: Получить предпросмотр первой страницы PDF или DjVu
       operationId: getDrawingPreview
       responses:
         '200':
-          description: Первая страница чертежа и число листов в документе.
+          description: Первая страница и число листов в документе.
           headers:
             Cache-Control:
               $ref: '#/components/headers/PrivateCache'
@@ -496,7 +499,7 @@ paths:
       tags:
         - Documents
       summary: Определить обозначение, таблицу исполнений и выноски на листе
-      description: Разбор текстового слоя и геометрии PDF. При отсутствии таблицы возвращается пустой список. Выбор подтверждает пользователь.
+      description: Разбор текстового слоя и геометрии чертежа PDF. При отсутствии таблицы возвращается пустой список. Разметка пособия DjVu недоступна.
       operationId: getDrawingLayout
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -567,16 +570,16 @@ paths:
     get:
       tags:
         - Documents
-      summary: Открыть лист чертежа по номеру, начиная с 1
+      summary: Открыть лист PDF или страницу DjVu по номеру в файле, начиная с 1
       operationId: getDrawingPage
       responses:
         '200':
-          description: Изображение и метаданные исходного PDF.
+          description: Полное изображение страницы в формате PNG и метаданные исходного документа.
           headers:
             Cache-Control:
               $ref: '#/components/headers/PrivateCache'
             X-Filename:
-              description: Имя исходного PDF в UTF-8 с процентным кодированием.
+              description: Имя исходного файла в UTF-8 с процентным кодированием.
               required: true
               schema:
                 type: string
@@ -609,16 +612,16 @@ paths:
     get:
       tags:
         - Evidence
-      summary: Открыть выделенный фрагмент PDF по идентификатору основания
+      summary: Открыть фрагмент PDF или страницу пособия по идентификатору основания
       operationId: getEvidenceImage
       responses:
         '200':
-          description: Изображение и метаданные исходного PDF.
+          description: Изображение PNG с областью PDF или всей страницей DjVu и метаданные документа.
           headers:
             Cache-Control:
               $ref: '#/components/headers/PrivateCache'
             X-Filename:
-              description: Имя исходного PDF в UTF-8 с процентным кодированием.
+              description: Имя исходного файла в UTF-8 с процентным кодированием.
               required: true
               schema:
                 type: string
@@ -893,12 +896,25 @@ paths:
       operationId: searchDocuments
       summary: Найти до пяти фрагментов и при необходимости запросить ответ с основаниями
       description: Чтение без изменения данных. Текст вопроса передаётся в теле запроса. Для cookie обязателен разрешённый Origin.
+        Для поиска по методике из паспорта укажите card_id и scope=handbook без execution.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SearchRequest'
+            examples:
+              drawing:
+                summary: Поиск по исходным документам паспорта
+                value: {query: 'Какие требования к прилеганию указаны на чертеже?', card_id: c1, mode: text}
+              handbook:
+                summary: Методика выбора станка без генерации ответа
+                value:
+                  query: Какие исходные данные нужны для выбора оборудования?
+                  scope: handbook
+                  card_id: c1
+                  mode: hybrid
+                  answer: false
       responses:
         '200':
           description: Использованный метод поиска, найденные источники и ответ.
@@ -1652,6 +1668,7 @@ paths:
       summary: Получить предварительный маршрут для сверки инженером
       description: |-
         Использует текущую версию карточки, её чертёж и связанный снимок склада.
+        В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
         При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
         Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
       operationId: getProcessPlan
@@ -2528,7 +2545,7 @@ components:
     Page:
       name: page
       in: query
-      description: Номер страницы PDF.
+      description: Номер страницы в исходном PDF или DjVu, начиная с 1.
       required: false
       schema:
         type: integer
@@ -3018,6 +3035,7 @@ components:
         - drawing
         - inventory
         - equipment
+        - handbook
 
     ReportMode:
       type: string
@@ -3163,12 +3181,14 @@ components:
       additionalProperties: false
       description: drawing — PDF до 50 000 000 байт и 20 страниц. equipment — PDF до 50 000 000 байт и 100 страниц.
         inventory — XLSX до 25 000 000 байт и 100 000 строк. Фактический формат и размеры проверяет сервер.
+        Пособие DjVu импортирует администратор локальной командой.
       required:
         - kind
         - file
       properties:
         kind:
-          $ref: '#/components/schemas/DocumentKind'
+          type: string
+          enum: [drawing, inventory, equipment]
         file:
           $ref: '#/components/schemas/BinaryFile'
 
@@ -3176,6 +3196,7 @@ components:
       type: object
       additionalProperties: false
       description: Статус относится к импорту. Скачивать можно только прошедшие проверку версии.
+        Для handbook доступен DjVu до 50 000 000 байт и 500 страниц, импортированный локально.
       required:
         - id
         - document_id
@@ -3211,6 +3232,7 @@ components:
           type: string
           enum:
             - application/pdf
+            - image/vnd.djvu
             - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
         size_bytes:
           type: integer
@@ -3236,6 +3258,15 @@ components:
           $ref: '#/components/schemas/Utc'
         updated_at:
           $ref: '#/components/schemas/Utc'
+      if: {properties: {kind: {const: handbook}}}
+      then:
+        properties:
+          media_type: {const: image/vnd.djvu}
+          size_bytes: {maximum: 50000000}
+          pages: {type: integer, minimum: 1, maximum: 500}
+      else:
+        properties:
+          media_type: {not: {const: image/vnd.djvu}}
 
     Document:
       type: object
@@ -3373,6 +3404,15 @@ components:
           description: '[x, y, ширина, высота] в долях повёрнутого листа от левого верхнего угла. Сервер проверяет,
             что вся область внутри страницы.'
 
+    DjvuAddress:
+      type: object
+      additionalProperties: false
+      description: Номер полной страницы DjVu в файле, считая с единицы. Печатный номер может отличаться.
+      required: [type, page]
+      properties:
+        type: {type: string, const: djvu}
+        page: {type: integer, minimum: 1, maximum: 500}
+
     SheetAddress:
       type: object
       additionalProperties: false
@@ -3424,25 +3464,26 @@ components:
     EvidenceAddress:
       oneOf:
         - $ref: '#/components/schemas/PdfAddress'
+        - $ref: '#/components/schemas/DjvuAddress'
         - $ref: '#/components/schemas/SheetAddress'
         - $ref: '#/components/schemas/TextAddress'
       discriminator:
         propertyName: type
         mapping:
           pdf: '#/components/schemas/PdfAddress'
+          djvu: '#/components/schemas/DjvuAddress'
           sheet: '#/components/schemas/SheetAddress'
           text: '#/components/schemas/TextAddress'
 
     EvidenceCreate:
       type: object
       additionalProperties: false
-      description: Вручную выделенная область. Сервер проверяет адрес, тип и доступ к версии, затем получает
-        выдержку из исходника.
+      description: Вручную выделенная область чертежа. Ссылки на страницы DjVu создаёт только индексатор.
       required:
         - address
       properties:
         address:
-          $ref: '#/components/schemas/EvidenceAddress'
+          $ref: '#/components/schemas/PdfAddress'
         execution:
           $ref: '#/components/schemas/Execution'
         figure:
@@ -3914,10 +3955,26 @@ components:
           items:
             $ref: '#/components/schemas/SavedOperation'
 
+    MethodReference:
+      type: object
+      additionalProperties: false
+      description: Ссылка на учебную методику. Применимость к конкретной операции проверяет технолог.
+      required: [evidence_id, document_version_id, page, title, topic, reason]
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+        document_version_id:
+          $ref: '#/components/schemas/Id'
+        page: {type: integer, minimum: 1, maximum: 500, description: Номер страницы в файле DjVu.}
+        section: {type: [string, 'null'], description: Номер параграфа из оглавления.}
+        title: {type: string, description: Название раздела с номером.}
+        topic: {type: string, description: Код темы для подбора методики.}
+        reason: {type: string, description: Зачем сопоставить раздел с операцией.}
+
     ProcessOperation:
       type: object
       additionalProperties: false
-      required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine, tools]
+      required: [id, number, origin, kind, title, surface, description, reason, evidence_ids, needs, machines, machine, tools, references]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -3953,6 +4010,12 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/OperationTool'
+        references:
+          type: array
+          maxItems: 3
+          description: Методические ссылки, отдельно от фрагментов чертежа. Пустой список, если оснований нет.
+          items:
+            $ref: '#/components/schemas/MethodReference'
 
     BatchSize:
       type: [integer, 'null']
@@ -4135,6 +4198,15 @@ components:
       required: [query]
       properties:
         query: {type: string, minLength: 1, maxLength: 500}
+        scope:
+          type: string
+          enum: [project, handbook]
+          description: По умолчанию project охватывает чертежи и ведомости. Для методики выберите handbook.
+            Явная версия DjVu ограничивает поиск пособием. Для PDF область handbook недопустима.
+        handbook_section:
+          type: string
+          pattern: '^[0-9]{1,4}\.[0-9]{1,4}$'
+          description: Номер параграфа внутри одной версии пособия.
         mode:
           $ref: '#/components/schemas/SearchMode'
           default: text
@@ -4145,6 +4217,18 @@ components:
         execution:
           $ref: '#/components/schemas/Execution'
         answer: {type: boolean, default: true}
+      dependentSchemas:
+        handbook_section:
+          required: [scope, document_version_id]
+          properties:
+            scope: {const: handbook}
+      if:
+        required: [scope]
+        properties:
+          scope: {const: handbook}
+      then:
+        not:
+          required: [execution]
     SearchItem:
       type: object
       additionalProperties: false
@@ -4158,7 +4242,9 @@ components:
           $ref: '#/components/schemas/Name'
         text: {type: string}
         address:
-          $ref: '#/components/schemas/PdfAddress'
+          oneOf:
+            - $ref: '#/components/schemas/PdfAddress'
+            - $ref: '#/components/schemas/DjvuAddress'
         execution: {type: [string, 'null']}
         figure: {type: [string, 'null']}
         score: {type: number}
