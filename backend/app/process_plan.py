@@ -8,6 +8,7 @@ from sqlalchemy import text
 from app import corpus, inventory, machines, operations, retrieval, rules, stock
 from app.cards import active, get_row
 from app.http import Access, missing
+from app.pages import read_layout
 from app.search import Identifier
 
 router = APIRouter()
@@ -191,7 +192,11 @@ def process_plan(
         raise missing()
     sources = _registers(db, project_id)
     selected = _select(sources, equipment_version_id)
-    layout = card["drawing_layout"] or {}
+    if card["drawing_layout"] is None:
+        # Older imports have no cached first page. Keep GET read-only and use
+        # the same geometry for both the type check and variable-data checks.
+        card = {**card, "drawing_layout": read_layout(card["drawing_version_id"])}
+    layout = card["drawing_layout"]
     kind = layout.get("kind") or "unknown"
     warnings = []
     plan = {

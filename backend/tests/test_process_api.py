@@ -71,6 +71,51 @@ def test_unknown_drawing_and_private_access(client, draft):
     assert client.get(url).status_code == 404
 
 
+def test_legacy_card_uses_pdf_layout_without_modifying_the_saved_version(
+    client, draft, monkeypatch
+):
+    from app import drawing
+    from app.db import engine
+    from app.evidence import EvidenceInput, insert
+
+    root, card, version = draft
+    address = {"type": "pdf", "page": 1, "bbox": [0.2, 0.3, 0.1, 0.1]}
+    with engine.begin() as db:
+        ref = insert(db, root.split("/")[-1], version, EvidenceInput(address=address), "нет")
+        # A manual value from another variant must not override this PDF's table.
+        fields = [
+            {
+                "field": key,
+                "confirmed": True,
+                "accepted": {"value": value, "evidence_ids": [ref["id"]]},
+            }
+            for key, value in (("material", "Сталь"), ("coating", "Хтв.24"))
+        ]
+        db.execute(
+            text("UPDATE cards SET stage='review',fields=:fields WHERE drawing_version_id=:v"),
+            {"v": version, "fields": json.dumps(fields)},
+        )
+
+    def describe(path, page):
+        assert path.stem == version and page == 1
+        return {
+            "kind": "shaft",
+            "variants": [{"execution": "03", "figure": "2", "coating": "нет", "address": address}],
+        }
+
+    monkeypatch.setattr(drawing, "describe", describe)
+    before = client.get(card)
+    plan = client.get(card + "/process-plan").json()
+    assert plan["part_kind"] == "shaft"
+    assert [op["kind"] for op in plan["operations"]] == ["preparation"]
+    assert any("Покрытие" in note for note in plan["warnings"])
+    assert client.get(card).json() == before.json()
+    with engine.connect() as db:
+        assert db.scalar(
+            text("SELECT drawing_layout IS NULL FROM documents WHERE version_id=:v"), {"v": version}
+        )
+
+
 def test_register_selection_never_pools_conflicts_across_pdfs(client, draft):
     from app.db import engine
     from app.equipment import import_equipment

@@ -26,10 +26,15 @@ def layout(project_id: str, id: str, db: Access, page: Annotated[int, Query(ge=1
         raise missing()
     if page == 1 and source["drawing_layout"] is not None:
         return source["drawing_layout"]
+    return read_layout(source["version_id"], page)
+
+
+def read_layout(version_id: str, page: int = 1):
+    """Parse an already authorized sheet, including imports that predate the layout cache."""
     if not slots.acquire(timeout=4):
         raise Problem(503, "busy", "Разбор листа занят. Повторите запрос.")
     try:
-        return drawing.describe(storage / f"{source['version_id']}.pdf", page)
+        return drawing.describe(storage / f"{version_id}.pdf", page)
     finally:
         slots.release()
 
