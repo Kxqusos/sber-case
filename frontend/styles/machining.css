@@ -1,0 +1,58 @@
+.machining-editor, .machining-form, .machining-factor, .machining-result, .machining-sources, .machining-estimate {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0;
+  overflow-wrap: anywhere; font-size: 13px; line-height: 19px;
+}
+.machining-editor { border-top: 1px solid var(--line); padding-top: 16px; }
+.machining-editor .link { text-align: left; }
+.machining-editor strong { font-size: 14px; }
+.machining-form { padding: 16px; border-radius: 10px; border: 1px solid var(--line); }
+.machining-form > strong, .machining-form > label + .review-between {
+  border-top: 1px solid var(--line); padding-top: 14px; margin-top: 3px;
+}
+.machining-actions, .machining-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.machining-pages { color: var(--muted); font-size: 13px; }
+.machining-pages a { text-decoration: underline; text-underline-offset: 3px; }
+.machining-grid, .machining-values {
+  display: grid; gap: 12px; align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+}
+.machining-geometry label { grid-template-rows: minmax(38px, auto) auto; }
+.machining-form input[aria-invalid=true] { border-color: var(--danger); }
+.machining-editor .machining-error { color: var(--danger); }
+.machining-factor, .machining-estimate { background: var(--subtle); padding: 14px; border-radius: 8px; }
+.machining-estimate, .machining-sources { gap: 6px; }
+.machining-estimate p, .machining-sources p { color: var(--text); }
+.machining-status { color: var(--primary); }
+.machining-caution, .plan-detail .machining-caution { color: var(--warning); }
+.machining-values { background: var(--mint); border-radius: 8px; padding: 14px; }
+.machining-values strong { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
+.machining-values span:first-child strong { color: var(--primary); }
+.machining-result summary { color: var(--primary); font-weight: 500; }
+.machining-lines { margin: 8px 0 12px; border-bottom: 1px solid var(--line); }
+.machining-lines > div {
+  padding: 8px 0; border-top: 1px solid var(--line); display: grid; gap: 4px 12px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.8fr); break-inside: avoid;
+}
+.machining-lines span:not(:first-child), .machining-estimate > span { font: 400 13px/19px var(--mono); color: var(--ink); }
+.machining-lines b, .machining-estimate b { font-weight: 600; }
+.machining-result.compact { margin: 8px 0; gap: 5px; }
+.machining-result.compact .machining-lines { margin: 0; }
+.machining-result.compact .machining-lines > div { padding: 4px 0; }
+@media (max-width: 780px) {
+  .machining-grid, .machining-values { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .machining-geometry > label:last-child { grid-column: 1 / -1; grid-template-rows: auto auto; }
+  .machining-form, .machining-values, .machining-factor, .machining-estimate { padding: 12px; }
+  .machining-lines > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .machining-lines > div span:first-child { font-weight: 500; }
+  .machining-editor .link, .machining-pages a { min-height: 32px; }
+  .machining-grid:not(.machining-geometry) { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .machining-result, .machining-result :is(p, strong, small, span, a) { font: 400 8.5pt/1.26 "Golos Text Variable", Arial, sans-serif; color: var(--ink); }
+  .machining-values { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4pt; }
+  .machining-result .machining-lines > div { grid-template-columns: 1.15fr 1fr 1.8fr; gap: 6pt; padding: 2pt 0; }
+  .machining-result .machining-lines, .machining-sources, .machining-estimate { gap: 2pt; }
+  .machining-values, .machining-estimate { padding: 4pt 0; break-inside: avoid; }
+  .machining-pages { gap: 4pt; }
+  .machining-result .machining-pages a { display: inline; min-height: 0; }
+}

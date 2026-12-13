@@ -749,17 +749,24 @@ export interface paths {
          * Получить предварительный маршрут для сверки инженером
          * @description Использует текущую версию карточки, её чертёж и связанный снимок склада.
          *     В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
+         *     Поле calculation возвращает сохранённый расчёт при совпадении условий операции и назначений.
+         *     Для просмотра страниц из calculation.pages используйте calculation_handbook_id и номер страницы DjVu.
          *     При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
          *     Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
          */
         get: operations["getProcessPlan"];
         /**
-         * Сохранить операции, оборудование и инструмент либо восстановить автоматический маршрут
+         * Сохранить операции, назначения и расчёты либо восстановить автоматический маршрут
          * @description Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
          *     Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
          *     Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
          *     доступной выбранной версии. В каждой операции разрешено до 20 позиций режущего инструмента.
          *     Сервер проверяет снимок склада и общую потребность по каждой строке во всех шагах.
+         *     Для точения и сверления передайте исходные данные в operations[].calculation.
+         *     Сервер пересчитает результат. При наличии свёрл с известным диаметром для сверления
+         *     диаметр в расчёте должен совпасть хотя бы с одним из них.
+         *     При точении диаметр и длина обрабатываемой поверхности не должны превышать
+         *     известные пределы назначенного станка. Ходы врезания и перебега проверяют отдельно.
          *     Назначения не резервируют оборудование и остатки.
          *     Недопустимая стадия паспорта даёт 409 invalid_stage. Неверные поля и назначение дают 422 invalid_field
          *     и 422 invalid_selection соответственно.
@@ -822,6 +829,35 @@ export interface paths {
          *     Диаметр инструмента можно задать для свёрл и фрез. Количество задаёт технолог.
          */
         post: operations["searchOperationTools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/calculation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Рассчитать режим и основное время точения или сверления без записи
+         * @description Нужны действующая версия паспорта, стадия review и разрешённый Origin.
+         *     Предварительный расчёт доступен до сохранения операции. If-Match и Idempotency-Key не требуются.
+         *     Для сохранения передайте inputs в поле calculation нужной операции при вызове saveProcessPlan.
+         *     При смене версии паспорта вернётся 409 version_conflict, при недоступной стадии — 409 invalid_stage.
+         *     Превышение расчётных оборотов или подачи, повтор поправки и несовместимые коэффициенты дают 422.
+         */
+        post: operations["previewOperationCalculation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1453,6 +1489,96 @@ export interface components {
             equipment_version_id: components["schemas"]["Id"];
             items: components["schemas"]["MachineMatch"][];
         };
+        /** @description Десятичная строка с точкой, до шести цифр в каждой части. */
+        MachiningDecimal: string;
+        /** @description Строго положительная величина. */
+        MachiningPositive: components["schemas"]["MachiningDecimal"];
+        /** @description Укажите название и место в источнике, например страницу, таблицу или строку. */
+        MachiningSource: string;
+        MachiningFactor: {
+            /**
+             * @description Поправка к скорости резания или подаче на оборот.
+             * @enum {string}
+             */
+            target: "speed" | "feed";
+            name: string;
+            value: components["schemas"]["MachiningPositive"];
+            source: components["schemas"]["MachiningSource"];
+        };
+        MachiningInput: {
+            /** @description Диаметр обработки при точении или диаметр сверла, мм. */
+            diameter_mm: components["schemas"]["MachiningPositive"];
+            /** @description Длина одного прохода или глубина одного отверстия без дополнительных перемещений, мм. */
+            length_mm: components["schemas"]["MachiningPositive"];
+            /** @description Врезание, мм. Допускается ноль. */
+            approach_mm: components["schemas"]["MachiningDecimal"];
+            /** @description Перебег, мм. Допускается ноль. */
+            overrun_mm: components["schemas"]["MachiningDecimal"];
+            /** @description Число одинаковых проходов или отверстий на одной детали. */
+            count: number;
+            /** @description Исходная подача, мм/об. */
+            feed_mm_rev: components["schemas"]["MachiningPositive"];
+            /** @description Исходная скорость резания, м/мин. */
+            base_speed_m_min: components["schemas"]["MachiningPositive"];
+            geometry_source: components["schemas"]["MachiningSource"];
+            regime_source: components["schemas"]["MachiningSource"];
+            /**
+             * @description Для точения допустимы до двух поправок к скорости.
+             *     Для сверления допустимы до трёх поправок к скорости и одна к подаче.
+             *     Передайте пустой массив при отсутствии поправок. Для каждого коэффициента обязателен источник.
+             */
+            factors: components["schemas"]["MachiningFactor"][] & (unknown & unknown);
+            /** @description Выбранная частота вращения шпинделя, об/мин. Не должна превышать расчётную. */
+            selected_rpm?: components["schemas"]["MachiningPositive"] | null;
+            /** @description Выбранная подача, мм/об. Не должна превышать расчётную. */
+            selected_feed_mm_rev?: components["schemas"]["MachiningPositive"] | null;
+            /** @description Источник выбранных параметров станка. Обязателен при выборе частоты вращения или подачи. */
+            machine_source?: components["schemas"]["MachiningSource"] | null;
+        };
+        MachiningLine: {
+            label: string;
+            formula: string;
+            substitution: string;
+            value: string;
+            unit: string;
+        };
+        /** @description Расчёт основного времени для сверки. Не устанавливает Тшт, Тпз и производственные нормативы. */
+        MachiningCalculation: {
+            /** @description Версия расчётной методики. */
+            profile: string;
+            /** @enum {string} */
+            kind: "turning" | "drilling";
+            inputs: components["schemas"]["MachiningInput"];
+            lines: components["schemas"]["MachiningLine"][];
+            /** @description Отдельная укрупнённая оценка для одного прохода без добавок к длине. */
+            estimate: components["schemas"]["MachiningLine"];
+            /** @description Принятая частота вращения, об/мин. */
+            rpm: string;
+            /** @description Скорость резания при принятой частоте, м/мин. */
+            speed_m_min: string;
+            /** @description Минутная подача, мм/мин. */
+            feed_mm_min: string;
+            /** @description Основное время на указанное число проходов или отверстий одной детали, мин. */
+            time_min: string;
+            warnings: string[];
+            /** @description Физические страницы пособия в файле DjVu. */
+            pages: number[];
+        };
+        /** @description Для точения допустимы только поправки к скорости. */
+        TurningFactorLimits: {
+            factors?: unknown;
+        };
+        MachiningPreviewRequest: {
+            /** @description Текущая версия паспорта. */
+            version: number;
+            /** @enum {string} */
+            kind: "turning" | "drilling";
+            inputs: components["schemas"]["MachiningInput"];
+        };
+        MachiningPreview: {
+            version: number;
+            calculation: components["schemas"]["MachiningCalculation"];
+        };
         OperationEdit: {
             /** @description Сохраняйте id при перестановке операций. Для новой строки используйте manual- и 32 строчные шестнадцатеричные цифры. */
             id: string;
@@ -1462,12 +1588,17 @@ export interface components {
             description: string;
             /** @description Ссылка на строку candidate выбранной версии ведомости или null для снятия назначения. */
             machine_evidence_id: components["schemas"]["Id"] | null;
+            /**
+             * @description Исходные данные для пересчёта. null удаляет расчёт. При пропуске поля сохраняется
+             *     совместимый результат операции с тем же id, в том числе при перестановке операций.
+             */
+            calculation?: components["schemas"]["MachiningInput"] | null;
             /** @description При пропуске поля сохраняются ранее выбранные позиции той же операции и вида работ после повторной проверки. При смене вида работ прежние назначения снимаются. Пустой массив явно снимает назначения инструмента. */
             tools?: components["schemas"]["OperationToolPick"][];
-        } & (unknown & unknown & unknown & unknown & unknown);
+        } & (unknown & unknown & unknown & unknown & unknown & unknown & unknown);
         ProcessPlanEdit: {
             equipment_version_id: components["schemas"]["Id"] | null;
-            /** @description Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки и назначения. */
+            /** @description Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки, назначения и расчёты. */
             operations: components["schemas"]["OperationEdit"][] | null;
         };
         SavedOperation: {
@@ -1481,6 +1612,8 @@ export interface components {
             machine: components["schemas"]["MachineMatch"] | null;
             /** @description Сохранённые позиции инструмента. В прежних версиях поле может отсутствовать. */
             tools?: components["schemas"]["OperationTool"][];
+            /** @description Снимок расчёта на момент сохранения версии паспорта. */
+            calculation?: components["schemas"]["MachiningCalculation"] | null;
         };
         SavedProcessPlan: {
             equipment_version_id: components["schemas"]["Id"] | null;
@@ -1520,6 +1653,8 @@ export interface components {
             tools: components["schemas"]["OperationTool"][];
             /** @description Методические ссылки, отдельно от фрагментов чертежа. Пустой список, если оснований нет. */
             references: components["schemas"]["MethodReference"][];
+            /** @description Сохранённый расчёт при совпадении условий операции и назначенных ресурсов. */
+            calculation?: components["schemas"]["MachiningCalculation"] | null;
         };
         /** @description Размер партии в штуках задаётся отдельно от потребности в инструменте. null означает, что партия не задана. */
         BatchSize: number | null;
@@ -1554,7 +1689,7 @@ export interface components {
                 evidence_ids: components["schemas"]["Id"][];
             }[];
         };
-        /** @description Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство. */
+        /** @description Предварительный маршрут с расчётами режимов и основного времени точения и сверления. Допуск в производство отсутствует. */
         ProcessPlan: {
             card_id: components["schemas"]["Id"];
             /** @description В маршруте применены сохранённые правки инженера. */
@@ -1567,6 +1702,8 @@ export interface components {
             /** @enum {string} */
             part_kind: "shaft" | "housing" | "unknown";
             drawing_version_id: components["schemas"]["Id"];
+            /** @description Версия учебного пособия для просмотра страниц из calculation.pages или null при отсутствии издания. */
+            calculation_handbook_id?: components["schemas"]["Id"] | null;
             equipment_sources: components["schemas"]["EquipmentSource"][];
             equipment_version_id: components["schemas"]["Id"] | null;
             operations: components["schemas"]["ProcessOperation"][];
@@ -4186,6 +4323,72 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewOperationCalculation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Разрешённый источник запроса. */
+                Origin: string;
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 4,
+                 *       "kind": "drilling",
+                 *       "inputs": {
+                 *         "diameter_mm": "10",
+                 *         "length_mm": "18",
+                 *         "approach_mm": "2",
+                 *         "overrun_mm": "0",
+                 *         "count": 4,
+                 *         "feed_mm_rev": "0.1",
+                 *         "base_speed_m_min": "25",
+                 *         "geometry_source": "Учебный пример М-02",
+                 *         "regime_source": "Учебный пример М-02",
+                 *         "selected_rpm": "600",
+                 *         "machine_source": "Учебный пример М-02",
+                 *         "factors": [
+                 *           {
+                 *             "target": "speed",
+                 *             "name": "Учебная поправка",
+                 *             "value": "0.8",
+                 *             "source": "Учебный пример М-02"
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachiningPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Расчёт с формулами, подстановками, источниками и предупреждениями для проверки технологом. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachiningPreview"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };

@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from threading import BoundedSemaphore
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +14,7 @@ from app import (
     handbook,
     inventory,
     machines,
+    machining,
     operation_tools,
     operations,
     plan_edit,
@@ -265,6 +267,7 @@ def _assemble(db, card, equipment_version_id):
         "version": card["version"],
         "input_version": card["input_version"],
         "batch_size": card["batch_size"],
+        "calculation_handbook_id": machining.handbook_id(db, project_id),
         "length_basis": "missing",
         "execution": card["execution"],
         "figure": card["figure"],
@@ -338,6 +341,7 @@ def process_plan(
             for step in plan["operations"]:
                 step["tools"] = []
             plan["warnings"].append("Перепроверьте назначенные инструменты. " + error.message)
+        plan_edit.reconcile_calculations(plan, options)
     if card["catalog_snapshot_id"]:
         catalog = inventory.metadata(db, project_id, card["catalog_snapshot_id"])
         if catalog["row_count"]:
@@ -385,6 +389,32 @@ def search_operation_tools(project_id: str, card_id: str, db: Access, data: oper
     return operation_tools.search(db, card, data, fields)
 
 
+class CalculationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(ge=1)
+    kind: Literal["turning", "drilling"]
+    inputs: machining.MachiningInput
+
+
+@router.post(
+    "/cards/{card_id}/process-plan/calculation", operation_id="previewOperationCalculation"
+)
+def preview_operation_calculation(
+    project_id: str, card_id: str, db: Access, data: CalculationRequest
+):
+    """Preview entered data, including an unsaved operation. Never modify the route."""
+    card = get_row(db, project_id, card_id)
+    if card["sample"]:
+        raise missing()
+    if data.version != card["version"]:
+        raise Problem(
+            409, "version_conflict", "Паспорт изменился. Обновите маршрут перед расчётом."
+        )
+    if active(card) or card["stage"] != "review":
+        raise Problem(409, "invalid_stage", "Дождитесь окончания сверки паспорта.")
+    return {"version": card["version"], "calculation": plan_edit.calculate(data.kind, data.inputs)}
+
+
 @router.put("/cards/{card_id}/process-plan", operation_id="saveProcessPlan")
 def save_process_plan(
     project_id: str, card_id: str, db: Access, request: Request, data: plan_edit.ProcessPlanEdit
@@ -417,10 +447,15 @@ def save_process_plan(
                 else:
                     picks[step.id] = step.tools
             operation_tools.assign(db, card, options.fields, saved["operations"], picks)
+            plan_edit.reconcile_calculations(saved, options, data)
             refs = [op["machine"]["evidence_id"] for op in saved["operations"] if op["machine"]]
             tools = [tool for op in saved["operations"] for tool in op["tools"]]
+            calculations = sum("calculation" in op for op in saved["operations"])
             event = {
-                "reason": f"Операций — {len(saved['operations'])}. Назначений оборудования — {len(refs)}. Позиций инструмента по операциям — {len(tools)}.",
+                "reason": (
+                    f"Операций — {len(saved['operations'])}. Назначений оборудования — {len(refs)}. "
+                    f"Позиций инструмента по операциям — {len(tools)}. Расчётов — {calculations}."
+                ),
                 "evidence_ids": list(dict.fromkeys([*refs, *(t["evidence_id"] for t in tools)])),
             }
         row = save_version(
@@ -449,6 +484,8 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
         # Free-form edits are user instructions to colleagues, not source material
         # for Qwen. Keep the current numbering for the remaining original steps.
         plan["operations"] = [op for op in plan["operations"] if op["origin"] == "automatic"]
+        for operation in plan["operations"]:
+            operation.pop("calculation", None)
     if _slots.acquire(blocking=False):
         try:
             proposal = plan_model.propose(plan)

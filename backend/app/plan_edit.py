@@ -1,9 +1,11 @@
 """Reconcile editable operation text and order with server-owned references and resources."""
 
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app import machining
 from app.http import Problem
 from app.operation_tools import Pick
 from app.operations import OperationKind, machine_options
@@ -24,6 +26,7 @@ class OperationEdit(BaseModel):
     description: NonEmpty = Field(max_length=2000)
     machine_evidence_id: Identifier | None
     tools: list[Pick] = Field(default_factory=list, max_length=20)
+    calculation: machining.MachiningInput | None = None
 
 
 class ProcessPlanEdit(BaseModel):
@@ -39,6 +42,7 @@ class Options:
         self.base = {op["id"]: op for op in base}
         self.fields = fields
         self.rows = rows
+        self.equipment_version_id = saved["equipment_version_id"] if saved else None
         self.previous = {op["id"]: op for op in saved["operations"]} if saved else {}
         self._by_kind = {}
 
@@ -86,13 +90,74 @@ def snapshot(data: ProcessPlanEdit, options: Options):
                 )
         steps.append(
             {
-                **op.model_dump(exclude={"machine_evidence_id", "tools"}),
+                **op.model_dump(exclude={"machine_evidence_id", "tools", "calculation"}),
                 "tools": [],
                 "number": f"{i * 5:03d}",
                 "machine": selected,
             }
         )
     return {"equipment_version_id": data.equipment_version_id, "operations": steps}
+
+
+def calculate(kind: str, data: machining.MachiningInput) -> dict:
+    try:
+        return machining.calculate(kind, data)
+    except machining.CalculationError as exc:
+        raise Problem(422, "invalid_field", str(exc)) from exc
+
+
+def reconcile_calculations(plan, options: Options, edits: ProcessPlanEdit | None = None):
+    """Run after checking actual machines and tools. Only the server can supply a result."""
+    for i, step in enumerate(plan["operations"]):
+        previous = options.previous.get(step["id"])
+        change = edits.operations[i] if edits else None
+        # A read may have overlaid the saved result before validating assignments.
+        step.pop("calculation", None)
+        if change and "calculation" in change.model_fields_set:
+            data = change.calculation
+            if data is None:
+                continue
+            result = calculate(step["kind"], data)
+            if step["kind"] == "turning" and (machine := step["machine"]):
+                # The register limits the machined surface, not approach and overrun.
+                for key, value, label in (
+                    ("diameter_mm", data.diameter_mm, "Диаметр"),
+                    ("max_length_mm", data.length_mm, "Длина точения"),
+                ):
+                    if (limit := machine.get(key)) and Decimal(value) > Decimal(limit):
+                        raise Problem(
+                            422,
+                            "invalid_selection",
+                            f"Операция {step['number']}. {label} превышает предел станка {limit} мм.",
+                        )
+            if step["kind"] == "drilling":
+                diameters = {
+                    Decimal(tool["diameter_mm"])
+                    for tool in step["tools"]
+                    if tool["kind"] == "drill" and tool.get("diameter_mm")
+                }
+                if diameters and Decimal(data.diameter_mm) not in diameters:
+                    raise Problem(
+                        422,
+                        "invalid_selection",
+                        f"Операция {step['number']}. Диаметр в расчёте не совпадает с назначенными свёрлами.",
+                    )
+            step["calculation"] = result
+        elif previous and previous.get("calculation"):
+            # A reorder changes the display number only. Never transfer a result
+            # to a different setup or a modified transition with the same ID.
+            # A previously unpinned route may now have a single automatically
+            # displayed register. It had no assignment to invalidate.
+            same_register = options.equipment_version_id in (None, plan["equipment_version_id"])
+            if same_register and all(
+                previous.get(k) == step.get(k)
+                for k in ("kind", "surface", "title", "description", "machine", "tools")
+            ):
+                step["calculation"] = previous["calculation"]
+            elif not edits:
+                plan["warnings"].append(
+                    f"Операция {step['number']}. Условия изменились. Проверьте расчёт повторно."
+                )
 
 
 def apply_saved(plan, saved, options: Options):

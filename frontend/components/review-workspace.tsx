@@ -220,9 +220,9 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         {error}
         <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
       </div>}
-      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine || op.tools?.length) &&
+      {tab === "review" && card.plan_edit?.operations.some((op) => op.machine || op.tools?.length || op.calculation) &&
         <p className="plan-change-note">При смене выноски резьбы назначения снимаются с резьбовых операций.
-          При других изменениях данных чертежа или повторном распознавании — со всего маршрута.
+          При других изменениях данных чертежа или повторном распознавании снимаются назначения и расчёты всего маршрута.
           Порядок операций сохранится, прежняя версия останется в истории.</p>}
       {tab === "review" && <ReviewSheet card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
         page={page} setPage={setPage} selection={selection} setSelection={setSelection}

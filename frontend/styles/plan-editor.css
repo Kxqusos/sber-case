@@ -17,6 +17,7 @@
 .editor-controls button:last-child:hover:not(:disabled) { background: #fff0ef; }
 .plan-editor .editor-controls button:disabled { opacity: .35; }
 .editor-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 0 18px 61px; }
+.editor-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .editor-columns, .editor-filters { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; }
 .editor-fields label { font-size: 13px; font-weight: 500; display: grid; gap: 6px; min-width: 0; }
 .editor-fields :is(input, select, textarea) { font-size: 14px; font-weight: 400; }

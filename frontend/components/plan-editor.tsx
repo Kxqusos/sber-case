@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, json, projectPath, type Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
+import { MachiningEditor } from "./machining";
 import { OperationTools, toolIssue, toolTotals } from "./operation-tools";
 import { message, useRequest } from "./requests";
 import { Failure, Icon, plural } from "./ui";
@@ -9,13 +10,17 @@ import "@/styles/plan-editor.css";
 type Plan = Schema["ProcessPlan"];
 type Machine = Schema["MachineMatch"];
 type Kind = Schema["OperationKind"];
-type Draft = Omit<Schema["OperationEdit"], "machine_evidence_id" | "tools"> & {
+type Draft = Omit<Schema["OperationEdit"], "machine_evidence_id" | "tools" | "calculation"> & {
   machine: Machine | null;
   tools: Schema["OperationTool"][];
+  result?: Schema["MachiningCalculation"] | null;
+  previous?: Schema["MachiningCalculation"];
+  setupRevision?: number;
+  pending?: boolean;
 };
 type Props = {
   plan: Plan;
-  start?: { id: string; machine?: Machine; tools?: boolean };
+  start?: { id: string; machine?: Machine; tools?: boolean; calculate?: boolean };
   changedRegister: boolean;
   save: (data: Schema["ProcessPlanEdit"]) => Promise<void>;
   cancel: () => void;
@@ -32,14 +37,26 @@ const statuses = {
 const numberOfStep = (index: number) => String((index + 1) * 5).padStart(3, "0");
 
 function original(plan: Plan): Draft[] {
-  return plan.operations.map(({ id, kind, title, surface, description, machine, tools }) =>
-    ({ id, kind, title, surface, description, machine, tools: tools ?? [] }));
+  return plan.operations.map(({ id, kind, title, surface, description, machine, tools, calculation }) =>
+    ({ id, kind, title, surface, description, machine, tools: tools ?? [], result: calculation }));
+}
+
+function revise(step: Draft, change: Partial<Draft>): Draft {
+  const updated = { ...step, ...change };
+  if ("result" in change || "pending" in change) return updated;
+  if (step.kind !== updated.kind) return { ...updated, result: null, previous: undefined };
+  if (step.result && (step.machine !== updated.machine || step.tools !== updated.tools ||
+      step.title !== updated.title || step.description !== updated.description || step.surface !== updated.surface)) {
+    return { ...updated, previous: step.result, result: null, setupRevision: (step.setupRevision ?? 0) + 1 };
+  }
+  return updated;
 }
 
 function payload(steps: Draft[]): Schema["OperationEdit"][] {
-  return steps.map(({ id, kind, title, surface, description, machine, tools }) => ({
+  return steps.map(({ id, kind, title, surface, description, machine, tools, result }) => ({
     id, kind, title: title.trim(), surface: surface.trim(), description: description.trim(),
     machine_evidence_id: machine?.evidence_id ?? null,
+    calculation: result?.inputs ?? null,
     tools: tools.map(({ catalog_snapshot_id, row_id, kind, unit, quantity, diameter_mm }) => ({
       catalog_snapshot_id, row_id, kind, unit, quantity, diameter_mm,
     })),
@@ -135,17 +152,20 @@ function MachineList({ plan, step, assign, show }: {
   );
 }
 
-function OperationFields({ plan, step, change, show, totals, openTools }: {
+function OperationFields({ plan, step, change, show, totals, openTools, calculate }: {
   plan: Plan; step: Draft; change: (data: Partial<Draft>) => void; show: Props["show"];
-  totals: Map<string, bigint>; openTools: boolean;
+  totals: Map<string, bigint>; openTools: boolean; calculate: boolean;
 }) {
   const [choosing, choose] = useState(false);
   const manual = step.id.startsWith("manual-");
   const assigned = step.machine;
   const sourceFile = plan.equipment_sources.find((s) => s.id === plan.equipment_version_id);
   const base = plan.operations.find((op) => op.id === step.id);
+  const drills = new Set(step.tools.flatMap((tool) =>
+    tool.kind === "drill" && tool.diameter_mm ? [tool.diameter_mm] : []));
   return (
     <div className="editor-fields" id={"edit-" + step.id}>
+      <fieldset className="editor-setup" disabled={step.pending}>
       <div className="editor-columns">
         <label>Название операции
           <input required value={step.title} maxLength={160} onChange={(e) => change({ title: e.target.value })} />
@@ -197,6 +217,14 @@ function OperationFields({ plan, step, change, show, totals, openTools }: {
           assign={(machine) => { change({ machine }); choose(false); }} />}
       <OperationTools key={step.kind} initial={openTools} plan={plan} operation={step.kind}
         selected={step.tools} totals={totals} show={show} change={(tools) => change({ tools })} />
+      </fieldset>
+      {step.previous && !step.pending && !step.result &&
+        <p className="plan-check">Условия операции изменились. Прежний расчёт снят. Проверьте параметры и пересчитайте время.</p>}
+      {(step.kind === "turning" || step.kind === "drilling") &&
+        <MachiningEditor key={step.kind + (step.setupRevision ?? 0)}
+          plan={plan} kind={step.kind} initial={step.result} previous={step.previous}
+          open={calculate || !!step.previous} drillDiameters={[...drills]} machine={step.machine}
+          onChange={(result, pending) => change(pending ? { pending } : { pending, result })} />}
     </div>
   );
 }
@@ -204,14 +232,15 @@ function OperationFields({ plan, step, change, show, totals, openTools }: {
 /** All draft changes stay in this component until the engineer saves the full sequence. */
 export function PlanEditor({ plan, save, cancel, show, start, changedRegister }: Props) {
   const [steps, setSteps] = useState(() => original(plan).map((step) =>
-    start?.machine && start.id === step.id ? { ...step, machine: start.machine } : step));
+    start?.machine && start.id === step.id ? revise(step, { machine: start.machine }) : step));
   const [expanded, expand] = useState<string | undefined>(start?.id);
   const [removed, remember] = useState<{ step: Draft; index: number }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const root = useRef<HTMLDialogElement>(null);
   const values = payload(steps);
-  const dirty = changedRegister || JSON.stringify(values) !== JSON.stringify(payload(original(plan)));
+  const pending = steps.some((op) => op.pending);
+  const dirty = pending || changedRegister || JSON.stringify(values) !== JSON.stringify(payload(original(plan)));
   const invalid = values.findIndex((op) => !op.title || !op.surface || !op.description);
   const totals = toolTotals(steps);
   const problem = steps.flatMap((step) => step.tools).find((row) => toolIssue(row, totals.get(row.row_id) ?? 0n));
@@ -219,8 +248,9 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
   useEffect(() => {
     const dialog = root.current;
     dialog?.showModal();
-    if (start) dialog?.querySelector("#edit-" + start.id + (start.tools ? " .operation-tools" : ""))
-      ?.scrollIntoView({ block: start.tools ? "start" : "nearest" });
+    if (start) dialog?.querySelector("#edit-" + start.id +
+      (start.calculate ? " .machining-editor" : start.tools ? " .operation-tools" : ""))
+      ?.scrollIntoView({ block: start.tools || start.calculate ? "start" : "nearest" });
     return () => dialog?.close();
   }, [start]);
 
@@ -269,7 +299,7 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
   }
 
   async function submit() {
-    if (saving || !dirty || !steps.length || problem) return;
+    if (saving || !dirty || !steps.length || problem || pending) return;
     if (invalid >= 0) {
       edit(steps[invalid].id);
       setError("Заполните название, поверхность и описание операции " + numberOfStep(invalid) + ".");
@@ -294,7 +324,7 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
       <fieldset disabled={saving}>
         <div className="review-between">
           <h2>Редактор маршрута</h2>
-          <button type="button" disabled={steps.length >= 60} className="review-outline" onClick={add}>
+          <button type="button" disabled={pending || steps.length >= 60} className="review-outline" onClick={add}>
             <Icon name="review-plus" />Добавить операцию
           </button>
         </div>
@@ -308,28 +338,30 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
           return (
             <article key={step.id} className="editor-step">
               <div className="editor-heading">
-                <button className="editor-open" type="button" aria-expanded={active}
+                <button className="editor-open" type="button" aria-expanded={active} disabled={pending}
                   onClick={() => expand(active ? undefined : step.id)}>
                   <span className="plan-number">{number}</span>
                   <span className="plan-title">
                     <strong>{step.title.trim() || "Новая операция"}</strong>
                     <small>{kinds[step.kind]}{step.machine && " · " + (step.machine.model || step.machine.machine)}
-                      {!!step.tools.length && " · Инструмент " + step.tools.length + " поз."}</small>
+                      {!!step.tools.length && " · Инструмент " + step.tools.length + " поз."}
+                      {!step.pending && step.result && " · Т₀ " + formatValue(step.result.time_min) + " мин"}</small>
                   </span>
                   <Icon name="chevron-down1" />
                 </button>
                 <div className="editor-controls">
                   <button type="button" aria-label={"Переместить " + number + " вверх"} title="Вверх"
-                    disabled={!index} onClick={() => move(index, -1)}><Icon name="chevron-down1" /></button>
+                    disabled={pending || !index} onClick={() => move(index, -1)}><Icon name="chevron-down1" /></button>
                   <button type="button" aria-label={"Переместить " + number + " вниз"} title="Вниз"
-                    disabled={index === steps.length - 1} onClick={() => move(index, 1)}><Icon name="chevron-down1" /></button>
+                    disabled={pending || index === steps.length - 1} onClick={() => move(index, 1)}><Icon name="chevron-down1" /></button>
                   <button type="button" aria-label={"Удалить операцию " + number} title="Удалить операцию"
-                    disabled={steps.length === 1} onClick={() => remove(step, index)}><Icon name="x" /></button>
+                    disabled={pending || steps.length === 1} onClick={() => remove(step, index)}><Icon name="x" /></button>
                 </div>
               </div>
               {active && <OperationFields plan={plan} step={step} show={show} totals={totals}
                 openTools={start?.id === step.id && !!start.tools}
-                change={(change) => update(steps.map((op) => op.id === step.id ? { ...op, ...change } : op))} />}
+                calculate={start?.id === step.id && !!start.calculate}
+                change={(change) => update(steps.map((op) => op.id === step.id ? revise(op, change) : op))} />}
             </article>
           );
         })}
@@ -337,7 +369,7 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
         {steps.length === 60 && <small>В маршруте уже 60 операций. Чтобы добавить новую, удалите одну из существующих.</small>}
       </fieldset>
       <footer>
-        {removed && steps.length < 60 && <div className="review-between editor-undo">
+        {removed && !pending && steps.length < 60 && <div className="review-between editor-undo">
           <span>Удалена операция «{removed.step.title || "Без названия"}»</span>
           <button type="button" className="link" disabled={saving} onClick={() => {
             const next = [...steps];
@@ -352,10 +384,12 @@ export function PlanEditor({ plan, save, cancel, show, start, changedRegister }:
           {" Операции " + steps.flatMap((s, i) => s.tools.some((r) => r.row_id === problem.row_id) ? [numberOfStep(i)] : []).join(", ")}.
         </p>}
         <div className="review-between">
-          <small role="status">{dirty ? "Изменения не сохранены" : "Без изменений"} · Станков {steps.filter((s) => s.machine).length} · Позиций инструмента {totals.size}</small>
+          <small role="status">{pending ? "Выполните расчёт или отмените ввод параметров" :
+            (dirty ? "Изменения не сохранены" : "Без изменений") + " · Станков " + steps.filter((s) => s.machine).length +
+            " · Позиций инструмента " + totals.size}</small>
           <div className="editor-actions">
             <button type="button" className="link" disabled={saving} onClick={discard}>Отменить</button>
-            <button type="button" className="button" disabled={saving || !dirty || !steps.length || !!problem} onClick={submit}>
+            <button type="button" className="button" disabled={saving || pending || !dirty || !steps.length || !!problem} onClick={submit}>
               {saving ? "Сохраняем…" : "Сохранить маршрут"}
             </button>
           </div>

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, contentUrl, json, projectPath, type Card, type Schema } from "@/lib/api";
 import { fieldName, formatValue } from "@/lib/review";
+import { MachiningResult } from "./machining";
 import { unitLabel } from "@/lib/tools";
 import { EvidenceDialog } from "./evidence-dialog";
 import { PartPassport } from "./part-passport";
@@ -17,7 +18,7 @@ type Proposal = Schema["PlanProposal"];
 type Operation = Schema["ProcessOperation"];
 type Machine = Schema["MachineMatch"];
 type Show = (id: string) => void;
-type Edit = (id: string, machine?: Machine, tools?: boolean) => void;
+type Edit = (id: string, machine?: Machine, tools?: boolean, calculate?: boolean) => void;
 type Props = {
   card: Card; reload: () => void; review: (field?: string) => void; tools: () => void;
   handbook: (question: string, reference?: Schema["MethodReference"]) => void;
@@ -116,7 +117,8 @@ const questions: Record<string, string> = {
   tooling: "Какие исходные данные нужны для проектирования инструментальной наладки?",
 };
 
-function Step({ item, card, show, suggestion, edit, handbook }: {
+function Step({ item, card, show, suggestion, edit, handbook, handbookId }: {
+  handbookId?: string | null;
   handbook: Props["handbook"];
   item: Operation; card: Card; show: Show; suggestion?: Proposal["steps"][number]; edit?: Edit;
 }) {
@@ -129,6 +131,7 @@ function Step({ item, card, show, suggestion, edit, handbook }: {
         <span className="plan-title"><strong>{item.title}</strong>
           <small>{item.surface}{suggestion && " · " + suggestion.method}
             {item.origin === "manual" ? " · Добавлено вручную" : item.origin === "edited" ? " · Изменено вручную" : ""}
+            {item.calculation && " · Т₀ " + formatValue(item.calculation.time_min) + " мин"}
             {!!item.tools.length && " · Инструмент · " + plural(item.tools.length, "позиция", "позиции", "позиций")}
           </small>
         </span>
@@ -156,6 +159,18 @@ function Step({ item, card, show, suggestion, edit, handbook }: {
             </button>}
         </div>}
         <AttachedTools step={item} show={show} />
+        {(item.kind === "turning" || item.kind === "drilling") && (item.calculation || edit) &&
+          <div className="plan-calculation">
+            <div className="review-between">
+              <strong>Режимы и основное время</strong>
+              {edit && <button className="link" type="button" onClick={() => edit(item.id, undefined, false, true)}>
+                {item.calculation ? "Изменить расчёт" : "Рассчитать режимы"}
+              </button>}
+            </div>
+            {item.calculation ? <MachiningResult result={item.calculation} handbookId={handbookId} /> :
+              <small>{item.kind === "turning" ? "Продольное точение" : "Непрерывное сверление"} ·
+                {" "}Укажите размеры, подачу, скорость и их источники.</small>}
+          </div>}
         <div>
           <p>{item.description}</p>
           <p>{item.reason}</p>
@@ -242,7 +257,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
       <strong>{context}</strong>
       <p>Редакция {card.revision} · Версия паспорта {plan.version} · Версия исходных данных {plan.input_version} · {plan.profile}</p>
       <p><a href={contentUrl(plan.drawing_version_id)}>Чертёж {plan.drawing_version_id}</a></p>
-      <strong>Только для сверки. Допуск в производство отсутствует. Режимы и нормы времени не рассчитаны.</strong>
+      <strong>Только для сверки. Допуск в производство отсутствует. Т₀ относится к рабочим ходам одной операции. Тшт и Тпз не рассчитаны.</strong>
       <p>{plan.edited ? "Маршрут технолога." : "Предварительный маршрут по правилам."}{" "}
         {proposal?.status === "generated" ? "Подсказки локальной модели · " + proposal.model + " · " + proposal.prompt_version :
           "Без подсказок модели."}</p>
@@ -265,6 +280,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
             <a key={id} href={projectPath + "/evidence/" + encodeURIComponent(id) + "/image"}>{sourceName(card, id, i)}</a>
           ))}</p>}
           {!!step.needs.length && <p>{step.needs.join(" ")}</p>}
+          {step.calculation && <MachiningResult result={step.calculation} handbookId={plan.calculation_handbook_id} compact />}
           {!!step.references.length && <p>Пособие · {step.references.map((ref) => (
             <a key={ref.evidence_id} href={projectPath + "/evidence/" + encodeURIComponent(ref.evidence_id) + "/image"}>
               {ref.section ? "§ " + ref.section : ref.title} · с. {ref.page}
@@ -348,16 +364,17 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const [source, show] = useState<string>();
-  const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean } }>();
+  const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean; calculate?: boolean } }>();
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
   const editable = card.stage === "review" && card.available_actions.includes("edit");
   const modelSteps = !tapPanel && plan.operations.some((step) => step.origin === "automatic");
   const edit: Edit | undefined = editable && !resetting ?
-    (id, machine, tools) => setEditor({ start: { id, machine, tools } }) : undefined;
+    (id, machine, tools, calculate) => setEditor({ start: { id, machine, tools, calculate } }) : undefined;
+  const calculable = plan.operations.filter((op) => op.kind === "turning" || op.kind === "drilling");
 
   async function reset() {
-    if (resetting || !window.confirm("Восстановить автоматические операции и снять назначения? Сохранённая версия останется в истории.")) return;
+    if (resetting || !window.confirm("Восстановить автоматические операции, снять назначения и расчёты? Сохранённая версия останется в истории.")) return;
     setResetting(true);
     setResetError("");
     try {
@@ -427,6 +444,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
           Для предварительного отбора использована длина из PDF. <button className="link" onClick={() => review("length")}>Сверить размер</button>
         </p>}
         {plan.operations.map((item) => <Step key={item.id} item={item} card={card} show={show} edit={edit} handbook={handbook}
+          handbookId={plan.calculation_handbook_id}
           suggestion={proposal?.steps.find((s) => s.number === item.number)} />)}
         {!plan.operations.length && <div className="notice">
           <strong>Пока недостаточно данных для маршрута</strong>
@@ -478,7 +496,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
             <strong>Требует внимания</strong>
             <ul>{plan.warnings.map((text) => <li key={text}>{text}</li>)}</ul>
           </div>}
-          <small>Технолог проверяет порядок операций и пригодность ресурсов. Режимы и нормы времени не рассчитаны.</small>
+          <small>Технолог проверяет порядок операций, режимы и пригодность ресурсов. Тшт и Тпз не рассчитаны.</small>
           <details className="plan-metadata">
             <summary>Версии и источники</summary>
             <small>Паспорт {plan.version} · Данные {plan.input_version} · {plan.profile}</small>
@@ -489,16 +507,25 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, tap
             <button className="button" disabled={!plan.operations.length || generating} onClick={() => window.print()}>Печать черновика</button>
           </div>
         </section>
-        {plan.operations.some((step) => step.references.length > 0) &&
+        {(calculable.length > 0 || plan.operations.some((step) => step.references.length > 0)) &&
           <section className="panel plan-method">
-            <h2>Подготовка расчётов</h2>
-            <p>В каждой операции есть ссылки на страницы пособия. Выберите тему, чтобы задать вопрос по методике.</p>
+            <h2>Расчёты по операциям</h2>
+            {!!calculable.length && <div className="operation-times">{calculable.map((op) =>
+              <div key={op.id}>
+                <span>{op.number} · {op.title}</span>
+                {edit ? <button className="link" type="button" onClick={() => edit(op.id, undefined, false, true)}>
+                  {op.calculation ? "Т₀ " + formatValue(op.calculation.time_min) + " мин" : "Рассчитать"}
+                </button> : <strong>{op.calculation ? formatValue(op.calculation.time_min) + " мин" : "Нет расчёта"}</strong>}
+              </div>)}</div>}
+            {plan.operations.some((step) => step.references.length > 0) && <>
+            <p>Задать вопрос по методике</p>
             <div className="history-links">
               <button className="link" onClick={() => handbook(questions.allowance)}>Припуски</button>
               <button className="link" onClick={() => handbook(questions.cutting)}>Режимы резания</button>
               <button className="link" onClick={() => handbook(questions.timing)}>Норма времени</button>
             </div>
-            <small>Для расчёта по заказу нужны проверенные условия операции и нормы предприятия.</small>
+            </>}
+            <small>Основное время учитывает только рабочие ходы. Для нормирования нужны проверенные условия операции и нормы предприятия.</small>
           </section>}
         {plan.operations.some((step) => step.tools.length > 0) && <PlanToolsSummary plan={plan} show={show} />}
         {card.stage === "review" && (plan.operations.some((step) => step.kind === "threading") ||

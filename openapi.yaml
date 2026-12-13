@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.9.0
+  version: 1.10.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -1669,6 +1669,8 @@ paths:
       description: |-
         Использует текущую версию карточки, её чертёж и связанный снимок склада.
         В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
+        Поле calculation возвращает сохранённый расчёт при совпадении условий операции и назначений.
+        Для просмотра страниц из calculation.pages используйте calculation_handbook_id и номер страницы DjVu.
         При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
         Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
       operationId: getProcessPlan
@@ -1703,13 +1705,18 @@ paths:
     put:
       tags: [Review]
       operationId: saveProcessPlan
-      summary: Сохранить операции, оборудование и инструмент либо восстановить автоматический маршрут
+      summary: Сохранить операции, назначения и расчёты либо восстановить автоматический маршрут
       description: |-
         Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
         Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
         Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
         доступной выбранной версии. В каждой операции разрешено до 20 позиций режущего инструмента.
         Сервер проверяет снимок склада и общую потребность по каждой строке во всех шагах.
+        Для точения и сверления передайте исходные данные в operations[].calculation.
+        Сервер пересчитает результат. При наличии свёрл с известным диаметром для сверления
+        диаметр в расчёте должен совпасть хотя бы с одним из них.
+        При точении диаметр и длина обрабатываемой поверхности не должны превышать
+        известные пределы назначенного станка. Ходы врезания и перебега проверяют отдельно.
         Назначения не резервируют оборудование и остатки.
         Недопустимая стадия паспорта даёт 409 invalid_stage. Неверные поля и назначение дают 422 invalid_field
         и 422 invalid_selection соответственно.
@@ -1872,6 +1879,75 @@ paths:
                   message: Данные изменились. Обновите паспорт детали.
                   request_id: rq1
                   retryable: false
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /projects/{project_id}/cards/{card_id}/process-plan/calculation:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: previewOperationCalculation
+      summary: Рассчитать режим и основное время точения или сверления без записи
+      description: |-
+        Нужны действующая версия паспорта, стадия review и разрешённый Origin.
+        Предварительный расчёт доступен до сохранения операции. If-Match и Idempotency-Key не требуются.
+        Для сохранения передайте inputs в поле calculation нужной операции при вызове saveProcessPlan.
+        При смене версии паспорта вернётся 409 version_conflict, при недоступной стадии — 409 invalid_stage.
+        Превышение расчётных оборотов или подачи, повтор поправки и несовместимые коэффициенты дают 422.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: Разрешённый источник запроса.
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MachiningPreviewRequest'
+            example:
+              version: 4
+              kind: drilling
+              inputs:
+                diameter_mm: '10'
+                length_mm: '18'
+                approach_mm: '2'
+                overrun_mm: '0'
+                count: 4
+                feed_mm_rev: '0.1'
+                base_speed_m_min: '25'
+                geometry_source: Учебный пример М-02
+                regime_source: Учебный пример М-02
+                selected_rpm: '600'
+                machine_source: Учебный пример М-02
+                factors:
+                  - target: speed
+                    name: Учебная поправка
+                    value: '0.8'
+                    source: Учебный пример М-02
+      responses:
+        '200':
+          description: Расчёт с формулами, подстановками, источниками и предупреждениями для проверки технологом.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachiningPreview'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/ValidationError'
         '503':
@@ -3846,6 +3922,197 @@ components:
           items:
             $ref: '#/components/schemas/MachineMatch'
 
+    MachiningDecimal:
+      type: string
+      pattern: '^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$'
+      description: Десятичная строка с точкой, до шести цифр в каждой части.
+
+    MachiningPositive:
+      $ref: '#/components/schemas/MachiningDecimal'
+      not: {pattern: '^0(?:\.0+)?$'}
+      description: Строго положительная величина.
+
+    MachiningSource:
+      type: string
+      minLength: 3
+      maxLength: 240
+      pattern: '^(?=\s*\S.+\S\s*$)[^\x00-\x1f]+$'
+      description: Укажите название и место в источнике, например страницу, таблицу или строку.
+
+    MachiningFactor:
+      type: object
+      additionalProperties: false
+      required: [target, name, value, source]
+      properties:
+        target:
+          type: string
+          enum: [speed, feed]
+          description: Поправка к скорости резания или подаче на оборот.
+        name: {type: string, minLength: 1, maxLength: 60, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
+        value:
+          $ref: '#/components/schemas/MachiningPositive'
+        source:
+          $ref: '#/components/schemas/MachiningSource'
+
+    MachiningInput:
+      type: object
+      additionalProperties: false
+      required:
+        - diameter_mm
+        - length_mm
+        - approach_mm
+        - overrun_mm
+        - count
+        - feed_mm_rev
+        - base_speed_m_min
+        - geometry_source
+        - regime_source
+        - factors
+      properties:
+        diameter_mm:
+          $ref: '#/components/schemas/MachiningPositive'
+          description: Диаметр обработки при точении или диаметр сверла, мм.
+        length_mm:
+          $ref: '#/components/schemas/MachiningPositive'
+          description: Длина одного прохода или глубина одного отверстия без дополнительных перемещений, мм.
+        approach_mm:
+          $ref: '#/components/schemas/MachiningDecimal'
+          description: Врезание, мм. Допускается ноль.
+        overrun_mm:
+          $ref: '#/components/schemas/MachiningDecimal'
+          description: Перебег, мм. Допускается ноль.
+        count:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: Число одинаковых проходов или отверстий на одной детали.
+        feed_mm_rev:
+          $ref: '#/components/schemas/MachiningPositive'
+          description: Исходная подача, мм/об.
+        base_speed_m_min:
+          $ref: '#/components/schemas/MachiningPositive'
+          description: Исходная скорость резания, м/мин.
+        geometry_source:
+          $ref: '#/components/schemas/MachiningSource'
+        regime_source:
+          $ref: '#/components/schemas/MachiningSource'
+        factors:
+          type: array
+          maxItems: 4
+          description: |-
+            Для точения допустимы до двух поправок к скорости.
+            Для сверления допустимы до трёх поправок к скорости и одна к подаче.
+            Передайте пустой массив при отсутствии поправок. Для каждого коэффициента обязателен источник.
+          items:
+            $ref: '#/components/schemas/MachiningFactor'
+          allOf:
+            - contains: {properties: {target: {const: speed}}}
+              minContains: 0
+              maxContains: 3
+            - contains: {properties: {target: {const: feed}}}
+              minContains: 0
+              maxContains: 1
+        selected_rpm:
+          description: Выбранная частота вращения шпинделя, об/мин. Не должна превышать расчётную.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningPositive'
+            - type: 'null'
+        selected_feed_mm_rev:
+          description: Выбранная подача, мм/об. Не должна превышать расчётную.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningPositive'
+            - type: 'null'
+        machine_source:
+          description: Источник выбранных параметров станка. Обязателен при выборе частоты вращения или подачи.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningSource'
+            - type: 'null'
+      if:
+        anyOf:
+          - required: [selected_rpm]
+            properties: {selected_rpm: {type: string}}
+          - required: [selected_feed_mm_rev]
+            properties: {selected_feed_mm_rev: {type: string}}
+      then:
+        required: [machine_source]
+        properties: {machine_source: {type: string}}
+
+    MachiningLine:
+      type: object
+      additionalProperties: false
+      required: [label, formula, substitution, value, unit]
+      properties:
+        label: {type: string}
+        formula: {type: string}
+        substitution: {type: string}
+        value: {type: string}
+        unit: {type: string}
+
+    MachiningCalculation:
+      type: object
+      additionalProperties: false
+      description: Расчёт основного времени для сверки. Не устанавливает Тшт, Тпз и производственные нормативы.
+      required: [profile, kind, inputs, lines, estimate, rpm, speed_m_min, feed_mm_min, time_min, warnings, pages]
+      properties:
+        profile: {type: string, description: Версия расчётной методики.}
+        kind: {type: string, enum: [turning, drilling]}
+        inputs:
+          $ref: '#/components/schemas/MachiningInput'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/MachiningLine'
+        estimate:
+          $ref: '#/components/schemas/MachiningLine'
+          description: Отдельная укрупнённая оценка для одного прохода без добавок к длине.
+        rpm: {type: string, description: 'Принятая частота вращения, об/мин.'}
+        speed_m_min: {type: string, description: 'Скорость резания при принятой частоте, м/мин.'}
+        feed_mm_min: {type: string, description: 'Минутная подача, мм/мин.'}
+        time_min: {type: string, description: 'Основное время на указанное число проходов или отверстий одной детали, мин.'}
+        warnings:
+          type: array
+          items: {type: string}
+        pages:
+          type: array
+          description: Физические страницы пособия в файле DjVu.
+          items: {type: integer, minimum: 1, maximum: 500}
+      if: {properties: {kind: {const: turning}}}
+      then:
+        properties:
+          inputs:
+            $ref: '#/components/schemas/TurningFactorLimits'
+
+    TurningFactorLimits:
+      description: Для точения допустимы только поправки к скорости.
+      properties:
+        factors:
+          maxItems: 2
+          items: {properties: {target: {const: speed}}}
+
+    MachiningPreviewRequest:
+      type: object
+      additionalProperties: false
+      required: [version, kind, inputs]
+      properties:
+        version: {type: integer, minimum: 1, description: Текущая версия паспорта.}
+        kind: {type: string, enum: [turning, drilling]}
+        inputs:
+          $ref: '#/components/schemas/MachiningInput'
+      if: {properties: {kind: {const: turning}}}
+      then:
+        properties:
+          inputs:
+            $ref: '#/components/schemas/TurningFactorLimits'
+
+    MachiningPreview:
+      type: object
+      additionalProperties: false
+      required: [version, calculation]
+      properties:
+        version: {type: integer, minimum: 1}
+        calculation:
+          $ref: '#/components/schemas/MachiningCalculation'
+
     OperationEdit:
       type: object
       additionalProperties: false
@@ -3865,6 +4132,13 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Id'
             - type: 'null'
+        calculation:
+          description: |-
+            Исходные данные для пересчёта. null удаляет расчёт. При пропуске поля сохраняется
+            совместимый результат операции с тем же id, в том числе при перестановке операций.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningInput'
+            - type: 'null'
         tools:
           type: array
           maxItems: 20
@@ -3873,6 +4147,13 @@ components:
           items:
             $ref: '#/components/schemas/OperationToolPick'
       allOf:
+        - if: {properties: {kind: {not: {enum: [turning, drilling]}}}}
+          then: {properties: {calculation: {type: 'null'}}}
+        - if: {properties: {kind: {const: turning}}}
+          then:
+            properties:
+              calculation:
+                $ref: '#/components/schemas/TurningFactorLimits'
         - if: {properties: {kind: {enum: [preparation, casting, finishing, inspection]}}}
           then: {properties: {tools: {maxItems: 0}}}
         - if: {properties: {kind: {const: turning}}}
@@ -3894,7 +4175,7 @@ components:
             - $ref: '#/components/schemas/Id'
             - type: 'null'
         operations:
-          description: Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки и назначения.
+          description: Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки, назначения и расчёты.
           anyOf:
             - type: array
               minItems: 1
@@ -3938,6 +4219,11 @@ components:
           description: Сохранённые позиции инструмента. В прежних версиях поле может отсутствовать.
           items:
             $ref: '#/components/schemas/OperationTool'
+        calculation:
+          description: Снимок расчёта на момент сохранения версии паспорта.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningCalculation'
+            - type: 'null'
 
     SavedProcessPlan:
       type: object
@@ -4016,6 +4302,11 @@ components:
           description: Методические ссылки, отдельно от фрагментов чертежа. Пустой список, если оснований нет.
           items:
             $ref: '#/components/schemas/MethodReference'
+        calculation:
+          description: Сохранённый расчёт при совпадении условий операции и назначенных ресурсов.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningCalculation'
+            - type: 'null'
 
     BatchSize:
       type: [integer, 'null']
@@ -4091,7 +4382,7 @@ components:
     ProcessPlan:
       type: object
       additionalProperties: false
-      description: Предварительная сверка без расчёта режимов и норм времени, утверждения маршрута и допуска в производство.
+      description: Предварительный маршрут с расчётами режимов и основного времени точения и сверления. Допуск в производство отсутствует.
       required:
         - card_id
         - edited
@@ -4130,6 +4421,11 @@ components:
           enum: [shaft, housing, unknown]
         drawing_version_id:
           $ref: '#/components/schemas/Id'
+        calculation_handbook_id:
+          description: Версия учебного пособия для просмотра страниц из calculation.pages или null при отсутствии издания.
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
         equipment_sources:
           type: array
           items:

@@ -280,14 +280,47 @@ def run(client: httpx.Client) -> None:
         "ApiError",
         422,
     )
+    inputs = {
+        "diameter_mm": "10",
+        "length_mm": "18",
+        "approach_mm": "2",
+        "overrun_mm": "0",
+        "count": 4,
+        "feed_mm_rev": "0.1",
+        "base_speed_m_min": "25",
+        "factors": [
+            {"target": "speed", "name": "Условная поправка", "value": "0.8", "source": "Пример М-02"}
+        ],
+        "selected_rpm": "600",
+        "machine_source": "Пример М-02",
+        "geometry_source": "Пример М-02",
+        "regime_source": "Пример М-02",
+    }
+    preview = body(
+        client.post(
+            plan_url + "/calculation",
+            json={"version": plan["version"], "kind": "drilling", "inputs": inputs},
+        ),
+        "MachiningPreview",
+    )
+    check(
+        preview["calculation"]["time_min"] == "1.333333"
+        and preview["calculation"]["estimate"]["value"] == "0.0936",
+        "Расчёт рабочих ходов или оценка одного отверстия не совпали с примером М-02",
+    )
+    drilling = dict(
+        step, id="manual-" + uuid4().hex, kind="drilling", title="Учебное сверление",
+        surface="Четыре отверстия", description="Проверка расчёта М-02.", calculation=inputs,
+    )
     edit_headers = write_headers()
-    edit = {"operations": [step], "equipment_version_id": None}
+    edit = {"operations": [step, drilling], "equipment_version_id": None}
     edited = body(client.put(plan_url, headers=edit_headers, json=edit), "Card")
     manual = body(client.get(plan_url), "ProcessPlan")
     check(
         manual["edited"]
         and manual["operations"][0]["origin"] == "manual"
         and manual["operations"][0]["tools"] == []
+        and manual["operations"][1]["calculation"] == preview["calculation"]
         and edited["plan_edit"]["operations"][0]["id"] == step["id"]
         and edited["input_version"] == reviewed["input_version"],
         "Правка маршрута изменила исходные данные",

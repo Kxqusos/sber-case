@@ -252,14 +252,22 @@ def _invalidate_plan(row, state, event_type):
             state["plan_edit"] = {**plan, "operations": steps}
             return "Изменена выноска. Проверьте назначения на резьбовых операциях."
         return None
-    if not any(step["machine"] or step.get("tools") for step in plan["operations"]):
+    if not any(
+        step["machine"] or step.get("tools") or step.get("calculation")
+        for step in plan["operations"]
+    ):
         return None
     if event_type == "extraction_completed" or changed:
+        steps = []
+        for step in plan["operations"]:
+            cleared = {**step, "machine": None, "tools": []}
+            cleared.pop("calculation", None)
+            steps.append(cleared)
         state["plan_edit"] = {
             **plan,
-            "operations": [{**step, "machine": None, "tools": []} for step in plan["operations"]],
+            "operations": steps,
         }
-        return "Данные чертежа обновлены. Назначения станков и инструмента сняты, порядок операций сохранён."
+        return "Данные чертежа обновлены. Назначения станков, инструмента и расчёты сняты, порядок операций сохранён."
     return None
 
 
