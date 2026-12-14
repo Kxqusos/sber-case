@@ -20,7 +20,7 @@ from app import (
 )
 from app.cards import active, detail, etag, get_row, require_edit, save_version
 from app.documents import get_source
-from app.http import USER, Access, Problem, command, missing, utc
+from app.http import Access, Problem, command, current_user, missing, utc
 from app.search import Identifier
 
 router = APIRouter(prefix="/cards/{card_id}/process-plan")
@@ -158,7 +158,7 @@ def finalize_route(project_id: str, card_id: str, db: Access, request: Request, 
         snapshot["finalization"] = {
             "version": card["version"] + 1,
             "at": utc(datetime.now(UTC)),
-            "author": USER["display_name"],
+            "author": current_user()["display_name"],
             "designation": data.designation,
         }
         row = save_version(

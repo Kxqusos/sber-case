@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError } from "@/lib/api";
+import { ApiError, sessionResumed } from "@/lib/api";
 
 export function message(error: unknown) {
   return error instanceof ApiError ? error.message : "Нет связи с сервером. Проверьте подключение.";
@@ -19,7 +19,14 @@ export function useRequest<T>(load: (signal: AbortSignal) => Promise<T>, delay =
         const value = await load(controller.signal);
         if (active) setResponse({ value, load, revision });
       } catch (error) {
-        if (active) setResponse({ error: message(error), load, revision });
+        if (!active) return;
+        // Only reload queries. Save commands need another explicit user action.
+        if (error instanceof ApiError && error.status === 401) {
+          window.addEventListener(sessionResumed, () => retry((n) => n + 1), {
+            once: true, signal: controller.signal,
+          });
+        }
+        setResponse({ error: message(error), load, revision });
       }
     }, delay);
     return () => { active = false; controller.abort(); clearTimeout(timer); };

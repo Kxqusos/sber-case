@@ -1,8 +1,7 @@
-import secrets
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -10,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from app import (
+    auth,
     cards,
     documents,
     engineering_routes,
@@ -23,9 +23,19 @@ from app import (
     search,
     time_standards,
 )
-from app.db import DB, demo_mode, demo_seed, engine, origins, storage
+from app.db import DB, demo_seed, engine, origins, storage
 from app.demo import seed
-from app.http import PROJECT, USER, Access, Limit, Problem, fingerprint, missing
+from app.http import (
+    PROJECT,
+    Access,
+    Limit,
+    Problem,
+    current_user,
+    fingerprint,
+    missing,
+    paginate,
+    utc,
+)
 from app.pdf import MAX_BYTES
 
 
@@ -114,32 +124,12 @@ def ready(db: DB):
     return {"status": "ok"}
 
 
-@api.post("/demo/session", operation_id="startDemoSession")
-def login(db: DB, request: Request, response: Response):
-    if not demo_mode:
-        raise missing()
-    token = secrets.token_urlsafe(32)
-    db.execute(text("DELETE FROM sessions WHERE expires_at <= now()"))
-    db.execute(
-        text("""INSERT INTO sessions(token_hash,user_id,expires_at)
-        VALUES (:token,:user,now()+interval '8 hours')"""),
-        {"token": fingerprint(token), "user": USER["id"]},
-    )
-    response.set_cookie(
-        "session",
-        token,
-        max_age=8 * 3600,
-        path="/api/v1",
-        httponly=True,
-        secure=request.headers["origin"].startswith("https://"),
-        samesite="strict",
-    )
-    return USER
+api.include_router(auth.router)
 
 
 @api.get("/me", operation_id="getCurrentUser")
 def me(db: Access):
-    return USER
+    return current_user()
 
 
 @api.get("/projects", operation_id="listProjects")
@@ -150,6 +140,30 @@ def projects(db: Access, limit: Limit = 25):
 @project.get("", operation_id="getProject")
 def current_project(project_id: str, db: Access):
     return PROJECT
+
+
+@project.get("/members", operation_id="listMembers")
+def members(project_id: str, db: Access, limit: Limit = 25, cursor: str | None = None):
+    """Only public identity fields are visible to other project participants."""
+
+    def present(row):
+        user = {"id": row["id"], "display_name": row["display_name"]}
+        stamp = utc(row["updated_at"])
+        return {
+            "user": user,
+            "roles": PROJECT["roles"],
+            "can_issue": False,
+            "etag": '"' + fingerprint([user, stamp]) + '"',
+            "updated_at": stamp,
+        }
+
+    if auth.mode == "local":
+        source = "SELECT CAST(:id AS text) AS id, CAST(:display_name AS text) AS display_name, CAST(:stamp AS timestamptz) AS updated_at"
+        params = {**current_user(), "stamp": PROJECT["updated_at"]}
+    else:
+        source = "SELECT id,display_name,updated_at FROM accounts WHERE active"
+        params = {}
+    return paginate(db, source, params, limit, cursor, present)
 
 
 project.include_router(inventory.router)

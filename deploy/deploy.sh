@@ -32,26 +32,31 @@ compose() {
 }
 
 activate() {
+  # Never put a build with anonymous demo sessions behind the public gateway.
+  compose "$1" run --rm --no-deps -T backend python -c 'from app import auth; assert auth.mode == "password"' </dev/null || return 1
   compose "$1" up -d --wait --wait-timeout 120 --no-build --pull never || return 1
   compose "$1" exec -T worker python -c 'from app.db import engine; engine.connect().close()' || return 1
-  # Test the session cookie through the frontend without publishing its port.
+  compose "$1" exec -T backend python -m app.accounts check || return 1
+  # Check the login boundary without storing a user credential in CI.
   compose "$1" exec -T frontend node -e '
     (async () => {
       const base = "http://127.0.0.1:3000/api/v1";
       const anon = await fetch(base + "/me");
       if (anon.status !== 401) throw Error("Anonymous access to API");
-      const login = await fetch(base + "/demo/session", {
+      const config = await fetch(base + "/auth/config");
+      if (!config.ok || (await config.json()).mode !== "password") throw Error("Password mode required");
+      const bypass = await fetch(base + "/demo/session", {
         method: "POST", headers: { Origin: process.argv[1] }
       });
-      if (!login.ok) throw Error("Login failed");
-      const cookie = login.headers.get("set-cookie").split(";")[0];
-      const projects = await fetch(base + "/projects", { headers: { cookie } });
-      if (!projects.ok || !(await projects.json()).items.length) throw Error("No project");
+      if (bypass.status !== 404 || bypass.headers.has("set-cookie")) throw Error("Demo login accessible");
+      const projects = await fetch(base + "/projects");
+      if (projects.status !== 401) throw Error("Project access without a session");
     })()
   ' "$(sed -n 's/^APP_ORIGIN=//p' .env)" || return 1
   local ip
   ip=$(sed -n 's/^ZT_IP=//p' .env)
-  [[ $(curl -sS -m 8 -o /dev/null -w '%{http_code}' "http://$ip:8080/") == 401 ]]
+  [[ $(curl -sS -m 8 -o /dev/null -w '%{http_code}' "http://$ip:8080/") == 200 ]] || return 1
+  [[ $(curl -sS -m 8 -o /dev/null -w '%{http_code}' "http://$ip:8080/api/v1/me") == 401 ]]
 }
 
 compose candidate.env config --quiet

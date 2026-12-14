@@ -231,22 +231,25 @@ export function ReviewSheet({
         <DrawingViewer version={card.drawing_version_id} page={page}
           goTo={(next) => { setPage(next); setSelection(undefined); }}
           highlight={address} selection={selection} sourceId={source?.id} verified={!!active?.confirmed}
-          onSelect={busy ? undefined : setSelection} caption={active ? caption(active, source) : "Чертёж детали"} />
+          onSelect={busy || !card.available_actions.includes("extract") ? undefined : setSelection}
+          caption={active ? caption(active, source) : "Чертёж детали"} />
         <Passport card={card} verified={complete} />
       </div>
       <section className="panel review-panel">
         {draft ? (
           <>
             <h2>Сверка с чертежом</h2>
-            <div className="review-note">
-              <Icon name="info" />
-              <div><strong>Исполнение {card.execution} · Рис. {card.figure}</strong>
-                <p>Сервис прочитает {selection ? "выделенный фрагмент" : "текущий лист"} и предложит значения. Проверьте каждое по чертежу.</p>
+            {card.available_actions.includes("extract") && <>
+              <div className="review-note">
+                <Icon name="info" />
+                <div><strong>Исполнение {card.execution} · Рис. {card.figure}</strong>
+                  <p>Сервис прочитает {selection ? "выделенный фрагмент" : "текущий лист"} и предложит значения. Проверьте каждое по чертежу.</p>
+                </div>
               </div>
-            </div>
-            <button className="button" disabled={busy} onClick={extract}>
-              {busy ? "Запускаем…" : selection ? "Сверить область" : "Начать сверку"}<Icon name="arrow-right" />
-            </button>
+              <button className="button" disabled={busy} onClick={extract}>
+                {busy ? "Запускаем…" : selection ? "Сверить область" : "Начать сверку"}<Icon name="arrow-right" />
+              </button>
+            </>}
             {sorted.length > 0 && (
               <div>
                 <h3>Исходные значения</h3>
@@ -255,14 +258,16 @@ export function ReviewSheet({
                 </dl>
               </div>
             )}
-            <button className="link" disabled={busy} onClick={editCard}>Изменить данные</button>
+            {card.available_actions.includes("edit") &&
+              <button className="link" disabled={busy} onClick={editCard}>Изменить данные</button>}
           </>
         ) : processing || queued ? (
           <div className="review-wait" role="status">
             <h2>{processing ? "Читаем чертёж" : card.latest_job?.type === "report" ? "Готовим PDF" : "Проверяем изменения"}</h2>
             <progress aria-label="Обработка задания" />
             <p>Можно вернуться к реестру. Обработка продолжится в фоне.</p>
-            {processing && <p>Для самостоятельной сверки перейдите в ручной режим. Текущий анализ будет остановлен.</p>}
+            {processing && card.available_actions.includes("manual_review") &&
+              <p>Для самостоятельной сверки перейдите в ручной режим. Текущий анализ будет остановлен.</p>}
           </div>
         ) : (
           <>

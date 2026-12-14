@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.14.0
+  version: 1.15.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
     При изменении через cookie сервер проверяет происхождение запроса и защиту от CSRF.
-    Каждая команда записи получает Idempotency-Key. Успешный повтор возвращает прежний результат до проверки устаревшей версии.
+    Каждая команда записи в проект получает Idempotency-Key. Вход и выход используют отдельный протокол сессии.
     Для команд над карточкой, заданием и членством передайте If-Match именно этого ресурса.
     Для фоновой команды используйте Location для опроса задания. При завершении повторно прочитайте карточку.
     Списки возвращают items и next_cursor. Для поиска инструмента по операции используется next_offset.
@@ -46,6 +46,75 @@ tags:
     description: Состояния фоновых заданий
 paths:
 
+  /auth/config:
+    get:
+      tags: [Session]
+      operationId: getAuthConfig
+      security: []
+      summary: Получить доступный способ входа
+      responses:
+        '200':
+          description: Вход по паролю либо локальный учебный режим.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthConfig'}
+
+  /auth/login:
+    post:
+      tags: [Session]
+      operationId: login
+      security: []
+      summary: Открыть новую сессию технолога по логину и паролю
+      description: Требуется разрешённый Origin. Прежняя сессия браузера отзывается при успешном входе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: Пользователь проекта. Секрет сессии передаётся только в HttpOnly cookie.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401':
+          description: Неверный логин или пароль.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429':
+          description: Повторите вход позже.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /auth/logout:
+    post:
+      tags: [Session]
+      operationId: logout
+      security: []
+      summary: Отозвать текущую сессию и удалить cookie
+      description: Требуется разрешённый Origin. Повторный выход допустим.
+      responses:
+        '204':
+          description: Сессия закрыта.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
   /demo/session:
     post:
       tags:
@@ -54,7 +123,7 @@ paths:
       operationId: startDemoSession
       security: []
       description: |-
-        Только на локальном стенде при DEMO_MODE=true. Проверяет Origin и устанавливает
+        Только на локальном стенде при AUTH_MODE=local, DEMO_MODE=true и локальных адресах. Проверяет Origin и устанавливает
         HttpOnly cookie без передачи идентификатора сессии в JSON.
         Не меняет данные проекта и не требует Idempotency-Key.
       responses:
@@ -3527,6 +3596,21 @@ components:
       format: uri-reference
       pattern: ^/api/v1/
       description: Относительный адрес ресурса того же сервера.
+
+    AuthConfig:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [password, local]}
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: {type: string, minLength: 1, maxLength: 64, pattern: '^[^\x00-\x1f]+$'}
+        password: {type: string, format: password, writeOnly: true, minLength: 1, maxLength: 256}
 
     User:
       type: object

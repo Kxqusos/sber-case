@@ -36,7 +36,7 @@ function Source({ id }: { id: string }) {
 }
 
 function Sheet({ card }: { card: Card }) {
-  const { user } = useWorkspace();
+  const { authorName } = useWorkspace();
   const tool = card.selected_tool;
   const count = card.open_findings;
   return (
@@ -90,7 +90,7 @@ function Sheet({ card }: { card: Card }) {
         {tool ? "Позиция подтверждена без резервирования." : "Выбор инструмента не подтверждён."}
       </p>
       <p>Внутренний черновик. Не является разрешением на производство.</p>
-      <footer>Технолог　/　{card.author_id === user.id ? user.display_name : card.author_id}<small>Версия {card.version}</small></footer>
+      <footer>Технолог　/　{authorName(card.author_id)}<small>Версия {card.version}</small></footer>
     </article>
   );
 }

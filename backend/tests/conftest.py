@@ -73,6 +73,7 @@ def api(postgres, tmp_path_factory):
             env.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
             env.setenv("STORAGE_DIR", str(tmp_path_factory.mktemp("storage")))
             env.setenv("DEMO_MODE", "true")
+            env.setenv("AUTH_MODE", "local")
             env.setenv("DEMO_SEED", "false")
             env.setenv("APP_ORIGIN", "http://localhost:3000")
             from app.db import engine

@@ -1,0 +1,72 @@
+/* The same screen protects both initial navigation and a suspended editor. */
+body:has(.login-screen[open]) { overflow: hidden; }
+dialog.login-screen {
+  width: min(420px, 100% - 32px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  color: var(--text);
+  background: white;
+  box-shadow: 0 18px 58px #122b341c, 0 3px 8px #122b340a;
+}
+dialog.login-screen:focus-visible { outline: none; }
+.login-screen::backdrop {
+  background-color: var(--canvas);
+  background-image: linear-gradient(#122b3406 1px, transparent 1px),
+    linear-gradient(90deg, #122b3406 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.login-card {
+  --side: clamp(20px, 6vw, 36px);
+}
+.login-card .brand {
+  position: relative;
+  min-height: 92px;
+  padding: 0 var(--side);
+  overflow: hidden;
+  color: white;
+  background: #122b34;
+}
+.login-card .brand svg {
+  position: absolute;
+  right: -14px;
+  top: -23px;
+  width: min(150px, 36%);
+  color: #50e4b26b;
+  pointer-events: none;
+}
+.login-body { padding: 28px var(--side) 34px; }
+.login-body h1 { font-size: 23px; line-height: 30px; }
+.login-body h1 + p { margin-top: 8px; }
+.login-body form { display: grid; gap: 18px; margin-top: 20px; }
+.login-body label { display: block; font-size: 14px; font-weight: 500; }
+.login-body input { margin-top: 6px; font-size: 16px; }
+.login-password { position: relative; }
+.login-password input { padding-right: 94px; }
+.login-password .link { position: absolute; right: 3px; bottom: 3px; height: 38px; padding: 0 10px; font-size: 13px; }
+.login-body .button { width: 100%; height: 44px; margin-top: 6px; justify-content: center; font-size: 15px; }
+.login-body .notice { padding: 6px 0; }
+.profile .profile-details { z-index: 20; max-width: calc(100vw - 24px); overflow-wrap: anywhere; }
+.profile .username { max-width: 22ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.profile .logout {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  color: var(--primary);
+  text-align: left;
+}
+.profile .logout:hover { text-decoration: underline; }
+.profile .logout[aria-disabled=true] { color: var(--muted); cursor: wait; }
+@media (max-width: 420px) {
+  .login-card .brand { min-height: 76px; }
+  .login-card .brand svg { top: -15px; right: -20px; }
+  .login-body { padding-block: 22px 26px; }
+}
+@media print {
+  .login-screen { display: none; }
+}

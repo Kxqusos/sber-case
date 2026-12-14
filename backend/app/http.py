@@ -2,7 +2,8 @@ import base64
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -10,7 +11,7 @@ from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, text
 
-from app.db import DB, demo_mode
+from app.db import DB
 
 USER = {"id": "anna", "display_name": "Анна Котова"}
 PROJECT = {
@@ -51,24 +52,38 @@ def fingerprint(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+_identity: ContextVar[dict | None] = ContextVar("account", default=None)
+
+
+def current_user():
+    """Only the seed, CLI and background code run outside an authenticated request."""
+    return _identity.get() or USER
+
+
 def authorized(request: Request, db: DB) -> Connection:
-    token = request.cookies.get("session")
-    if (
-        not demo_mode
-        or not token
-        or not db.scalar(
-            text("""SELECT 1 FROM sessions WHERE token_hash=:token AND user_id=:user
-                AND expires_at > now()"""),
-            {"token": fingerprint(token), "user": USER["id"]},
-        )
-    ):
+    from app.auth import session_user
+
+    principal = session_user(request, db)
+    if principal is None:
         raise Problem(401, "session_required", "Войдите в систему ещё раз.")
     if request.path_params.get("project_id", PROJECT["id"]) != PROJECT["id"]:
         raise missing()
+    request.state.principal = principal
     return db
 
 
-Access = Annotated[Connection, Depends(authorized, scope="function")]
+async def scoped_user(
+    request: Request, db: Annotated[Connection, Depends(authorized, scope="function")]
+) -> AsyncIterator[Connection]:
+    # Bind in the async request task so sync endpoints inherit the right identity.
+    token = _identity.set(request.state.principal)
+    try:
+        yield db
+    finally:
+        _identity.reset(token)
+
+
+Access = Annotated[Connection, Depends(scoped_user, scope="function")]
 
 
 def command(
@@ -77,7 +92,9 @@ def command(
     key = request.headers.get("idempotency-key", "")
     if not re.fullmatch(r"[!-~]{1,255}", key):
         raise Problem(400, "key_required", "Передайте ключ повтора команды.")
-    scope = fingerprint([PROJECT["id"], USER["id"], request.method, request.url.path, key])
+    scope = fingerprint(
+        [PROJECT["id"], current_user()["id"], request.method, request.url.path, key]
+    )
     digest = fingerprint([payload, request.headers.get("if-match")])
     # Serialise identical keys even before the first transaction inserts its result.
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id, 0))"), {"id": scope})
@@ -109,7 +126,7 @@ def command(
         {
             "id": request.state.request_id,
             "project": PROJECT["id"],
-            "user": USER["id"],
+            "user": current_user()["id"],
             "action": request.scope["route"].operation_id,
             "target": body.get("id") or body.get("card_id") or body["document_id"],
             "version": body.get("version"),

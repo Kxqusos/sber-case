@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, changeRoute, getCard, saveProcessPlan, saveTiming, type RouteCommand, type Schema } from "@/lib/api";
+import { ApiError, changeRoute, getCard, saveProcessPlan, saveTiming, sessionResumed, type RouteCommand, type Schema } from "@/lib/api";
 import {
   createEvidence, getReviewJob, submitReview, type PdfAddress, type ReviewCommand, type Version,
 } from "@/lib/review";
@@ -13,6 +13,7 @@ import { CardRules } from "./rules";
 import { DocumentSearch } from "./document-search";
 import { ToolPanel } from "./tool-panel";
 import { Icon, numberOf, Status, Tile } from "./ui";
+import { useWorkspace } from "./workspace";
 
 type Tab = "review" | "tools" | "plan" | "details" | "history" | "report" | "rules" | "search";
 type Props = {
@@ -22,6 +23,7 @@ type Props = {
 
 /** One source of truth for card versions across the drawing, history and stock tabs. */
 export function ReviewWorkspace({ initial, renderDetails }: Props) {
+  const { user } = useWorkspace();
   const [current, setCurrent] = useState(initial);
   const [tab, setTab] = useState<Tab>(initial.card.stage === "draft" ? "review" : "plan");
   const sections = useRef<HTMLElement>(null);
@@ -84,6 +86,12 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         if (updated.error && !controller.signal.aborted) setError(updated.error.message);
       } catch (e) {
         if (controller.signal.aborted) return;
+        if (e instanceof ApiError && e.status === 401) {
+          window.addEventListener(sessionResumed, () => setRetry((n) => n + 1), {
+            once: true, signal: controller.signal,
+          });
+          return;
+        }
         if (e instanceof ApiError && [0, 429, 502, 503, 504].includes(e.status) && retries < 3) {
           timer = setTimeout(poll, 2000 * 2 ** retries++);
           return;
@@ -193,6 +201,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
           <div className="review-title-main">
             <div><h1>{card.name}</h1><Status stage={card.stage} /></div>
             <small>{numberOf(card.series_id)} · Исп. {card.execution} · Рис. {card.figure}
+              {card.author_id !== user.id && " · Только просмотр"}
               {card.batch_size != null && " · Партия " + card.batch_size.toLocaleString("ru-RU") + " шт."}</small>
           </div>
           {tab === "plan" && allow("edit") && <button className="review-outline edit-part" aria-label="Изменить параметры" disabled={busy} onClick={() => open("details", true)}>

@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import Connection, text
 
 from app.db import storage
-from app.http import USER, Access, Limit, Problem, command, missing, paginate, utc
+from app.http import Access, Limit, Problem, command, current_user, missing, paginate, utc
 from app.pdf import MAX_BYTES
 
 router = APIRouter()
@@ -118,7 +118,7 @@ def upload(project_id: str, db: Access, request: Request, file: UploadFile, kind
                     "name": filename,
                     "hash": digest,
                     "size": file.size,
-                    "user": USER["id"],
+                    "user": current_user()["id"],
                 },
             )
             db.execute(

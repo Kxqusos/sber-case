@@ -8,6 +8,7 @@ x-app: &app
     STORAGE_DIR: /app/storage
     APP_ORIGIN: http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
     DEMO_MODE: "true"
+    AUTH_MODE: "${AUTH_MODE:-local}"
     DEMO_SEED: "${DEMO_SEED:-true}"
   networks: [private]
   volumes:

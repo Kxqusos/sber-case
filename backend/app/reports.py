@@ -10,13 +10,13 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 
-from app import rules
+from app import auth, rules
 from app.cards import Label, get_row, require_edit
 from app.db import engine, storage
 from app.decisions import Input
 from app.documents import get_source, version
 from app.evidence import get_evidence
-from app.http import USER, Access, Limit, Problem, command, missing, paginate, utc
+from app.http import Access, Limit, Problem, command, missing, paginate, utc
 from app.inventory import metadata
 from app.review import enqueue, history_entry
 
@@ -91,16 +91,24 @@ def report_inputs(job, report_id, created_at):
     params = {"project": project, "card": card_id, "version": job["version"] - 1}
     with engine.begin() as db:
         row = get_row(db, project, card_id)
-        if row["author_id"] != USER["id"] or row["version"] != job["version"] or row["sample"]:
+        author = auth.worker_user(db, job["author_id"])
+        if (
+            not author
+            or row["author_id"] != author["id"]
+            or row["version"] != job["version"]
+            or row["sample"]
+        ):
             raise missing()
         card = db.scalar(
             text("""SELECT snapshot FROM card_versions WHERE project_id=:project
               AND card_id=:card AND version=:version"""),
             params,
         )
+        if not card or card["author_id"] != author["id"]:
+            raise missing()
         source = version(get_source(db, project, card["drawing_version_id"]))
         source.update(
-            author_name=USER["display_name"], generated_at=created_at, report_id=report_id
+            author_name=author["display_name"], generated_at=created_at, report_id=report_id
         )
         if card["catalog_snapshot_id"]:
             catalog = metadata(db, project, card["catalog_snapshot_id"])
@@ -162,7 +170,7 @@ def generate(job):
         "input_version": card["input_version"],
         "check_run_id": card["check_run_id"],
         "template_version": "draft-v2",
-        "author_id": USER["id"],
+        "author_id": card["author_id"],
         "created_at": created_at,
         "sha256": hashlib.sha256(pdf).hexdigest(),
         "filename": f"draft-{report_id}.pdf",

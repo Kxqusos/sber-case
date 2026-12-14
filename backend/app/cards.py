@@ -10,7 +10,7 @@ from sqlalchemy import Connection, text
 from app import operations, rules
 from app.documents import get_source
 from app.drawing import check_variant
-from app.http import CATALOG, USER, Access, Limit, Problem, command, missing, paginate, utc
+from app.http import CATALOG, Access, Limit, Problem, command, current_user, missing, paginate, utc
 
 router = APIRouter()
 Label = Annotated[
@@ -80,7 +80,7 @@ def summary(row):
     }
 
 
-def detail(row):
+def detail(row, *, viewer_id=None):
     card = summary(row)
     checked = row["stage"] in ("ready", "issued")
     card.update(
@@ -102,9 +102,10 @@ def detail(row):
         actions.append("history")
         if (row["plan_edit"] or {}).get("finalization"):
             return card
-        if row["stage"] == "processing":
+        owner = row["author_id"] == (viewer_id or current_user()["id"])
+        if owner and row["stage"] == "processing":
             actions.append("manual_review")
-        elif row["stage"] in ("review", "draft") and not active(row):
+        elif owner and row["stage"] in ("review", "draft") and not active(row):
             actions.extend(["edit", "extract", "manual_review", "export_draft"])
             if row["stage"] == "review":
                 actions.extend(["decide", "check"])
@@ -156,9 +157,11 @@ def etag(row):
 def snapshot(
     db: Connection, row, event_type="created", *, event=None, system=False, check_run=None
 ):
-    data = detail(row)
-    actor = None if system else USER["id"]
-    metadata = {"event_type": event_type, "actor_id": actor, "evidence_ids": [], **(event or {})}
+    # A worker has no browser session. Keep the author's view in the snapshot.
+    # Reads of older versions explicitly remove all possible actions.
+    data = detail(row, viewer_id=row["author_id"])
+    actor = None if system else current_user()["id"]
+    metadata = {"evidence_ids": [], **(event or {}), "event_type": event_type, "actor_id": actor}
     db.execute(
         text("""INSERT INTO card_versions(project_id,card_id,version,snapshot,event,check_run)
         VALUES (:project,:card,:version,:snapshot,:event,:run)"""),
@@ -179,7 +182,7 @@ def active(row):
 
 
 def require_edit(row, request: Request, *, manual=False, reopen=False):
-    if row["author_id"] != USER["id"]:
+    if row["author_id"] != current_user()["id"]:
         raise Problem(403, "forbidden", "Вы не можете изменить эту карточку.")
     expected = request.headers.get("if-match")
     if not expected:
@@ -439,7 +442,7 @@ def create(project_id: str, db: Access, request: Request, draft: Draft):
             "id": uuid4().hex,
             "series": f"pr-{number:03}",
             "project": project_id,
-            "user": USER["id"],
+            "user": current_user()["id"],
             "fields": json.dumps(fields),
         }
         row = (

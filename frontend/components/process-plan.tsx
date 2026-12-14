@@ -14,6 +14,7 @@ import { AttachedTools, groupedTools, PlanTools, PlanToolsSummary } from "./plan
 import { toolKinds, toolNames } from "./operation-tools";
 import { message, useRequest } from "./requests";
 import { Failure, Icon, numberOf } from "./ui";
+import { useWorkspace } from "./workspace";
 import "@/styles/process-plan.css";
 
 type Plan = Schema["ProcessPlan"];
@@ -389,6 +390,8 @@ export function ProcessPlan({ card, reload, review, tools, save, saveTimes, comm
 function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, saveTimes, commitRoute, tapPanel, handbook }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
+  const { user } = useWorkspace();
+  const owner = user.id === card.author_id;
   const [source, show] = useState<string>();
   const [timeStep, setTimeStep] = useState<string>();
   const [develop, setDevelop] = useState<{ start?: string }>();
@@ -440,7 +443,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
       }
       return suggestion;
     } catch (reason) {
-      if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) return "stale";
+      if (reason instanceof ApiError && [403, 404, 409].includes(reason.status)) return "stale";
       throw reason;
     }
   }, [card.id, plan, equipment, modelSteps]);
@@ -453,7 +456,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
   const proposal = advice.value === "stale" ? undefined : advice.value ?? undefined;
   const generating = advice.value === undefined && !advice.error;
   const dialogs = <>
-    {checking && <RouteCheck plan={plan} card={card} submit={commitRoute} close={() => setChecking(false)}
+    {checking && <RouteCheck plan={plan} card={card} submit={owner ? commitRoute : undefined} close={() => setChecking(false)}
       engineering={engineering} timing={canTime ? setTimeStep : undefined} review={review} />}
     {develop && <EngineeringEditor plan={plan} card={card} start={develop.start}
       save={(body) => commitRoute({ action: "engineering", body })} cancel={() => setDevelop(undefined)} />}
@@ -492,7 +495,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
             {canTime && <button className="button" type="button" onClick={() => setTimeStep(plan.operations[0].id)}>
               Нормирование
             </button>}
-            {final && <button className="review-outline" onClick={() => setChecking(true)}>Вернуть в работу</button>}
+            {owner && final && <button className="review-outline" onClick={() => setChecking(true)}>Вернуть в работу</button>}
           </div>
         </div>
         {resetError && <p role="alert">{resetError} <button type="button" className="link" onClick={reload}>Обновить</button></p>}

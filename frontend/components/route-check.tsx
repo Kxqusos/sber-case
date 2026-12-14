@@ -7,7 +7,7 @@ import "@/styles/route-check.css";
 type Plan = Schema["ProcessPlan"];
 type Props = {
   plan: Plan; card: Card; close: () => void;
-  submit: (command: RouteCommand) => Promise<void>;
+  submit?: (command: RouteCommand) => Promise<void>;
   engineering?: (id?: string) => void; timing?: (id: string) => void;
   review: () => void;
 };
@@ -27,7 +27,7 @@ export function RouteCheck({ plan, card, close, submit, engineering, timing, rev
   }, []);
 
   async function commit() {
-    if (busy) return;
+    if (busy || !submit) return;
     const version = plan.version;
     setBusy(true);
     setError("");
@@ -78,7 +78,7 @@ export function RouteCheck({ plan, card, close, submit, engineering, timing, rev
             </div>}
           </section>;
         })}
-        {final ? <label>Причина возврата в работу
+        {submit && (final ? <label>Причина возврата в работу
           <input required minLength={3} maxLength={240} value={value} onChange={(e) => setValue(e.target.value)} />
         </label> : complete && <>
           <strong>Все обязательные данные заполнены</strong>
@@ -89,13 +89,13 @@ export function RouteCheck({ plan, card, close, submit, engineering, timing, rev
             <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
             Проверены последовательность обработки, базы, применимость оборудования, инструмента, режимов и нормативов.
           </label>
-        </>}
+        </>)}
         <small>Фиксация сохраняет учебную версию для сверки. Допуск в производство и подписи ответственных оформляются отдельно.</small>
         {error && <p role="alert">{error}</p>}
       </div>
       <footer>
         <button className="link" onClick={close} disabled={busy}>Закрыть</button>
-        {(complete || final) && <button className="button" onClick={commit}
+        {submit && (complete || final) && <button className="button" onClick={commit}
           disabled={busy || (final ? value.trim().length < 3 : !accepted || !value.trim() || !engineering)}>
           {busy ? "Сохраняем…" : final ? "Вернуть в работу" : "Зафиксировать маршрут"}
         </button>}

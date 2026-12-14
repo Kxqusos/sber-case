@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.cards import Label
 from app.drawing import CLAUSES, DEFAULT_FIELDS, TABLE_FIELDS
 from app.evidence import get_linked
-from app.http import USER, Problem, utc
+from app.http import Problem, current_user, utc
 
 UNITS = {"length": "mm", "contact_patch": "%", "mass": "kg"}
 FIELDS = (*UNITS, "material", "shaft_end", "thread", *TABLE_FIELDS, *CLAUSES)
@@ -165,7 +165,7 @@ def accept(entry, change):
         accepted=accepted,
         confirmed=True,
         reading_status="read",
-        confirmed_by=USER["id"],
+        confirmed_by=current_user()["id"],
         confirmed_at=utc(datetime.now(UTC)),
     )
 
@@ -193,7 +193,7 @@ def apply(db, row, items):
         if isinstance(change, ValueDecision):
             accept(field, change)
         else:
-            if isinstance(change, Clarification) and change.assignee_id != USER["id"]:
+            if isinstance(change, Clarification) and change.assignee_id != current_user()["id"]:
                 raise invalid("Получатель отсутствует в проекте.")
             if change.action == "dismiss":
                 if not change.evidence_ids:

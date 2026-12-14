@@ -6,11 +6,11 @@ from copy import deepcopy
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import inspection, reports, vision
+from app import auth, inspection, reports, vision
 from app.cards import get_row, save_version
 from app.db import engine, storage
 from app.decisions import ensure_fields
-from app.http import USER, Problem
+from app.http import Problem
 
 MESSAGES = {
     "model_unavailable": "Локальная модель недоступна. Продолжите вручную или повторите позже.",
@@ -35,8 +35,11 @@ def claim(*, draft=False):
     with engine.begin() as db:
         item = (
             db.execute(
-                text(f"""SELECT j.*, c.execution, c.figure,c.author_id FROM {table} j JOIN cards c
+                text(f"""SELECT j.*, c.execution, c.figure, c.author_id AS owner_id,
+                    v.event->>'actor_id' AS author_id FROM {table} j JOIN cards c
            ON c.id=j.card_id AND c.project_id=j.project_id
+           JOIN card_versions v ON v.project_id=j.project_id
+              AND v.card_id=j.card_id AND v.version=j.version
            WHERE j.status='queued' OR (j.status='running' AND j.lease_until<=now())
               OR (j.status='retry_wait' AND j.next_attempt_at<=now())
            ORDER BY j.updated_at,j.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED""")
@@ -63,6 +66,10 @@ def claim(*, draft=False):
         if not current:
             return None
         job = {**item, **current}
+        # A retry must still belong to the actor who requested this exact version.
+        job["authorized"] = job["author_id"] == job["owner_id"] and bool(
+            auth.worker_user(db, job["author_id"])
+        )
         running_state(db, job, "running")
         return job
 
@@ -126,7 +133,9 @@ def publish(job, readings=None, code=None, report=None, *, surfaces=None):
         ):
             return False
         if (
-            row["author_id"] != USER["id"]
+            not job["authorized"]
+            or row["author_id"] != job["author_id"]
+            or not auth.worker_user(db, job["author_id"])
             or row["version"] != job["version"]
             or row["input_version"] != job["input_version"]
             or row["drawing_version_id"] != job["document_version_id"]
@@ -175,7 +184,7 @@ def run_once():
     job = claim() or claim(draft=True)
     if not job:
         return False
-    if job["attempt"] > 2 or job["author_id"] != USER["id"]:
+    if job["attempt"] > 2 or not job["authorized"]:
         publish(job, code="dependency_unavailable")
         return True
     if job["kind"] == "report":

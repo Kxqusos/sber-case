@@ -49,7 +49,8 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
   const valid = /^[1-9]\d{0,14}$/.test(quantity);
   const same = saved && saved.quantity === quantity && saved.unit === unit && saved.evidence_id === evidence;
   const reset = !!saved && !same;
-  const locked = stale || busy || ["queued", "running", "retry_wait"].includes(card.latest_job?.status ?? "");
+  const locked = !card.available_actions.includes("edit") || stale || busy ||
+    ["queued", "running", "retry_wait"].includes(card.latest_job?.status ?? "");
   const commandKey = useCommandKey();
   const search = useMemo<Search>(() => ({
     kind: "tap", marking, evidence_id: evidence, catalog_snapshot_id: snapshot, unit,

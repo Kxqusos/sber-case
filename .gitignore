@@ -39,4 +39,5 @@ coverage/
 /frontend/next-env.d.ts
 /backend/storage/
 *.htpasswd
+/auth-initial*
 /deploy/*.env

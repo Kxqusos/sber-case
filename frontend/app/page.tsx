@@ -60,7 +60,7 @@ function RegistryRow({ card, author, selected, toggle }: {
 }
 
 export default function Registry() {
-  const { filters, setFilters, user } = useWorkspace();
+  const { filters, setFilters, authors, authorName } = useWorkspace();
   const [selected, select] = useState<CardSummary[] | null>(null);
   const [comparing, compare] = useState(false);
   const { cursors, q, stage, author_id } = filters;
@@ -96,10 +96,11 @@ export default function Registry() {
             <option value="">Все статусы</option>
             {Object.entries(stages).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
           </select>
-          <select aria-label="Автор" value={author_id}
+          <select aria-label="Автор" value={author_id} title={author_id ? authorName(author_id) : "Все авторы"}
             onChange={(event) => change({ author_id: event.target.value })}>
             <option value="">Все авторы</option>
-            <option value={user.id}>{user.display_name}</option>
+            {author_id && !authors.has(author_id) && <option value={author_id}>{authorName(author_id)}</option>}
+            {[...authors].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
           {filtered && <button className="link" type="button" onClick={() => setFilters(initialFilters)}>Сбросить</button>}
         </div>
@@ -154,7 +155,7 @@ export default function Registry() {
               <tbody>
                 {value.items.map((card) => (
                   <RegistryRow key={card.id} card={card} selected={selected} toggle={toggle}
-                    author={card.author_id === user.id ? user.display_name : card.author_id} />
+                    author={authorName(card.author_id)} />
                 ))}
               </tbody>
             </table>

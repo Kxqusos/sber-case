@@ -21,11 +21,11 @@ from app.evidence import get_linked
 from app.http import (
     CATALOG,
     PROJECT,
-    USER,
     Access,
     Limit,
     Problem,
     command,
+    current_user,
     fingerprint,
     missing,
     utc,
@@ -336,7 +336,7 @@ def select_tool(project_id: str, card_id: str, db: Access, request: Request, dat
             )
         selected = {
             "selection": data.model_dump(),
-            "confirmed_by": USER["id"],
+            "confirmed_by": current_user()["id"],
             "confirmed_at": utc(datetime.now(UTC)),
             "available": format(row["available"], "f"),
             "raw_name": row["raw_name"],

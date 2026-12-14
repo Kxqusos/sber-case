@@ -84,7 +84,7 @@ function Snapshot({ id, version, show }: { id: string; version: number; show: (i
 
 /** Browse immutable versions without replacing the live editing context. */
 export function ReviewHistory({ card }: { card: Card }) {
-  const { user } = useWorkspace();
+  const { authorName } = useWorkspace();
   const [cursors, setCursors] = useState<string[]>([]);
   const [open, setOpen] = useState<number>();
   const [source, setSource] = useState<string>();
@@ -101,7 +101,7 @@ export function ReviewHistory({ card }: { card: Card }) {
               <time dateTime={entry.occurred_at}>{dateTime(entry.occurred_at)} МСК</time>
               <div>
                 <h3>{titles[entry.event_type] ?? "Изменение проверки"}</h3>
-                <small>{entry.actor_id === null ? "Система" : entry.actor_id === user.id ? user.display_name : entry.actor_id}</small>
+                <small>{entry.actor_id === null ? "Система" : authorName(entry.actor_id)}</small>
                 {entry.reason && <p>{entry.reason}</p>}
                 {entry.decisions?.map((decision, i) => <p key={i}>{decisionText(decision)}</p>)}
                 {!!entry.evidence_ids?.length && <div className="history-links">

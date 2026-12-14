@@ -17,6 +17,16 @@ const root = "/api/v1";
 const encode = encodeURIComponent;
 // Set only after the workspace has opened the user's project in the browser.
 export let projectPath: string;
+export const sessionExpired = "techcontrol:session-expired";
+export const sessionResumed = "techcontrol:session-resumed";
+let workspace: AbortController | null = null;
+
+/** An expired or replaced session must not let old work continue under a new login. */
+export function closeWorkspace() {
+  const previous = workspace;
+  workspace = null;
+  previous?.abort();
+}
 
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -25,8 +35,14 @@ export class ApiError extends Error {
 }
 
 export async function request(path: string, init?: RequestInit): Promise<Response> {
+  const scoped = path.startsWith(root + "/projects/");
+  const active = scoped ? workspace : null;
+  if (scoped && !active) throw new ApiError(401, "После входа повторите действие.");
   const timeout = AbortSignal.timeout(60_000);
-  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  const signals = [timeout];
+  if (init?.signal) signals.push(init.signal);
+  if (active) signals.push(active.signal);
+  const signal = AbortSignal.any(signals);
   let response: Response;
   try {
     response = await fetch(path, {
@@ -38,7 +54,14 @@ export async function request(path: string, init?: RequestInit): Promise<Respons
     });
   } catch (error) {
     if (init?.signal?.aborted) throw error;
+    if (active?.signal.aborted) throw new ApiError(401, "После входа повторите действие.");
     throw new ApiError(0, "Нет ответа от сервера. Повторите запрос.");
+  }
+  if (active && active !== workspace) throw new ApiError(401, "После входа повторите действие.");
+  if (active && response.status === 401 && active === workspace) {
+    closeWorkspace();
+    window.dispatchEvent(new Event(sessionExpired));
+    throw new ApiError(401, "После входа повторите действие.");
   }
   if (!response.ok) {
     const data: Schema["ApiError"] | null = await response.json().catch(() => null);
@@ -52,19 +75,42 @@ export async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 
-/** The local demo opens its one project. Corporate sign-in is outside this build. */
-export async function getSession() {
+export type Session = { user: User; project: Project };
+
+export function openWorkspace(session: Session) {
+  closeWorkspace();
+  projectPath = root + "/projects/" + encode(session.project.id);
+  workspace = new AbortController();
+}
+
+export function getAuthConfig(signal: AbortSignal) {
+  return json<Schema["AuthConfig"]>(root + "/auth/config", { signal });
+}
+
+export async function signIn(credentials: Schema["LoginRequest"] | null, signal: AbortSignal) {
+  return credentials
+    ? json<User>(root + "/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(credentials), signal,
+    })
+    : json<User>(root + "/demo/session", { method: "POST", signal });
+}
+
+export async function signOut() {
+  await request(root + "/auth/logout", { method: "POST" });
+}
+
+export async function getSession(signal: AbortSignal, current?: Session): Promise<Session | null> {
   let user: User;
   try {
-    user = await json<User>(root + "/me");
+    user = await json<User>(root + "/me", { signal });
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error;
-    user = await json<User>(root + "/demo/session", { method: "POST" });
+    return null;
   }
-  const projects = await json<Page<Project>>(root + "/projects");
+  if (workspace && current?.user.id === user.id && current.user.display_name === user.display_name) return current;
+  const projects = await json<Page<Project>>(root + "/projects", { signal });
   const project = projects.items[0];
   if (!project) throw new ApiError(403, "Нет доступных проектов.");
-  projectPath = root + "/projects/" + encode(project.id);
   return { user, project };
 }
 
@@ -80,6 +126,21 @@ function query(filters: Filters) {
 
 export function listCards(filters: Filters = {}) {
   return json<Page<CardSummary>>(projectPath + "/cards" + query(filters));
+}
+
+/** Only public display names are needed for attribution in this workspace. */
+export async function listMemberNames(signal: AbortSignal) {
+  const names = new Map<string, string>();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page: Schema["MemberPage"] = await json(projectPath + "/members" + query({ limit: 100, cursor }), { signal });
+    for (const { user } of page.items) names.set(user.id, user.display_name);
+    cursor = page.next_cursor ?? undefined;
+    if (cursor && seen.has(cursor)) break;
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return names;
 }
 
 export function listDocuments(cursor?: string) {

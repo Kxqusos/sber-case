@@ -4,6 +4,63 @@
  */
 
 export interface paths {
+    "/auth/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Получить доступный способ входа */
+        get: operations["getAuthConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Открыть новую сессию технолога по логину и паролю
+         * @description Требуется разрешённый Origin. Прежняя сессия браузера отзывается при успешном входе.
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Отозвать текущую сессию и удалить cookie
+         * @description Требуется разрешённый Origin. Повторный выход допустим.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/demo/session": {
         parameters: {
             query?: never;
@@ -15,7 +72,7 @@ export interface paths {
         put?: never;
         /**
          * Войти под учебной учётной записью
-         * @description Только на локальном стенде при DEMO_MODE=true. Проверяет Origin и устанавливает
+         * @description Только на локальном стенде при AUTH_MODE=local, DEMO_MODE=true и локальных адресах. Проверяет Origin и устанавливает
          *     HttpOnly cookie без передачи идентификатора сессии в JSON.
          *     Не меняет данные проекта и не требует Idempotency-Key.
          */
@@ -1412,6 +1469,15 @@ export interface components {
          * @description Относительный адрес ресурса того же сервера.
          */
         Uri: string;
+        AuthConfig: {
+            /** @enum {string} */
+            mode: "password" | "local";
+        };
+        LoginRequest: {
+            username: string;
+            /** Format: password */
+            password: string;
+        };
         User: {
             id: components["schemas"]["Id"];
             display_name: components["schemas"]["Name"];
@@ -3059,6 +3125,96 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAuthConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Вход по паролю либо локальный учебный режим. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthConfig"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Пользователь проекта. Секрет сессии передаётся только в HttpOnly cookie. */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Неверный логин или пароль. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            /** @description Повторите вход позже. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Сессия закрыта. */
+            204: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     startDemoSession: {
         parameters: {
             query?: never;
