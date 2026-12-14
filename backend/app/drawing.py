@@ -1,10 +1,10 @@
 """Page-specific evidence from visible marks, independent of file identity."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from app import annotations, dimensions, variants
+from app import annotations, dimensions, surface_marks, variants
 from app.layout import Span, read_spans
 from app.pdf import InvalidDocument
 
@@ -23,6 +23,90 @@ class Drawing:
     notes: dict[str, list[Span]]
     variants: list[variants.Variant]
     views: dict[str, dimensions.Dimension]
+    spans: list[Span] = field(default_factory=list)
+
+    def view_bounds(self, figure):
+        view = self.views.get(figure)
+        if not view or not view.reference or any(not v.reference for v in self.views.values()):
+            return None
+        top = view.reference.bottom
+        bottom = min(
+            (v.reference.y for v in self.views.values() if v.reference.y > top), default=1.0
+        )
+        return top, bottom
+
+    def surfaces(self, execution: str, figure: str) -> list[dict]:
+        """Only standalone callouts within one positively identified view are eligible."""
+        selected = [v for v in self.variants if v.execution == execution and v.figure == figure]
+        if self.variants and len(selected) != 1:
+            return []
+        result = []
+        if (
+            selected
+            and (cell := selected[0].diameter)
+            and annotations.has_fit(cell.text)
+            and not surface_marks.other_units(self.spans)
+        ):
+            # Only the explicitly identified ØД column carries an implied diameter sign.
+            fit = annotations._FIT.fullmatch(cell.text)
+            suffix = cell.text[fit.end("size") :]
+            result.append(
+                {
+                    "page": self.page,
+                    "bbox": cell.bbox,
+                    "raw_text": cell.text,
+                    "kind": "hole" if suffix.isupper() else "outer",
+                    "nominal_mm": fit["size"].replace(",", "."),
+                    "fit": suffix,
+                    "lower_mm": None,
+                    "upper_mm": None,
+                    "length_mm": None,
+                    "count": None,
+                    "variable": True,
+                }
+            )
+        top, bottom = 0.0, 1.0
+        if self.views:
+            if not (bounds := self.view_bounds(figure)):
+                return result
+            top, bottom = bounds
+        elif self.variants or any(
+            re.fullmatch(r"рис(?:унок)?\.?\d*", s.text, re.IGNORECASE) for s in self.spans
+        ):
+            # Missing/overlapping captions or variant rows do not identify a safe view.
+            return result
+        elif figure != "1" or execution != "00":
+            return []
+        rows = [v.row for v in self.variants]
+        for mark in surface_marks.detect(self.spans):
+            s = mark.span
+            if (
+                s.y < top
+                or s.bottom > bottom
+                or any(
+                    s.right > r.x and s.x < r.right and s.y < r.bottom and s.bottom > r.y
+                    for r in rows
+                )
+            ):
+                continue
+            if len(s.text) > 100 or re.search(r"[\x00-\x1f]", s.text):
+                continue
+            result.append(
+                {
+                    "page": self.page,
+                    "bbox": s.bbox,
+                    "raw_text": s.text,
+                    "kind": mark.kind,
+                    "nominal_mm": mark.nominal_mm,
+                    "fit": mark.fit,
+                    "lower_mm": mark.lower_mm,
+                    "upper_mm": mark.upper_mm,
+                    "length_mm": mark.length_mm,
+                    "count": mark.count,
+                    "pitch_mm": mark.pitch_mm,
+                }
+            )
+        return result
 
     @property
     def designation(self):
@@ -84,7 +168,9 @@ def analyze(path: Path, page: int) -> Drawing:
     if not words:
         return Drawing(page, {}, [], {})
     notes = annotations.detect(words)
-    sheet = Drawing(page, notes, variants.detect(words), dimensions.detect(path, page, words))
+    sheet = Drawing(
+        page, notes, variants.detect(words), dimensions.detect(path, page, words), words
+    )
     if (
         sheet.kind == "unknown"
         and not sheet.variants

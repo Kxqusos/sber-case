@@ -308,7 +308,15 @@ def save_version(
             # after a thread callout change. Never modify a shared snapshot.
             state["plan_edit"] = deepcopy(state["plan_edit"])
             timing.refresh(state["plan_edit"], state["batch_size"])
-    for key in ("fields", "latest_job", "findings", "selected_tool", "tool_request", "plan_edit"):
+    for key in (
+        "fields",
+        "latest_job",
+        "findings",
+        "selected_tool",
+        "tool_request",
+        "plan_edit",
+        "surface_marks",
+    ):
         if state[key] is not None:
             state[key] = json.dumps(state[key])
     state["delta"] = int(inputs)
@@ -319,7 +327,7 @@ def save_version(
         stage=:stage, name=:name, execution=:execution, figure=:figure, batch_size=:batch_size,
         latest_job=:latest_job, fields=:fields, findings=:findings, open_findings=:count,
         selected_tool=:selected_tool, tool_request=:tool_request, check_run_id=:check_run_id,
-        plan_edit=:plan_edit,
+        plan_edit=:plan_edit, surface_marks=:surface_marks,
         version=version+1,input_version=input_version+:delta,updated_at=clock_timestamp()
         WHERE project_id=:project_id AND id=:id AND version=:version RETURNING *"""),
             state,
@@ -551,6 +559,7 @@ def change(project_id: str, card_id: str, db: Access, request: Request, patch: P
                 check_run_id=None,
                 findings=[],
                 latest_job=None,
+                surface_marks=None,
             )
         if "fields" in changes:
             from app.inspection import compare

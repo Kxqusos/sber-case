@@ -239,6 +239,11 @@ def run(client: httpx.Client) -> None:
         "Сверка не связана с правилами",
     )
     plan = body(client.get(f"{detail}/process-plan"), "ProcessPlan")
+    suggestions = body(
+        client.get(f"{detail}/process-plan/engineering/suggestions", params={"version": plan["version"]}),
+        "EngineeringSuggestions",
+    )
+    check(not suggestions["suggestions"], "На пустом листе появились переходы")
     check(
         plan["version"] == reviewed["version"]
         and plan["batch_size"] == 25

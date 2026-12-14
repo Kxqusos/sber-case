@@ -112,7 +112,8 @@ def test_drawing_decisions_and_history(client, case, monkeypatch):
         },
     ]
 
-    def adapter(path, *, execution, figure, regions):
+    def adapter(path, *, execution, figure, regions, surfaces):
+        assert surfaces == []
         assert execution == "00" and figure == "1"
         assert regions == [{"page": 1, "bbox": [0, 0, 1, 1]}]
         return result
@@ -279,7 +280,8 @@ def test_invalid_regions_and_model_references(client, case, monkeypatch):
     assert len(client.get(route + "?execution=00&page=1").json()["items"]) == 1
     assert client.get(PROJECT.replace("demo", "other") + "/evidence/" + ev).status_code == 404
 
-    def malicious(path, *, execution, figure, regions):
+    def malicious(path, *, execution, figure, regions, surfaces):
+        assert surfaces is None
         assert regions[0]["id"] == ev
         return [{**reading(), **regions[0], "evidence_id": wrong}]
 

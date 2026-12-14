@@ -38,6 +38,20 @@ def source_link(db, row, regions, source, *, related=False):
     raise ValueError
 
 
+def link_surfaces(db, row, regions, surfaces):
+    """Only the live extraction attempt can publish its own PDF coordinates."""
+    # Avoid a partial set of callouts when the editor cannot hold the full sheet.
+    if len(surfaces) > 100:
+        return []
+    return [
+        {
+            **{k: v for k, v in mark.items() if k not in ("bbox", "raw_text", "page")},
+            "evidence_id": source_link(db, row, regions, mark),
+        }
+        for mark in surfaces
+    ]
+
+
 def discrepancy(field, reading):
     value = reading["value"]
     raw = field["raw_value"]
@@ -134,7 +148,11 @@ def merge(db, row, regions, readings):
                 proposed_ids.append(link)
         if reading.get("other_figure") and not alternate:
             raise ValueError
-        status = "read" if value is not None else "needs_review"
+        status = (
+            "read"
+            if value is not None and reading.get("issue") != "referenced_view"
+            else "needs_review"
+        )
         proposed = {
             k: reading[k] for k in ("value", "unit", "lower", "upper", "scope") if k in reading
         }

@@ -23,6 +23,7 @@ from app import (
     retrieval,
     rules,
     stock,
+    surface_routing,
     timing,
     vision,
 )
@@ -137,6 +138,14 @@ def _inputs(db, card, warnings):
         if key not in operations.LABELS or not value:
             continue
         if counts[key] > 1:
+            continue
+        if (
+            key == "thread"
+            and not item["confirmed"]
+            and value.get("reading_status") == "needs_review"
+            and value.get("value")
+        ):
+            warnings.append("Подтвердите применимость резьбы с основного рисунка перед подбором.")
             continue
         if value.get("evidence_ids") and (value.get("value") or key == "thread"):
             readings[key] = {
@@ -354,7 +363,9 @@ def _assemble(db, card, equipment_version_id):
             elif length.get("preview"):
                 plan["length_basis"] = "proposed"
         plan["operations"] = operations.build_operations(plan["part_kind"], fields, rows)
+    targets = surface_routing.extend(db, card, plan, fields, rows)
     options = plan_edit.Options(plan["operations"], fields, rows, saved)
+    options.surface_targets = targets
     return plan, options
 
 
@@ -368,8 +379,12 @@ def process_plan(
 
 def _current_plan(db, card, equipment_version_id):
     """Revalidate a single card snapshot for display and time studies alike."""
-    project_id = card["project_id"]
     plan, options = _assemble(db, card, equipment_version_id)
+    return _hydrate(db, card, plan, options)
+
+
+def _hydrate(db, card, plan, options):
+    project_id = card["project_id"]
     if options is None:
         return plan
     if saved := card["plan_edit"]:
@@ -575,7 +590,8 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
     changed = Problem(409, "version_conflict", "Данные изменились. Обновите паспорт детали.")
     with engine.begin() as db:
         authorized(request, db)
-        plan = process_plan(project_id, card_id, db, data.equipment_version_id)
+        card = get_row(db, project_id, card_id)
+        plan = _current_plan(db, card, data.equipment_version_id)
         if plan["version"] != data.version:
             raise changed
         # Free-form edits are user instructions to colleagues, not source material
@@ -585,6 +601,14 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
         for field in ("engineering", "route_check", "finalization"):
             plan.pop(field, None)
         for operation in plan["operations"]:
+            if operation["kind"] == "threading":
+                # The passport and geometry can cite two crops of the same arrow.
+                count = sum(
+                    mark["kind"] == "tap" and mark["evidence_id"] in operation["evidence_ids"]
+                    for mark in card.get("surface_marks") or []
+                )
+                if count:
+                    operation["callout_count"] = count
             operation.pop("calculation", None)
             operation.pop("timing", None)
             operation.pop("transition_time_min", None)

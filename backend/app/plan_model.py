@@ -9,7 +9,7 @@ from http.client import HTTPException
 from app import vision
 from app.operations import GENERIC_LABELS, LABELS
 
-PROMPT_VERSION = "route-choices-3"
+PROMPT_VERSION = "route-choices-4"
 SYSTEM = """Ты помогаешь технологу сравнить варианты предварительного маршрута.
 Для заготовки и каждого шага выбери по одному коду только из его вариантов.
 Учитывай профиль детали, размер партии, подтверждённость длины, ограничения ведомости и наличие инструмента.
@@ -138,7 +138,18 @@ def _options(plan, op):
                 "Предельные параметры в ведомости расходятся. До выбора установки уточните инвентарные номера и паспортные ограничения.",
             )
         return options
-    if kind == "turning" and plan["part_kind"] == "unknown":
+    if kind == "drilling":
+        return {
+            "depth": (
+                "Сверить глубину отверстий",
+                "Проверьте выход инструмента и измерение глубины для каждой группы отверстий.",
+            ),
+            "finish": (
+                "Уточнить чистовую обработку",
+                "Сопоставьте требуемую точность и шероховатость с выбранным способом обработки.",
+            ),
+        }
+    if kind == "turning" and plan["part_kind"] in {"unknown", "housing"}:
         return {
             "surface": (
                 "Уточнить поверхность диаметра",
@@ -172,7 +183,10 @@ def _options(plan, op):
             ),
         }
     if kind == "threading":
-        if len(op["evidence_ids"]) != 1 or op["title"] == "Проверка резьбовых отверстий":
+        if (
+            op.get("callout_count", len(op["evidence_ids"])) != 1
+            or op["title"] == "Проверка резьбовых отверстий"
+        ):
             return {
                 "callout": (
                     "Разделить выноски",

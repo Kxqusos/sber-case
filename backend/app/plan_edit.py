@@ -46,6 +46,7 @@ class Options:
         self.equipment_version_id = saved["equipment_version_id"] if saved else None
         self.previous = {op["id"]: op for op in saved["operations"]} if saved else {}
         self.engineering = saved.get("engineering") if saved else None
+        self.surface_targets = []
         self._by_kind = {}
 
     def manual(self, kind):
@@ -183,12 +184,10 @@ def _same_timing_inputs(previous, step):
 
 def dimensions_changed(old, new, operation_id):
     """Include the effect of machining a shared surface in a later operation."""
-    if not old or not new:
-        return bool(old) != bool(new)
-    if old["inputs"]["blank"] != new["inputs"]["blank"]:
-        return True
 
     def dependencies(study):
+        if not study:
+            return None, {}, []
         used = {
             t["surface_id"]
             for op in study["inputs"]["operations"]
@@ -203,7 +202,7 @@ def dimensions_changed(old, new, operation_id):
             if op["id"] == operation_id
             for t in op["transitions"]
         ]
-        return surfaces, sizes
+        return study["inputs"]["blank"], surfaces, sizes
 
     return dependencies(old) != dependencies(new)
 

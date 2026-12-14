@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.13.0
+  version: 1.14.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -1703,6 +1703,38 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/TimeStandard'}
         '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/engineering/suggestions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags: [Review]
+      operationId: getEngineeringSuggestions
+      summary: Предложить поверхности и переходы по выноскам текущего чертежа
+      description: Для открытого маршрута на стадии review. Только чтение. Добавьте выбранные пары к данным редактора и выполните обычный предпросмотр перед сохранением.
+      parameters:
+        - name: version
+          required: true
+          in: query
+          schema: {type: integer, minimum: 1}
+        - name: equipment_version_id
+          in: query
+          schema: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: Доступные пары без уже добавленных поверхностей и объяснения пропусков.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EngineeringSuggestions'}
         '401': {$ref: '#/components/responses/SessionRequired'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -4609,6 +4641,27 @@ components:
         blank: {anyOf: [{$ref: '#/components/schemas/BlankInput'}, {type: 'null'}]}
         surfaces: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/SurfaceInput'}}
         operations: {type: array, minItems: 1, maxItems: 60, items: {$ref: '#/components/schemas/RoutingOperationInput'}}
+
+    EngineeringSuggestions:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, suggestions, warnings]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        suggestions:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [operation_id, surface, transition, note]
+            properties:
+              operation_id: {$ref: '#/components/schemas/Id'}
+              surface: {$ref: '#/components/schemas/SurfaceInput'}
+              transition: {$ref: '#/components/schemas/TransitionInput'}
+              note: {type: string}
+        warnings: {type: array, items: {type: string}}
 
     EngineeringRequest:
       type: object

@@ -67,7 +67,7 @@ def claim(*, draft=False):
         return job
 
 
-def complete_card(db, row, job, error, readings, report):
+def complete_card(db, row, job, error, readings, report, surfaces):
     kind = job["kind"]
     status = "failed" if error else "succeeded"
     changes = {"latest_job": {"id": job["id"], "type": kind, "status": status}}
@@ -84,7 +84,12 @@ def complete_card(db, row, job, error, readings, report):
         )
         if not error:
             if kind == "extract":
-                changes.update(inspection.merge(db, row, job["regions"], readings))
+                if readings or not surfaces:
+                    changes.update(inspection.merge(db, row, job["regions"], readings))
+                if surfaces is not None:
+                    changes["surface_marks"] = inspection.link_surfaces(
+                        db, row, job["regions"], surfaces
+                    )
             run = inspection.check(row, changes["fields"], changes["findings"], db=db)
             changes["check_run_id"] = run["id"]
             result["check_run_id"] = run["id"]
@@ -93,6 +98,7 @@ def complete_card(db, row, job, error, readings, report):
             for f in changes["fields"]
             for i in (f.get("accepted") or f.get("proposed") or {}).get("evidence_ids", [])
         ]
+        links.extend(mark["evidence_id"] for mark in changes.get("surface_marks", []))
         meta["evidence_ids"] = list(dict.fromkeys(links))
     event = "extraction" if kind == "extract" else kind
     save_version(
@@ -107,7 +113,7 @@ def complete_card(db, row, job, error, readings, report):
     return status, result if not error else None
 
 
-def publish(job, readings=None, code=None, report=None):
+def publish(job, readings=None, code=None, report=None, *, surfaces=None):
     """Only the live attempt may publish evidence, job status and a new card version."""
     draft = job["kind"] == "report"
     table = "report_jobs" if draft else "review_jobs"
@@ -144,7 +150,7 @@ def publish(job, readings=None, code=None, report=None):
             )
             running_state(db, job, "retry_wait")
             return False
-        status, result = complete_card(db, row, job, error, readings, report)
+        status, result = complete_card(db, row, job, error, readings, report, surfaces)
         artifact = ",report_id=:report_key,report=:metadata" if draft else ""
         final = db.execute(
             text(f"""UPDATE {table} SET status=:state,error=:failure,result=:output,
@@ -186,14 +192,19 @@ def run_once():
         return True
     try:
         readings = None
+        surfaces = None
         if job["kind"] == "extract":
+            # A manual crop cannot clear or add whole-sheet geometry.
+            if all(not area.get("id") for area in job["regions"]):
+                surfaces = []
             readings = vision.extract(
                 storage / f"{job['document_version_id']}.pdf",
                 execution=job["execution"],
                 figure=job["figure"],
                 regions=job["regions"],
+                surfaces=surfaces,
             )
-        publish(job, readings)
+        publish(job, readings, surfaces=surfaces)
     except vision.VisionError as exc:
         publish(job, code=exc.code if exc.code in MESSAGES else "invalid_evidence")
     except (ValueError, TypeError, KeyError, Problem):

@@ -473,6 +473,27 @@ def _layout(
 
     for key in ("contact_patch", "material", "mass", "thread"):
         marks = sheet.notes.get(key, [])
+        linked_figure = None
+        if key == "thread" and (bounds := sheet.view_bounds(figure)):
+            marks = [m for m in marks if bounds[0] <= m.y and m.bottom <= bounds[1]]
+            if (
+                not marks
+                and (
+                    ref := re.search(
+                        r"\bостальное\s+см\.\s*рис\.\s*([0-9]{1,3})\s*\)$",
+                        view.reference.text,
+                        re.IGNORECASE,
+                    )
+                )
+                and ref[1] != figure
+                and (base := sheet.view_bounds(ref[1]))
+            ):
+                # Show an explicitly referenced callout for manual verification only.
+                # Neither its dimensions nor its machining time belong to this view.
+                linked_figure = ref[1]
+                marks = [
+                    m for m in sheet.notes.get(key, []) if base[0] <= m.y and m.bottom <= base[1]
+                ]
         if not marks:
             continue
         if len(marks) > 8:
@@ -480,6 +501,9 @@ def _layout(
             raise VisionError("invalid_evidence")
         readings = [_read_mark(path, page, mark, key, deadline) for mark in marks]
         choice = _merge_choices(readings)
+        if linked_figure:
+            choice["scope"] = f"По ссылке на рис. {linked_figure}. Проверьте применимость выноски."
+            choice["issue"] = "referenced_view"
         if key == "thread" and len(readings) > 1 and choice["value"] is None:
             choice["issue"] = "choose_callout"
         result.append(choice)
@@ -502,7 +526,9 @@ def _layout(
     return result
 
 
-def _offline(path: Path, execution: str, figure: str, regions: list[dict]) -> list[dict]:
+def _offline(
+    path: Path, execution: str, figure: str, regions: list[dict], surfaces: list[dict] | None = None
+) -> list[dict]:
     if (
         len(regions) != 1
         or regions[0].get("id")
@@ -522,12 +548,21 @@ def _offline(path: Path, execution: str, figure: str, regions: list[dict]) -> li
         ):
             raise VisionError("model_unavailable")
     readings = _layout(path, sheet, execution, figure, None)
-    if not any(item["value"] is not None for item in readings):
+    if surfaces is not None:
+        surfaces.extend(sheet.surfaces(execution, figure))
+    if not surfaces and not any(item["value"] is not None for item in readings):
         raise VisionError("model_unavailable")
     return readings
 
 
-def extract(path: Path, *, execution: str, figure: str, regions: list[dict]) -> list[dict]:
+def extract(
+    path: Path,
+    *,
+    execution: str,
+    figure: str,
+    regions: list[dict],
+    surfaces: list[dict] | None = None,
+) -> list[dict]:
     """Select evidence from each requested page, never from a filename or template hash."""
     deadline = time.monotonic() + 120
     target = (
@@ -538,13 +573,18 @@ def extract(path: Path, *, execution: str, figure: str, regions: list[dict]) -> 
     )
     try:
         if not os.getenv("MODEL_SOCKET"):
-            return _offline(path, execution, figure, regions)
+            return _offline(path, execution, figure, regions, surfaces)
         by_field: dict[str, list[dict]] = {}
         for region in regions:
             proposals = []
             if not region.get("id") and region["bbox"] == FULL_PAGE:
                 sheet = drawing.analyze(path, region["page"])
                 proposals = _layout(path, sheet, execution, figure, deadline)
+                if surfaces is not None:
+                    marks = sheet.surfaces(execution, figure)
+                    surfaces.extend(marks)
+                    if marks and not proposals:
+                        continue
                 if not proposals and (sheet.views or sheet.variants):
                     # The whole-page fallback would lose the link to the selected view.
                     raise VisionError("invalid_evidence")
@@ -553,7 +593,7 @@ def extract(path: Path, *, execution: str, figure: str, regions: list[dict]) -> 
                 proposals = _scan(path, region, target, deadline)
             for item in proposals:
                 by_field.setdefault(item["field"], []).append(item)
-        if not by_field:
+        if not by_field and not surfaces:
             raise VisionError("invalid_evidence")
         return [_merge_choices(items) for items in by_field.values()]
     except TimeoutError:

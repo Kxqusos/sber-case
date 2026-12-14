@@ -483,6 +483,9 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
             {editable && <button className="review-outline" type="button" disabled={resetting} onClick={() => setEditor({})}>
               <Icon name="pencil" />Редактировать маршрут
             </button>}
+            {engineering && <button className="review-outline" type="button" onClick={() => engineering("drawing")}>
+              <Icon name="review-scan-search" />Переходы из чертежа
+            </button>}
             {engineering && <button className="review-outline" type="button" onClick={() => engineering()}>
               Заготовка и переходы
             </button>}

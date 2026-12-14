@@ -754,6 +754,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/cards/{card_id}/process-plan/engineering/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Предложить поверхности и переходы по выноскам текущего чертежа
+         * @description Для открытого маршрута на стадии review. Только чтение. Добавьте выбранные пары к данным редактора и выполните обычный предпросмотр перед сохранением.
+         */
+        get: operations["getEngineeringSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/cards/{card_id}/process-plan/engineering/preview": {
         parameters: {
             query?: never;
@@ -1897,6 +1922,17 @@ export interface components {
             blank?: components["schemas"]["BlankInput"] | null;
             surfaces: components["schemas"]["SurfaceInput"][];
             operations: components["schemas"]["RoutingOperationInput"][];
+        };
+        EngineeringSuggestions: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            suggestions: {
+                operation_id: components["schemas"]["Id"];
+                surface: components["schemas"]["SurfaceInput"];
+                transition: components["schemas"]["TransitionInput"];
+                note: string;
+            }[];
+            warnings: string[];
         };
         /** @description Версия паспорта и ведомость служат для сверки с текущим состоянием маршрута. */
         EngineeringRequest: {
@@ -4732,6 +4768,41 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getEngineeringSuggestions: {
+        parameters: {
+            query: {
+                version: number;
+                equipment_version_id?: components["schemas"]["Id"];
+            };
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Доступные пары без уже добавленных поверхностей и объяснения пропусков. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineeringSuggestions"];
+                };
+            };
             401: components["responses"]["SessionRequired"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

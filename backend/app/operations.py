@@ -7,7 +7,7 @@ from typing import Literal
 from app import annotations, stock
 from app.machines import match_machines
 
-PROFILE = "route-study-5"
+PROFILE = "route-study-6"
 OperationKind = Literal[
     "preparation",
     "turning",

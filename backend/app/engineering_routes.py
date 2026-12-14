@@ -8,10 +8,20 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app import engineering, engineering_math, machining, plan_edit, process_plan, route_pdf, timing
+from app import (
+    engineering,
+    engineering_math,
+    machining,
+    plan_edit,
+    process_plan,
+    route_pdf,
+    surface_routing,
+    timing,
+)
 from app.cards import active, detail, etag, get_row, require_edit, save_version
 from app.documents import get_source
 from app.http import USER, Access, Problem, command, missing, utc
+from app.search import Identifier
 
 router = APIRouter(prefix="/cards/{card_id}/process-plan")
 _renderers = BoundedSemaphore(2)
@@ -63,6 +73,26 @@ def _prepare(db, card, data):
     snapshot = plan_edit.timing_snapshot(plan, card["plan_edit"])
     result = engineering.study(db, card, plan, data.inputs)
     return snapshot, result
+
+
+@router.get("/engineering/suggestions", operation_id="getEngineeringSuggestions")
+def suggest_engineering(
+    project_id: str,
+    card_id: str,
+    db: Access,
+    version: Annotated[int, Query(ge=1)],
+    equipment_version_id: Identifier | None = None,
+):
+    card = get_row(db, project_id, card_id)
+    _check(card, version)
+    if (card["plan_edit"] or {}).get("finalization"):
+        raise Problem(409, "invalid_stage", "Верните маршрут в работу перед изменением переходов.")
+    get_source(db, project_id, card["drawing_version_id"])
+    plan, options = process_plan._assemble(db, card, equipment_version_id)
+    if options is None:
+        raise Problem(409, "invalid_stage", "Проверьте исполнение и рисунок.")
+    process_plan._hydrate(db, card, plan, options)
+    return surface_routing.suggestions(card, plan, options.surface_targets)
 
 
 @router.post("/engineering/preview", operation_id="previewEngineering")

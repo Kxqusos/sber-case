@@ -93,6 +93,21 @@ dialog.eng-drawing { width: min(1220px, 96vw); padding: 14px; }
 .eng-card > .eng-transition-result { border-radius: 7px; background: var(--mint); padding: 8px 12px; }
 .eng-editor label.eng-toggle { display: flex; align-items: center; gap: 8px; padding: 7px 0; cursor: pointer; border-top: 1px solid var(--line); }
 .eng-editor .eng-toggle input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); flex: none; }
+.eng-suggestions { border: 1px solid var(--line); border-radius: 9px; }
+.eng-suggestion { display: flex; padding: 0 12px; align-items: flex-start; gap: 8px; }
+.eng-suggestion + .eng-suggestion { border-top: 1px solid var(--line); }
+.eng-suggestion:first-child { border-radius: 9px 9px 0 0; }
+.eng-suggestion:last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
+.eng-suggestion:hover { background: var(--subtle); }
+.eng-suggestion[data-picked=true] { background: var(--mint); }
+.eng-suggestion label.eng-toggle { flex: 1; align-items: flex-start; padding: 10px 0; border-top: 0; }
+.eng-suggestion .eng-toggle > span { display: flex; gap: 2px 12px; flex-wrap: wrap; min-width: 0; }
+.eng-suggestion .eng-toggle small { flex: 0 0 100%; }
+.eng-suggestion .link { flex: none; padding-block: 9px; }
+.eng-estimate-review { padding: 9px 12px; border-radius: 9px; background: var(--mint); }
+.eng-estimate-review summary { font-weight: 600; }
+.eng-estimate-review .link { width: 100%; justify-content: space-between; padding-top: 5px; }
+.eng-estimate-review b { flex: none; font-variant-numeric: tabular-nums; }
 .eng-check { padding: 10px 0; border-top: 1px solid var(--line); }
 .eng-check > summary { color: var(--ink); font-weight: 600; }
 .eng-check > .eng-list { margin: 8px 0; }
@@ -120,6 +135,9 @@ dialog.eng-drawing { width: min(1220px, 96vw); padding: 14px; }
   .eng-source label { flex-basis: 100%; }
   .eng-editor > footer > small { flex-basis: 100%; }
   .eng-editor > footer > .link { margin-left: auto; }
+  .eng-suggestion { position: relative; }
+  .eng-suggestion .eng-toggle > span > :first-child { width: 100%; padding-right: 85px; }
+  .eng-suggestion > .link { position: absolute; top: 0; right: 12px; }
   .eng-drawing .drawing-viewport { height: min(52dvh, 400px); }
 }
 @media print {

@@ -82,7 +82,8 @@ def test_start_once_and_edit_batch_without_changing_review_or_tool(client, passp
         == 409
     )
 
-    def extract(path, *, execution, figure, regions):
+    def extract(path, *, execution, figure, regions, surfaces):
+        assert surfaces == []
         assert path.stem == draft["drawing_version_id"]
         assert (execution, figure) == ("03", "2")
         assert regions == [{"page": 1, "bbox": [0, 0, 1, 1]}]

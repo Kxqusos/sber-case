@@ -15,6 +15,7 @@ from pydantic import (
 from app.machining import PI, CalculationError, Measure, Source, _line, _show
 
 PROFILE = "engineering-1"
+PENDING_SETUP = "Уточнить установ"
 _ZERO = Decimal(0)
 _MM = Decimal("0.000001")
 _THREADS = {"tapping", "thread_turning"}
@@ -489,6 +490,8 @@ def _operation(op, by_surface, issues):
             "time_min": None,
         }
         rows.append(row)
+        if step.setup == PENDING_SETUP:
+            issues.append(_issue("Укажите фактический установ перехода.", op, step))
         if step.surface_id:
             by_surface[step.surface_id].append((op, step, row))
         elif step.method != "manual":
@@ -513,17 +516,24 @@ def _operation(op, by_surface, issues):
     }
 
 
+def estimate_range(method, diameter_mm):
+    """Return a violated handbook range for both suggestions and manual input."""
+    limits = _THREAD_DIAMETERS.get(method)
+    if limits and not limits[0] <= Decimal(diameter_mm) <= limits[1]:
+        return limits
+    return None
+
+
 def _estimate(surface, step):
     expected, coefficient, page, label = _ESTIMATES[step.method]
     diameter = Decimal(surface.nominal_mm)
     if surface.kind != expected:
         raise CalculationError(f"Переход «{step.title}». Проверьте вид поверхности для оценки.")
-    if limits := _THREAD_DIAMETERS.get(step.method):
+    if limits := estimate_range(step.method, diameter):
         low, high = limits
-        if not low <= diameter <= high:
-            raise CalculationError(
-                f"Переход «{step.title}». Оценка применима к диаметру от {low} до {high} мм."
-            )
+        raise CalculationError(
+            f"Переход «{step.title}». Оценка применима к диаметру от {low} до {high} мм."
+        )
     estimate = step.estimate
     length = Decimal(estimate.length_mm)
     minutes = coefficient * diameter * length * estimate.count / 1000

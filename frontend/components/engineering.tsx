@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { json, projectPath, type Card, type Schema } from "@/lib/api";
 import { createEvidence, fieldName, formatValue, type PdfAddress } from "@/lib/review";
 import { DrawingViewer } from "./drawing-viewer";
+import { DrawingSuggestions, useDrawingSuggestions } from "./engineering-suggestions";
 import { message, useCommandKey } from "./requests";
 import { Icon } from "./ui";
 import "@/styles/engineering.css";
@@ -824,13 +825,33 @@ function matching(result: Study, inputs: Inputs) {
     inputs.surfaces.every((s) => result.surfaces.some((r) => r.id === s.id));
 }
 
+function EstimateReview({ result, plan, jump }: {
+  result: Study; plan: Plan; jump: (to: Location) => void;
+}) {
+  const rows = result.operations.flatMap((op, i) => op.transitions.flatMap((t, j) => {
+    if (!t.estimate) return [];
+    const move = result.inputs.operations[i].transitions[j];
+    return [<button type="button" className="link" key={t.id} onClick={() => jump({ tab: op.id, row: t.id })}>
+      <span>{plan.operations[i].number} · {move.title}</span><b>≈ {minutes(t.estimate.time_min)}</b>
+    </button>];
+  }));
+  if (!rows.length) return null;
+  return <details className="eng-estimate-review" open={rows.length <= 5}>
+    <summary>Укрупнённые оценки · {rows.length} из {result.operations.reduce((n, op) => n + op.transitions.length, 0)}</summary>
+    <small>Выберите переход, чтобы проверить формулу. Оценки не входят в нормы времени.</small>
+    {rows}
+  </details>;
+}
+
 export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pending = useRef<AbortController | null>(null);
   const [original] = useState(() => initialInputs(plan));
   const [inputs, setInputs] = useState(original);
-  const [location, go] = useState<Location>(() => ({ tab: plan.operations.find((s) => s.id === start)?.id ?? "geometry" }));
+  const [location, go] = useState<Location>(() => ({
+    tab: start === "drawing" ? start : plan.operations.find((s) => s.id === start)?.id ?? "geometry",
+  }));
   const [preview, setPreview] = useState<{ body: Request; result: Study }>();
   const [busy, setBusy] = useState<"calculating" | "saving">();
   const [error, setError] = useState("");
@@ -841,7 +862,10 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
   const book = plan.calculation_handbook_id;
   const count = inputs.operations.reduce((total, entry) => total + entry.transitions.length, 0);
   const example = needsReview(inputs);
+  const fromDrawing = location.tab === "drawing";
+  const suggestions = useDrawingSuggestions(plan, inputs, fromDrawing);
   const menu = [
+    { id: "drawing", title: "Из чертежа", info: "Подобрать переходы" },
     { id: "geometry", title: "Заготовка и поверхности", info: "Поверхностей " + inputs.surfaces.length },
     ...plan.operations.map((entry, i) => {
       const time = result?.operations.find((r) => r.id === entry.id)?.basic_min;
@@ -894,15 +918,23 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
     jump({ tab: "geometry" });
   }
 
-  async function calculate() {
+  function applySuggestions() {
+    if (!suggestions.draft || busy) return;
+    update(suggestions.draft);
+    suggestions.setPicked([]);
+    jump({ tab: "check" });
+    void calculate(suggestions.draft);
+  }
+
+  async function calculate(next: Inputs) {
     if (busy) return;
-    const invalid = problem(inputs, plan.operations);
+    const invalid = problem(next, plan.operations);
     if (invalid) {
       setError(invalid.text);
       jump(invalid);
       return;
     }
-    const body: Request = { version: plan.version, equipment_version_id: plan.equipment_version_id, inputs };
+    const body: Request = { version: plan.version, equipment_version_id: plan.equipment_version_id, inputs: next };
     const request = new AbortController();
     pending.current = request;
     setError("");
@@ -913,7 +945,7 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
         method: "POST", signal: request.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       if (request.signal.aborted) return;
-      if (!matching(study, inputs)) {
+      if (!matching(study, next)) {
         setError("Состав маршрута изменился. Обновите паспорт.");
         return;
       }
@@ -944,7 +976,7 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
       onCancel={(event) => { event.preventDefault(); discard(); }}>
       <header className="review-between">
         <h2>Заготовка и переходы</h2>
-        <button type="button" className="link" disabled={!!busy} onClick={fill}>Учебный пример</button>
+        {!fromDrawing && <button type="button" className="link" disabled={!!busy} onClick={fill}>Учебный пример</button>}
         <button type="button" className="eng-icon" aria-label="Закрыть редактор переходов" disabled={busy === "saving"}
           onClick={discard}><Icon name="x" /></button>
       </header>
@@ -959,6 +991,8 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
           </select>
           <fieldset disabled={busy === "saving"}>
             {example && location.tab !== "check" && <p className="eng-warn">Учебные значения. Сверьте размеры, режимы и источники.</p>}
+            {fromDrawing && <DrawingSuggestions plan={plan} data={suggestions} methods={methods}
+              manual={() => jump({ tab: "geometry" })} />}
             {location.tab === "geometry" && <Geometry card={card} inputs={inputs} update={update} jump={jump}
               active={location.row} result={result} book={book} />}
             {step && op && <OperationFields step={step} op={op} inputs={inputs} jump={jump} active={location.row}
@@ -967,9 +1001,10 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
             {location.tab === "check" && (result ? <>
               <h3>Результаты расчёта</h3>
               <EngineeringSummary study={result} handbookId={book} inEditor />
+              <EstimateReview result={result} plan={plan} jump={jump} />
               {plan.operations.some((s, i) => s.calculation && inputs.operations[i].transitions.length > 0) &&
                 <p className="eng-warn">После сохранения время переходов заменит отдельный расчёт соответствующих операций.</p>}
-              {result.issues.length ? <details className="eng-check" open>
+              {result.issues.length ? <details className="eng-check" open={result.issues.length <= 6}>
                 <summary>Уточнить перед фиксацией · {result.issues.length}</summary>
                 <Issues study={result} jump={jump} />
               </details> : <p>Проверка заготовки и переходов пройдена. Нормы времени проверяются отдельно.</p>}
@@ -978,18 +1013,23 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
                 <TransitionList study={result} operationId={entry.id} handbookId={book} />
                 <button className="link" type="button" onClick={() => jump({ tab: entry.id })}>Изменить переходы</button>
               </details>)}
-            </> : <p>Нажмите «Рассчитать», чтобы сверить размеры и время переходов.</p>)}
+            </> : <p>{busy === "calculating" ? "Проверяем размеры и время переходов…" :
+              "Нажмите «Рассчитать», чтобы сверить размеры и время переходов."}</p>)}
           </fieldset>
         </div>
       </div>
       <footer>
         {error && <p className="eng-error" role="alert">{error}</p>}
-        <small role="status">{dirty ? (preview ? "Расчёт не сохранён" : "Изменения не рассчитаны") :
+        <small role="status">{fromDrawing ? suggestions.limit || "Выбрано переходов · " + suggestions.count :
+          dirty ? (preview ? "Расчёт не сохранён" : "Изменения не рассчитаны") :
           "Операций " + plan.operations.length + " · Переходов " + count}</small>
         <button type="button" className="link" disabled={busy === "saving"} onClick={discard}>{dirty ? "Отмена" : "Закрыть"}</button>
-        {preview && dirty ? <button className="button" type="button" disabled={!!busy} onClick={submit}>
+        {fromDrawing ? <button className="button" type="button" disabled={!!busy || !suggestions.draft} onClick={applySuggestions}>
+          Добавить и рассчитать
+        </button> : preview && dirty ? <button className="button" type="button" disabled={!!busy} onClick={submit}>
           {busy === "saving" ? "Сохраняем…" : "Сохранить"}
-        </button> : <button className="button" type="button" disabled={!!busy || !inputs.operations.length} onClick={calculate}>
+        </button> : <button className="button" type="button" disabled={!!busy || !inputs.operations.length}
+          onClick={() => calculate(inputs)}>
           {busy === "calculating" ? "Считаем…" : "Рассчитать"}
         </button>}
       </footer>
