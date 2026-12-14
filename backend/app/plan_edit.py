@@ -161,7 +161,7 @@ def reconcile_calculations(plan, options: Options, edits: ProcessPlanEdit | None
             same_register = options.equipment_version_id in (None, plan["equipment_version_id"])
             if same_register and _same_setup(previous, step):
                 step["calculation"] = previous["calculation"]
-            elif not edits:
+            elif not edits and "warnings" in plan:
                 plan["warnings"].append(
                     f"Операция {step['number']}. Условия изменились. Проверьте расчёт повторно."
                 )

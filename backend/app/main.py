@@ -19,6 +19,7 @@ from app import (
     process_plan,
     reports,
     review,
+    route_tools,
     rules,
     search,
     time_standards,
@@ -168,6 +169,7 @@ def members(project_id: str, db: Access, limit: Limit = 25, cursor: str | None =
 
 project.include_router(inventory.router)
 project.include_router(process_plan.router)
+project.include_router(route_tools.router)
 project.include_router(engineering_routes.router)
 project.include_router(evidence.router)
 project.include_router(pages.router)

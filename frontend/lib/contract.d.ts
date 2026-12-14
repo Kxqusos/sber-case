@@ -1121,6 +1121,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/cards/{card_id}/process-plan/tools/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Назначить подтверждённые позиции без замены прежнего выбора
+         * @description Автор открытого маршрута подтверждает выбранные позиции. Сервер повторно проверяет версию, снимок,
+         *     допустимость назначения и суммарный остаток. Одна строка считается один раз на операцию.
+         *     Нельзя передать разные количества одной строки для разных переходов одной операции.
+         *     При ошибке отклоняется вся команда. Складские позиции не резервируются.
+         */
+        put: operations["applyRouteTools"];
+        /**
+         * Предложить инструмент для операций и переходов всего маршрута
+         * @description Предпросмотр для текущей версии открытого маршрута на стадии review. Требуется разрешённый Origin.
+         *     Не меняет паспорт или остатки. If-Match и Idempotency-Key не требуются.
+         *     Технолог задаёт количество и единицу новых позиций. Локальные модели могут менять только порядок кандидатов.
+         */
+        post: operations["suggestRouteTools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/cards/{card_id}/process-plan/calculation": {
         parameters: {
             query?: never;
@@ -1780,6 +1814,75 @@ export interface components {
             next_offset: number | null;
             warning: string | null;
         };
+        /** @description Текущий идентификатор операции. При перестановке операций он сохраняется. */
+        RouteToolOperationId: string;
+        RouteToolDiameter: {
+            operation_id: components["schemas"]["RouteToolOperationId"];
+            transition_id: components["schemas"]["EngineeringKey"] | null;
+            /** @description Положительный диаметр инструмента в мм, указанный технологом. */
+            diameter_mm: components["schemas"]["CuttingDiameter"] & string;
+        };
+        /**
+         * @description Уточнения для шагов с can_set_diameter=true, по одному на пару идентификаторов. По умолчанию список пуст. Установленный по маршруту размер менять нельзя.
+         * @default []
+         */
+        RouteToolDiameters: components["schemas"]["RouteToolDiameter"][];
+        RouteToolQuery: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            quantity: components["schemas"]["OperationToolQuantity"];
+            unit: components["schemas"]["Unit"];
+            diameters?: components["schemas"]["RouteToolDiameters"];
+            /** @description Разрешить локальным моделям ранжировать кандидатов. По умолчанию выключено. */
+            use_models?: boolean;
+        };
+        RouteToolPreview: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            catalog_snapshot_id: components["schemas"]["Id"];
+            as_of: components["schemas"]["Date"];
+            items: components["schemas"]["RouteToolSuggestion"][];
+            warnings: string[];
+            /** @description Локальные модели, участвовавшие в подборе. Без них список пуст. */
+            models: string[];
+        };
+        RouteToolSuggestion: {
+            operation_id: components["schemas"]["RouteToolOperationId"];
+            number: string;
+            title: string;
+            transition_id: components["schemas"]["EngineeringKey"] | null;
+            transition_title: string | null;
+            kind: components["schemas"]["CuttingToolKind"] | null;
+            diameter_mm: string | null;
+            /** @description Разрешено уточнить недостающий диаметр. Признак сохраняется при ручном вводе в запросе. */
+            can_set_diameter: boolean;
+            /**
+             * @description Предварительный выбор, требуется ручной выбор, нужны уточнения, нет доступной позиции, уже назначено или подбор не требуется.
+             * @enum {string}
+             */
+            status: "matched" | "choice" | "clarify" | "unavailable" | "assigned" | "skip";
+            reason: string;
+            /** @description Предварительный выбор для проверки технологом или null. */
+            selected_row_id: string | null;
+            /** @description Из показанных строк разрешено выбирать только позиции со статусом candidate. */
+            candidates: components["schemas"]["OperationTool"][];
+        };
+        RouteToolSelection: {
+            operation_id: components["schemas"]["RouteToolOperationId"];
+            transition_id: components["schemas"]["EngineeringKey"] | null;
+            row_id: string;
+            quantity: components["schemas"]["OperationToolQuantity"];
+            unit: components["schemas"]["Unit"];
+        };
+        RouteToolApply: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            catalog_snapshot_id: components["schemas"]["Id"];
+            /** @constant */
+            confirmed: true;
+            diameters?: components["schemas"]["RouteToolDiameters"];
+            selections: components["schemas"]["RouteToolSelection"][];
+        };
         ProcessMachineList: {
             version: number;
             equipment_version_id: components["schemas"]["Id"];
@@ -2197,7 +2300,7 @@ export interface components {
         };
         OperationEdit: {
             /** @description Сохраняйте id при перестановке операций. Для новой строки используйте manual- и 32 строчные шестнадцатеричные цифры. */
-            id: string;
+            id: components["schemas"]["RouteToolOperationId"];
             kind: components["schemas"]["OperationKind"];
             title: string;
             surface: string;
@@ -5512,6 +5615,129 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    applyRouteTools: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Один ключ на команду, тот же при повторе. Другой отпечаток команды с этим ключом возвращает 409. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Точная метка изменяемого ресурса. Проверяется после распознавания повтора. Для изменения членства берётся из Member.etag. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 4,
+                 *       "equipment_version_id": null,
+                 *       "catalog_snapshot_id": "s15",
+                 *       "confirmed": true,
+                 *       "diameters": [
+                 *         {
+                 *           "operation_id": "auto-drilling",
+                 *           "transition_id": "drill-1",
+                 *           "diameter_mm": "3.6"
+                 *         }
+                 *       ],
+                 *       "selections": [
+                 *         {
+                 *           "operation_id": "auto-drilling",
+                 *           "transition_id": "drill-1",
+                 *           "row_id": "r4214",
+                 *           "quantity": "1",
+                 *           "unit": "pcs"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RouteToolApply"];
+            };
+        };
+        responses: {
+            /** @description Новая версия паспорта с подтверждёнными назначениями инструмента. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    ETag: components["headers"]["EntityTag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["PreconditionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    suggestRouteTools: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: string;
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": 4,
+                 *       "equipment_version_id": null,
+                 *       "quantity": "1",
+                 *       "unit": "pcs",
+                 *       "use_models": false,
+                 *       "diameters": [
+                 *         {
+                 *           "operation_id": "auto-drilling",
+                 *           "transition_id": "drill-1",
+                 *           "diameter_mm": "3.6"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RouteToolQuery"];
+            };
+        };
+        responses: {
+            /** @description Предложения и основания для проверки технологом. Список относится к указанной версии паспорта и снимку склада. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteToolPreview"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             503: components["responses"]["Unavailable"];
         };

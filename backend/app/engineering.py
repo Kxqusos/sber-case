@@ -6,6 +6,7 @@ from decimal import Decimal
 from pydantic import ValidationError
 
 from app import corpus, engineering_math, evidence, machining, plan_edit, stock
+from app.cutting import BY_METHOD as TOOLS
 from app.http import Problem
 
 METHODS = {
@@ -14,17 +15,6 @@ METHODS = {
     "drilling": {"drilling", "reaming", "countersinking", "tapping"},
     "threading": {"tapping", "thread_turning", "drilling", "countersinking"},
     "finishing": {"grinding"},
-}
-TOOLS = {
-    "turning": "turning_tool",
-    "boring": "turning_tool",
-    "thread_turning": "turning_tool",
-    "drilling": "drill",
-    "milling": "mill",
-    "tapping": "tap",
-    "reaming": "reamer",
-    "countersinking": "countersink",
-    "grinding": "wheel",
 }
 
 

@@ -12,6 +12,7 @@ import { PartPassport } from "./part-passport";
 import { PlanEditor } from "./plan-editor";
 import { AttachedTools, groupedTools, PlanTools, PlanToolsSummary } from "./plan-tools";
 import { toolKinds, toolNames } from "./operation-tools";
+import { RouteToolPicker } from "./route-tool-picker";
 import { message, useRequest } from "./requests";
 import { Failure, Icon, numberOf } from "./ui";
 import { useWorkspace } from "./workspace";
@@ -396,6 +397,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
   const [timeStep, setTimeStep] = useState<string>();
   const [develop, setDevelop] = useState<{ start?: string }>();
   const [checking, setChecking] = useState(false);
+  const [pickingTools, setPickingTools] = useState(false);
   const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean; calculate?: boolean } }>();
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState("");
@@ -448,14 +450,24 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
     }
   }, [card.id, plan, equipment, modelSteps]);
   const advice = useRequest(advise);
-  if (advice.value === "stale" && !editor && !timeStep && !develop && !checking) return (
+  if (advice.value === "stale" && !editor && !timeStep && !develop && !checking && !pickingTools) return (
     <section className="panel notice" role="alert">Данные или права доступа изменились. Обновите паспорт.
       <button className="link" onClick={() => { retry(); reload(); }}>Обновить паспорт</button>
     </section>
   );
   const proposal = advice.value === "stale" ? undefined : advice.value ?? undefined;
   const generating = advice.value === undefined && !advice.error;
+  const autoTools = owner && canTime && !final && plan.catalog_snapshot_id && plan.as_of &&
+    plan.operations.some((step) => toolKinds[step.kind].length > 0) ? (
+      <button type="button" className="review-outline auto-tool-trigger" onClick={() => setPickingTools(true)}
+        aria-label="Подобрать инструмент автоматически" title="Подобрать инструмент автоматически">
+        <Icon name="review-wrench" /><span>Подобрать инструмент автоматически</span><span>Автоподбор</span>
+      </button>
+    ) : null;
   const dialogs = <>
+    {pickingTools && autoTools && <RouteToolPicker plan={plan} show={show}
+      save={(body) => commitRoute({ action: "tools/suggestions", body })}
+      close={() => setPickingTools(false)} reload={reload} />}
     {checking && <RouteCheck plan={plan} card={card} submit={owner ? commitRoute : undefined} close={() => setChecking(false)}
       engineering={engineering} timing={canTime ? setTimeStep : undefined} review={review} />}
     {develop && <EngineeringEditor plan={plan} card={card} start={develop.start}
@@ -466,7 +478,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
     {source && <EvidenceDialog id={source} close={() => show(undefined)} />}
   </>;
   if (tapPanel) return <>
-    <PlanTools plan={plan} show={show} review={review} tapPanel={tapPanel}
+    <PlanTools plan={plan} show={show} review={review} tapPanel={tapPanel} autoTools={autoTools}
       choose={edit && ((step) => step ? edit(step.id, undefined, true) : setEditor({}))} />
     {dialogs}
   </>;
@@ -492,6 +504,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
             {engineering && <button className="review-outline" type="button" onClick={() => engineering()}>
               Заготовка и переходы
             </button>}
+            {autoTools}
             {canTime && <button className="button" type="button" onClick={() => setTimeStep(plan.operations[0].id)}>
               Нормирование
             </button>}

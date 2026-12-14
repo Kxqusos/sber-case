@@ -5,6 +5,17 @@ from decimal import Decimal
 
 from app import stock
 
+BY_METHOD = {
+    "turning": "turning_tool",
+    "boring": "turning_tool",
+    "thread_turning": "turning_tool",
+    "drilling": "drill",
+    "milling": "mill",
+    "tapping": "tap",
+    "reaming": "reamer",
+    "countersinking": "countersink",
+    "grinding": "wheel",
+}
 _ALLOWED = {
     "turning": ("turning_tool", "drill", "reamer", "countersink"),
     "milling": ("mill", "drill", "reamer", "countersink", "tap", "turning_tool"),

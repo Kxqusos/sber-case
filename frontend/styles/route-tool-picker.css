@@ -1,0 +1,72 @@
+.tool-actions, .auto-tool-line, .auto-tool-settings, .auto-tool-settings label,
+.auto-tool-diameter, .auto-tool-diameter label {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+}
+.tool-actions { gap: 8px; }
+.tool-actions .review-outline { font-size: 13px; padding-inline: 10px; height: 36px; }
+.auto-tool-trigger { color: var(--primary); background: var(--mint); border-color: transparent; }
+.auto-tool-trigger:hover { background: #cff0e2; }
+.auto-tool-trigger span:last-child { display: none; }
+.auto-tools {
+  width: min(940px,96vw); max-width: 96vw; max-height: 92dvh; padding: 0; color: var(--text);
+  font-size: 14px; overflow-wrap: anywhere;
+}
+.auto-tools[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+.auto-tools::backdrop { background: rgb(18 43 52 / 54%); }
+body:has(.auto-tools[open]) { overflow: hidden; }
+.auto-tools > header, .auto-tools > footer { padding: 14px 20px; }
+.auto-tools > header { border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
+.auto-tools > header button { padding: 6px; border-radius: 6px; background: var(--subtle); }
+.auto-tool-body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
+.auto-tool-body fieldset { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; gap: 12px; }
+.auto-tools .link { font-size: 13px; }
+.auto-tools .link:disabled { opacity: .55; cursor: default; }
+.auto-tools input, .auto-tools select { height: 36px; }
+.auto-tools input[aria-invalid=true] { border-color: var(--danger); }
+.auto-tool-settings { gap: 8px; }
+.auto-tool-settings label { font-weight: 500; }
+.auto-tool-settings input { width: 84px; padding-inline: 9px; }
+.auto-tool-settings select { width: 107px; }
+.auto-tool-settings button { margin-left: auto; }
+.auto-tool-diameter, .auto-tool-diameter label { font-size: 13px; gap: 6px 10px; }
+.auto-tool-diameter label { font-weight: 500; }
+.auto-tool-diameter input { width: 108px; height: 34px; padding-inline: 8px; }
+.auto-tool-row {
+  border-top: 1px solid var(--line); display: grid;
+  grid-template-columns: minmax(0,0.9fr) minmax(0,1.1fr); gap: 10px 24px; padding-top: 14px;
+}
+.auto-tool-row > div { min-width: 0; display: grid; align-content: start; gap: 6px; }
+.auto-tool-row > div:only-child { grid-column: 1 / -1; }
+.auto-tool-row strong { font-size: 14px; }
+.auto-tool-row select { text-overflow: ellipsis; }
+.auto-tool-row summary { color: var(--primary); font-size: 13px; width: fit-content; }
+.auto-tool-row .auto-tool-line, .auto-tool-warning { font-size: 13px; }
+.auto-tool-row .auto-tool-line b { margin-left: auto; font-weight: 500; }
+.auto-tool-warning { color: var(--warning); }
+.auto-tool-source {
+  display: grid; gap: 4px; background: var(--subtle); padding: 10px 12px;
+  margin-top: 8px; border-radius: 8px; font-size: 13px;
+}
+.auto-tools > footer { border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.auto-tools > footer .auto-tool-line { justify-content: flex-end; gap: 10px 18px; }
+.auto-tools > footer strong { margin-right: auto; font-size: 14px; }
+@media (max-width: 1370px) {
+  .auto-tool-trigger span:first-of-type { display: none; }
+  .auto-tool-trigger span:last-child { display: inline; }
+}
+@media (max-width: 780px) {
+  .auto-tools { max-height: 96dvh; font-size: 13px; }
+  .auto-tools > header, .auto-tools > footer, .auto-tool-body { padding: 12px; }
+  .auto-tools > header h2 { font-size: 17px; line-height: 22px; }
+  .auto-tool-row { grid-template-columns: minmax(0,1fr); }
+  .auto-tools .link, .auto-tool-row summary { min-height: 28px; line-height: 28px; }
+  .auto-tool-settings button { margin-left: 0; }
+  .auto-tool-settings input, .auto-tool-settings select, .auto-tool-diameter input { font-size: 16px; height: 38px; }
+  .auto-tool-settings select { width: 99px; padding-left: 8px; }
+  .auto-tool-settings input { width: 63px; }
+  .auto-tool-settings label { gap: 6px; }
+  .auto-tools > footer .button { font-size: 13px; padding-inline: 10px; }
+  .auto-tools > footer .auto-tool-line { gap: 6px 12px; }
+  .auto-tools > footer strong { font-size: 13px; }
+  .auto-tool-row .auto-tool-line b { margin-left: 0; }
+}

@@ -226,12 +226,13 @@ export async function saveTiming(id: string, data: Schema["TimingRequest"], etag
 
 export type RouteCommand =
   | { action: "engineering"; body: Schema["EngineeringRequest"] }
+  | { action: "tools/suggestions"; body: Schema["RouteToolApply"] }
   | { action: "finalize"; body: Schema["FinalizeRouteRequest"] }
   | { action: "reopen"; body: Schema["ReopenRouteRequest"] };
 
 export async function changeRoute(id: string, command: RouteCommand, etag: string, key: string) {
   const response = await request(projectPath + "/cards/" + encode(id) + "/process-plan/" + command.action, {
-    method: command.action === "engineering" ? "PUT" : "POST",
+    method: command.action === "engineering" || command.action === "tools/suggestions" ? "PUT" : "POST",
     headers: { "Content-Type": "application/json", "If-Match": etag, "Idempotency-Key": key },
     body: JSON.stringify(command.body),
   });

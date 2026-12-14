@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.15.0
+  version: 1.16.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -2320,6 +2320,95 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /projects/{project_id}/cards/{card_id}/process-plan/tools/suggestions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Tools]
+      operationId: suggestRouteTools
+      summary: Предложить инструмент для операций и переходов всего маршрута
+      description: |-
+        Предпросмотр для текущей версии открытого маршрута на стадии review. Требуется разрешённый Origin.
+        Не меняет паспорт или остатки. If-Match и Idempotency-Key не требуются.
+        Технолог задаёт количество и единицу новых позиций. Локальные модели могут менять только порядок кандидатов.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RouteToolQuery'}
+            example:
+              version: 4
+              equipment_version_id: null
+              quantity: '1'
+              unit: pcs
+              use_models: false
+              diameters:
+                - {operation_id: auto-drilling, transition_id: drill-1, diameter_mm: '3.6'}
+      responses:
+        '200':
+          description: Предложения и основания для проверки технологом. Список относится к указанной версии паспорта и снимку склада.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteToolPreview'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      tags: [Tools]
+      operationId: applyRouteTools
+      summary: Назначить подтверждённые позиции без замены прежнего выбора
+      description: |-
+        Автор открытого маршрута подтверждает выбранные позиции. Сервер повторно проверяет версию, снимок,
+        допустимость назначения и суммарный остаток. Одна строка считается один раз на операцию.
+        Нельзя передать разные количества одной строки для разных переходов одной операции.
+        При ошибке отклоняется вся команда. Складские позиции не резервируются.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RouteToolApply'}
+            example:
+              version: 4
+              equipment_version_id: null
+              catalog_snapshot_id: s15
+              confirmed: true
+              diameters:
+                - {operation_id: auto-drilling, transition_id: drill-1, diameter_mm: '3.6'}
+              selections:
+                - {operation_id: auto-drilling, transition_id: drill-1, row_id: r4214, quantity: '1', unit: pcs}
+      responses:
+        '200':
+          description: Новая версия паспорта с подтверждёнными назначениями инструмента.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+            ETag: {$ref: '#/components/headers/EntityTag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Card'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/VersionConflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
   /projects/{project_id}/cards/{card_id}/process-plan/calculation:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -4367,6 +4456,119 @@ components:
         next_offset: {type: [integer, 'null'], minimum: 0, maximum: 100000}
         warning: {type: [string, 'null']}
 
+    RouteToolOperationId:
+      type: string
+      pattern: '^(auto-[a-z0-9-]{1,60}|manual-[0-9a-f]{32})$'
+      description: Текущий идентификатор операции. При перестановке операций он сохраняется.
+
+    RouteToolDiameter:
+      type: object
+      additionalProperties: false
+      required: [operation_id, transition_id, diameter_mm]
+      properties:
+        operation_id: {$ref: '#/components/schemas/RouteToolOperationId'}
+        transition_id: {anyOf: [{$ref: '#/components/schemas/EngineeringKey'}, {type: 'null'}]}
+        diameter_mm:
+          allOf: [{$ref: '#/components/schemas/CuttingDiameter'}, {type: string}]
+          description: Положительный диаметр инструмента в мм, указанный технологом.
+
+    RouteToolDiameters:
+      type: array
+      maxItems: 300
+      default: []
+      description: Уточнения для шагов с can_set_diameter=true, по одному на пару идентификаторов. По умолчанию список пуст. Установленный по маршруту размер менять нельзя.
+      items: {$ref: '#/components/schemas/RouteToolDiameter'}
+
+    RouteToolQuery:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, quantity, unit]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        quantity: {$ref: '#/components/schemas/OperationToolQuantity'}
+        unit: {$ref: '#/components/schemas/Unit'}
+        diameters: {$ref: '#/components/schemas/RouteToolDiameters'}
+        use_models:
+          type: boolean
+          description: Разрешить локальным моделям ранжировать кандидатов. По умолчанию выключено.
+
+    RouteToolPreview:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, catalog_snapshot_id, as_of, items, warnings, models]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        catalog_snapshot_id: {$ref: '#/components/schemas/Id'}
+        as_of: {$ref: '#/components/schemas/Date'}
+        items:
+          type: array
+          maxItems: 300
+          items: {$ref: '#/components/schemas/RouteToolSuggestion'}
+        warnings: {type: array, items: {type: string}}
+        models:
+          type: array
+          description: Локальные модели, участвовавшие в подборе. Без них список пуст.
+          items: {type: string}
+
+    RouteToolSuggestion:
+      type: object
+      additionalProperties: false
+      required: [operation_id, number, title, transition_id, transition_title, kind, diameter_mm, can_set_diameter, status, reason, selected_row_id, candidates]
+      properties:
+        operation_id: {$ref: '#/components/schemas/RouteToolOperationId'}
+        number: {type: string}
+        title: {type: string}
+        transition_id: {anyOf: [{$ref: '#/components/schemas/EngineeringKey'}, {type: 'null'}]}
+        transition_title: {type: [string, 'null']}
+        kind: {anyOf: [{$ref: '#/components/schemas/CuttingToolKind'}, {type: 'null'}]}
+        diameter_mm: {type: [string, 'null']}
+        can_set_diameter:
+          type: boolean
+          description: Разрешено уточнить недостающий диаметр. Признак сохраняется при ручном вводе в запросе.
+        status:
+          type: string
+          enum: [matched, choice, clarify, unavailable, assigned, skip]
+          description: Предварительный выбор, требуется ручной выбор, нужны уточнения, нет доступной позиции, уже назначено или подбор не требуется.
+        reason: {type: string}
+        selected_row_id:
+          type: [string, 'null']
+          pattern: '^r[1-9][0-9]{0,5}$'
+          description: Предварительный выбор для проверки технологом или null.
+        candidates:
+          type: array
+          maxItems: 6
+          description: Из показанных строк разрешено выбирать только позиции со статусом candidate.
+          items: {$ref: '#/components/schemas/OperationTool'}
+
+    RouteToolSelection:
+      type: object
+      additionalProperties: false
+      required: [operation_id, transition_id, row_id, quantity, unit]
+      properties:
+        operation_id: {$ref: '#/components/schemas/RouteToolOperationId'}
+        transition_id: {anyOf: [{$ref: '#/components/schemas/EngineeringKey'}, {type: 'null'}]}
+        row_id: {type: string, pattern: '^r[1-9][0-9]{0,5}$'}
+        quantity: {$ref: '#/components/schemas/OperationToolQuantity'}
+        unit: {$ref: '#/components/schemas/Unit'}
+
+    RouteToolApply:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, catalog_snapshot_id, confirmed, selections]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        catalog_snapshot_id: {$ref: '#/components/schemas/Id'}
+        confirmed: {type: boolean, const: true}
+        diameters: {$ref: '#/components/schemas/RouteToolDiameters'}
+        selections:
+          type: array
+          minItems: 1
+          maxItems: 300
+          items: {$ref: '#/components/schemas/RouteToolSelection'}
+
     ProcessMachineList:
       type: object
       additionalProperties: false
@@ -5099,8 +5301,7 @@ components:
       required: [id, kind, title, surface, description, machine_evidence_id]
       properties:
         id:
-          type: string
-          pattern: '^(auto-[a-z0-9-]{1,60}|manual-[0-9a-f]{32})$'
+          $ref: '#/components/schemas/RouteToolOperationId'
           description: Сохраняйте id при перестановке операций. Для новой строки используйте manual- и 32 строчные шестнадцатеричные цифры.
         kind:
           $ref: '#/components/schemas/OperationKind'

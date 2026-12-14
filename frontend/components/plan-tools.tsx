@@ -72,9 +72,9 @@ export function PlanToolsSummary({ plan, show }: { plan: Plan; show: Show }) {
   );
 }
 
-export function PlanTools({ plan, show, choose, review, tapPanel }: {
+export function PlanTools({ plan, show, choose, review, tapPanel, autoTools }: {
   plan: Plan; show: Show; choose?: (step?: Operation) => void;
-  review: (field?: string) => void; tapPanel: ReactNode;
+  review: (field?: string) => void; tapPanel: ReactNode; autoTools?: ReactNode;
 }) {
   const [request, setRequest] = useState(false);
   const steps = plan.operations.filter((op) => toolKinds[op.kind].length > 0);
@@ -92,9 +92,12 @@ export function PlanTools({ plan, show, choose, review, tapPanel }: {
           <section className="panel tool-by-operation">
             <div className="review-between">
               <h2>Режущий инструмент</h2>
-              {choose && <button type="button" className="review-outline" onClick={() => choose()}>
-                <Icon name="pencil" />Редактировать маршрут
-              </button>}
+              <div className="tool-actions">
+                {autoTools}
+                {choose && <button type="button" className="review-outline" onClick={() => choose()}>
+                  <Icon name="pencil" />Редактировать маршрут
+                </button>}
+              </div>
             </div>
             <p>Выберите операцию и количество инструмента. Потребность задаётся отдельно от размера партии.</p>
             {!plan.as_of && <p className="tool-blocked">Для подбора необходим паспорт с загруженным снимком склада.</p>}

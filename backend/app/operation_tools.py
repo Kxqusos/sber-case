@@ -52,7 +52,7 @@ def _snapshot(db, card):
     return snapshot
 
 
-def _thread(fields):
+def confirmed_thread(fields):
     thread = fields.get("thread")
     if (
         thread
@@ -64,7 +64,7 @@ def _thread(fields):
     return None
 
 
-def _match(row, request, snapshot, thread, query=""):
+def match_row(row, request, snapshot, thread, query=""):
     tap = request.kind == "tap"
     if tap and not thread:
         return None
@@ -106,7 +106,7 @@ def search(db, card, request: Query, fields):
         "next_offset": None,
         "warning": None,
     }
-    thread = _thread(fields)
+    thread = confirmed_thread(fields)
     if request.kind == "tap" and not thread:
         page["warning"] = (
             "Для подбора метчика подтвердите одну выноску резьбы с размером и полем допуска во вкладке «Сверка»."
@@ -130,7 +130,7 @@ def search(db, card, request: Query, fields):
     end = request.offset + request.limit
     groups = {"candidate": [], "shortage": [], "clarify": []}
     for row in rows:
-        hit = _match(row, request, snapshot, thread, request.query)
+        hit = match_row(row, request, snapshot, thread, request.query)
         if hit:
             page["counts"][hit["status"]] += 1
             if request.status and hit["status"] != request.status:
@@ -161,7 +161,7 @@ def assign(db, card, fields, steps, picks):
     if not totals:
         return
     snapshot = _snapshot(db, card)
-    thread = _thread(fields)
+    thread = confirmed_thread(fields)
     rows = {
         r["row_number"]: r
         for r in db.execute(
@@ -192,7 +192,7 @@ def assign(db, card, fields, steps, picks):
                     f"Операция {step['number']}. Проверьте снимок, строку и вид инструмента.",
                 )
             row = rows[number]
-            match = _match(row, pick, snapshot, thread)
+            match = match_row(row, pick, snapshot, thread)
             if not match or match["status"] == "clarify":
                 raise Problem(
                     422,
