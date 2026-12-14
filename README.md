@@ -148,6 +148,7 @@ uv run scripts/smoke.py
 
 ## Документация
 
+- [План доработок и критерии приёмки](docs/roadmap.md)
 - [Исследование, сценарий защиты и обоснование ценности](docs/research/README.md)
 - [Калькулятор экономики пилота](docs/research/calculator.html) и [замер времени](docs/case/time-study.html)
 
