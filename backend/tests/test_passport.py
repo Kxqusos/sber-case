@@ -234,10 +234,75 @@ def test_legacy_replay_and_strict_inputs(client, passport):
     assert client.get(cards).json()["items"][0]["sample"] is False
 
 
-def test_sample_flag_is_explicit_in_registry_and_details(client, passport):
+def test_sample_flag_is_explicit_in_registry_and_details(client, passport, monkeypatch):
+    from app import db
     from app.demo import seed
 
     cards, _ = passport
+    monkeypatch.setattr(db, "demo_seed", True)
     seed()
-    assert all(c["sample"] for c in client.get(cards).json()["items"])
+    rows = client.get(cards).json()["items"]
+    assert rows and all(c["sample"] for c in rows)
     assert client.get(cards + "/demo-022").json()["sample"] is True
+
+
+def test_hidden_cards_are_filtered_before_paging_and_preserve_history(client, passport):
+    from app.db import engine
+    from app.http import PROJECT
+
+    cards, draft = passport
+    responses = [client.post(cards, headers=key(), json=draft) for _ in range(3)]
+    first, hidden, last = [response.json()["id"] for response in responses]
+    url = f"{cards}/{hidden}"
+    before = client.get(url)
+    version = client.get(url + "/versions/1")
+    assert before.status_code == version.status_code == 200
+    params = {"project": PROJECT["id"], "card": hidden}
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO registry_hidden_cards(project_id, card_id) VALUES (:project, :card)"),
+            params,
+        )
+
+    filters = {"q": "вал", "stage": "draft", "author_id": before.json()["author_id"], "limit": 1}
+    page = client.get(cards, params=filters).json()
+    assert [row["id"] for row in page["items"]] == [last]
+    following = client.get(cards, params={**filters, "cursor": page["next_cursor"]}).json()
+    assert [row["id"] for row in following["items"]] == [first]
+    assert following["next_cursor"] is None
+    assert client.get(cards, params={"q": before.json()["series_id"]}).json()["items"] == []
+    assert client.get(url).json() == before.json()
+    assert client.get(url + "/versions/1").json() == version.json()
+
+    with engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM registry_hidden_cards WHERE project_id=:project AND card_id=:card"),
+            params,
+        )
+    assert [row["id"] for row in client.get(cards).json()["items"]] == [last, hidden, first]
+
+
+def test_disabling_samples_keeps_unlinked_uploads_and_shared_sources(client, passport, monkeypatch):
+    from app import db
+    from app.demo import seed
+
+    cards, draft = passport
+    documents = cards.removesuffix("/cards") + "/documents"
+    seed()
+    assert not db.demo_seed
+    assert client.get(cards).json() == {"items": [], "next_cursor": None}
+    page = client.get(documents, params={"limit": 1}).json()
+    assert [row["current_version_id"] for row in page["items"]] == [draft["drawing_version_id"]]
+    assert page["next_cursor"] is None
+
+    sample = client.get(cards + "/demo-022").json()
+    shared = sample["drawing_version_id"]
+    response = client.post(cards, headers=key(), json={**draft, "drawing_version_id": shared})
+    assert response.status_code == 201
+    assert [row["id"] for row in client.get(cards).json()["items"]] == [response.json()["id"]]
+    actual = client.get(documents).json()["items"]
+    assert {row["current_version_id"] for row in actual} == {draft["drawing_version_id"], shared}
+
+    monkeypatch.setattr(db, "demo_seed", True)
+    assert len(client.get(documents).json()["items"]) > len(actual)
+    assert any(row["sample"] for row in client.get(cards).json()["items"])

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import Connection, text
 
+from app import db as database
 from app import operations, rules
 from app.documents import get_source
 from app.drawing import check_variant
@@ -369,7 +370,13 @@ def cards(
     author_id: Label | None = None,
     assignee_id: Label | None = None,
 ):
-    query = "SELECT * FROM cards WHERE project_id=:project"
+    query = """SELECT c.* FROM cards c WHERE c.project_id=:project
+        AND NOT EXISTS (
+            SELECT FROM registry_hidden_cards h
+            WHERE h.project_id=c.project_id AND h.card_id=c.id
+        )"""
+    if not database.demo_seed:
+        query += " AND NOT c.sample"
     params = {"project": project_id}
     for key, value in (("stage", stage), ("author_id", author_id), ("assignee_id", assignee_id)):
         if value is not None:

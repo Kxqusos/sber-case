@@ -6,6 +6,7 @@ from fastapi import APIRouter, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import Connection, text
 
+from app import db as database
 from app.db import storage
 from app.http import Access, Limit, Problem, command, current_user, missing, paginate, utc
 from app.pdf import MAX_BYTES
@@ -72,7 +73,14 @@ def get_source(db: Connection, project: str, version_id: str):
 
 @router.get("/documents", operation_id="listDocuments")
 def documents(project_id: str, db: Access, limit: Limit = 25, cursor: str | None = None):
-    return paginate(db, SOURCES, {"project": project_id}, limit, cursor, document)
+    query = SOURCES
+    if not database.demo_seed:
+        # Keep new uploads and sources shared with at least one regular card.
+        query += """ AND NOT EXISTS (
+            SELECT FROM cards c WHERE c.project_id=d.project_id
+            AND c.drawing_version_id=d.version_id HAVING bool_and(c.sample)
+        )"""
+    return paginate(db, query, {"project": project_id}, limit, cursor, document)
 
 
 @router.get("/documents/{id}/versions", operation_id="listDocumentVersions")

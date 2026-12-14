@@ -117,7 +117,7 @@ docker compose ps
 
 На сканах без текстового слоя остаются разбор изображения, выделение области и ручной ввод. Поддержка произвольных компоновок и качества сканов не подтверждена. [Протокол четырёх чертежей и ограничения](docs/case/drawing-validation.md).
 
-Параметры в [.env.example](.env.example) необязательны. Для пустого реестра установите `DEMO_SEED=false` до первого запуска. Смена параметра не удаляет существующие записи. Порт можно заменить через `WEB_PORT`.
+Параметры в [.env.example](.env.example) необязательны. По умолчанию реестр показывает рабочие проверки. Для просмотра встроенных примеров на локальной машине задайте `DEMO_SEED=true` и перезапустите Compose. При `DEMO_SEED=false` примеры и их отдельные PDF исчезают из списков, данные сохраняются. Порт можно заменить через `WEB_PORT`.
 
 ## Разработка и проверки
 
@@ -129,7 +129,7 @@ uv run scripts/smoke.py
 
 Для тестов API нужны `initdb` и `pg_ctl` под обычным пользователем или `TEST_DATABASE_URL` отдельной тестовой PostgreSQL. Иначе pytest пропускает интеграционные тесты. Последняя команда обращается к запущенному стенду и оставляет один синтетический PDF и черновик. Для другой конфигурации передайте `--base-url http://localhost:3300`.
 
-Для запуска без Docker задайте `DATABASE_URL` в формате `postgresql+psycopg://user:password@localhost:5432/techcontrol`, `DEMO_MODE=true`, `AUTH_MODE=local`, `DEMO_SEED=true`, `STORAGE_DIR` и `APP_ORIGIN=http://localhost:3000`. Используйте отдельную пустую базу. В каталоге `backend` выполните `uv run alembic upgrade head`, затем запустите в отдельных терминалах `uv run uvicorn app.main:app --no-access-log` и `uv run python -m app.worker` с одинаковыми переменными. В `frontend` выполните `NEXT_TELEMETRY_DISABLED=1 npm run dev`. По умолчанию Next.js направляет запросы API на 127.0.0.1:8000.
+Для запуска без Docker задайте `DATABASE_URL` в формате `postgresql+psycopg://user:password@localhost:5432/techcontrol`, `DEMO_MODE=true`, `AUTH_MODE=local`, `DEMO_SEED=false`, `STORAGE_DIR` и `APP_ORIGIN=http://localhost:3000`. Используйте отдельную пустую базу. В каталоге `backend` выполните `uv run alembic upgrade head`, затем запустите в отдельных терминалах `uv run uvicorn app.main:app --no-access-log` и `uv run python -m app.worker` с одинаковыми переменными. В `frontend` выполните `NEXT_TELEMETRY_DISABLED=1 npm run dev`. По умолчанию Next.js направляет запросы API на 127.0.0.1:8000.
 
 [Проверки GitHub Actions, развёртывание и откат](docs/deployment.md)
 

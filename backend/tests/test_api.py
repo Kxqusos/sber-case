@@ -206,9 +206,11 @@ def test_expired_import_cannot_replace_newer_attempt(signed_in, drawing, monkeyp
     assert signed_in.get(f"{base}/preview").content.startswith(b"\x89PNG")
 
 
-def test_demo_registry_is_idempotent_and_read_only(signed_in):
+def test_demo_registry_is_idempotent_and_read_only(signed_in, monkeypatch):
+    from app import db
     from app.demo import seed
 
+    monkeypatch.setattr(db, "demo_seed", True)
     seed()
     seed()
     samples = signed_in.get(CARDS, params={"q": "ПР-02", "stage": "issued"}).json()["items"]

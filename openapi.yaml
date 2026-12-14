@@ -337,6 +337,7 @@ paths:
         - Documents
       summary: Получить документы проекта
       operationId: listDocuments
+      description: При выключенных примерах список исключает документы, связанные только со встроенными примерами.
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
@@ -1075,6 +1076,7 @@ paths:
         - Cards
       summary: Найти проверки в реестре
       operationId: listCards
+      description: Реестр исключает скрытые проверки и при DEMO_SEED=false встроенные примеры до применения фильтров и пагинации. Доступ к истории по идентификатору сохраняется.
       parameters:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/Stage'
