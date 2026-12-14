@@ -3,6 +3,7 @@ import type { Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
 import { toolKinds, toolNames, toolTotals } from "./operation-tools";
+import { groupLabel, type ThreadGroups } from "./thread-groups";
 import { Icon, plural } from "./ui";
 import "@/styles/plan-tools.css";
 
@@ -72,12 +73,14 @@ export function PlanToolsSummary({ plan, show }: { plan: Plan; show: Show }) {
   );
 }
 
-export function PlanTools({ plan, show, choose, review, tapPanel, autoTools }: {
+export function PlanTools({ plan, show, choose, review, tapPanel, autoTools, initialTapRequest, threadGroups }: {
   plan: Plan; show: Show; choose?: (step?: Operation) => void;
   review: (field?: string) => void; tapPanel: ReactNode; autoTools?: ReactNode;
+  initialTapRequest?: boolean; threadGroups?: ThreadGroups;
 }) {
-  const [request, setRequest] = useState(false);
+  const [request, setRequest] = useState(!!initialTapRequest);
   const steps = plan.operations.filter((op) => toolKinds[op.kind].length > 0);
+  const pending = threadGroups?.find((g) => !g.confirmed);
   return (
     <>
       <nav className="tool-mode" aria-label="Подбор инструмента">
@@ -85,7 +88,7 @@ export function PlanTools({ plan, show, choose, review, tapPanel, autoTools }: {
         <button aria-pressed={request} onClick={() => setRequest(true)}>Заявка на метчики</button>
       </nav>
       {request ? <>
-        <p className="tool-request-note">Заявка на метчики используется в листе сверки. Для назначения инструмента откройте «По операциям».</p>
+        <p className="tool-request-note">Заявка на метчики используется в листе сверки.{choose && " Для назначения инструмента откройте «По операциям»."}</p>
         {tapPanel}
       </> : (
         <div className="review-grid tool-overview">
@@ -99,8 +102,15 @@ export function PlanTools({ plan, show, choose, review, tapPanel, autoTools }: {
                 </button>}
               </div>
             </div>
-            <p>Выберите операцию и количество инструмента. Потребность задаётся отдельно от размера партии.</p>
+            <p>{choose ? "Выберите операцию и укажите, сколько инструментов нужно для неё." : "Показаны сохранённые назначения. Только просмотр."}</p>
             {!plan.as_of && <p className="tool-blocked">Для подбора необходим паспорт с загруженным снимком склада.</p>}
+            {choose && plan.as_of && pending && threadGroups && steps.some((s) => toolKinds[s.kind].includes("tap")) &&
+              <div className="thread-choice">
+                <small>Для подбора метчика подтвердите обозначение на чертеже.</small>
+                <button type="button" className="link" onClick={() => review("thread:" + pending.evidence_id)}>
+                  <Icon name="crosshair1" />Сверить группу {groupLabel(pending, threadGroups.indexOf(pending))}
+                </button>
+              </div>}
             {!steps.length && <p>В маршруте пока нет точения, сверления, фрезерования или обработки резьбы.</p>}
             {steps.map((op) => (
               <article key={op.id} className="tool-operation">
@@ -117,7 +127,7 @@ export function PlanTools({ plan, show, choose, review, tapPanel, autoTools }: {
                   </button>}
                 </div>
                 {!op.tools.length && <small>{toolKinds[op.kind].map((k) => toolNames[k]).join(" · ")}</small>}
-                {op.kind === "threading" && plan.as_of && !plan.tool_matches.length && !op.tools.some((r) => r.kind === "tap") &&
+                {choose && op.kind === "threading" && plan.as_of && !threadGroups?.length && !plan.tool_matches.length && !op.tools.some((r) => r.kind === "tap") &&
                   <button type="button" className="link" onClick={() => review("thread")}>Сверить выноску резьбы</button>}
                 <AttachedTools step={op} show={show} />
               </article>

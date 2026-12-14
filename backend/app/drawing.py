@@ -24,6 +24,7 @@ class Drawing:
     variants: list[variants.Variant]
     views: dict[str, dimensions.Dimension]
     spans: list[Span] = field(default_factory=list)
+    marks: list[surface_marks.Mark] | None = None
 
     def view_bounds(self, figure):
         view = self.views.get(figure)
@@ -48,7 +49,7 @@ class Drawing:
             and not surface_marks.other_units(self.spans)
         ):
             # Only the explicitly identified ØД column carries an implied diameter sign.
-            fit = annotations._FIT.fullmatch(cell.text)
+            fit = surface_marks._FIT.fullmatch(cell.text)
             suffix = cell.text[fit.end("size") :]
             result.append(
                 {
@@ -78,7 +79,8 @@ class Drawing:
         elif figure != "1" or execution != "00":
             return []
         rows = [v.row for v in self.variants]
-        for mark in surface_marks.detect(self.spans):
+        marks = self.marks if self.marks is not None else surface_marks.detect(self.spans)
+        for mark in marks:
             s = mark.span
             if (
                 s.y < top
@@ -167,9 +169,10 @@ def analyze(path: Path, page: int) -> Drawing:
     words = read_spans(path, page)
     if not words:
         return Drawing(page, {}, [], {})
-    notes = annotations.detect(words)
+    marks = surface_marks.detect(words)
+    notes = annotations.detect(words, marks=marks)
     sheet = Drawing(
-        page, notes, variants.detect(words), dimensions.detect(path, page, words), words
+        page, notes, variants.detect(words), dimensions.detect(path, page, words), words, marks
     )
     if (
         sheet.kind == "unknown"

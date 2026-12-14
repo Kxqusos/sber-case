@@ -14,7 +14,8 @@ engine = create_engine(
 )
 storage = Path(os.getenv("STORAGE_DIR", "storage")).resolve()
 demo_mode = os.getenv("DEMO_MODE", "").lower() == "true"
-demo_seed = demo_mode and os.getenv("DEMO_SEED", "").lower() == "true"
+# Legacy sample records may only be exposed by isolated test fixtures.
+demo_seed = False
 origins = {
     s.strip() for s in os.getenv("APP_ORIGIN", "http://localhost:3000").split(",") if s.strip()
 }

@@ -89,7 +89,7 @@ function ProjectWorkspace({ value, logout, children }: {
             <div className="profile-details panel">
               <strong>{value.user.display_name}</strong>
               <p>{value.project.name}</p>
-              <p>Используйте только учебные документы.</p>
+              <p>Доступ к документам есть у участников проекта.</p>
               {error && <p role="alert">{error}</p>}
               <button type="button" className="logout" aria-disabled={leaving} onClick={leave}>
                 {leaving ? "Выходим…" : "Выйти"}

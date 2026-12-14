@@ -59,7 +59,7 @@ class Selection(ToolBase):
 def import_snapshot(db, data: bytes, as_of: date) -> int:
     """One transaction, including revision and hash. Zero rows written on replay."""
     if not demo_mode or as_of.isoformat() != CATALOG["as_of"]:
-        raise stock.InvalidInventory("Для учебного снимка укажите его дату и включите DEMO_MODE.")
+        raise stock.InvalidInventory("Проверьте разрешение на импорт склада и дату снимка.")
     params = {"project": PROJECT["id"], "snapshot": SNAPSHOT}
     digest = hashlib.sha256(data).hexdigest()
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:snapshot, 0))"), params)
@@ -98,7 +98,7 @@ def import_snapshot(db, data: bytes, as_of: date) -> int:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Загрузить снимок учебного склада.")
+    parser = argparse.ArgumentParser(description="Загрузить снимок склада.")
     parser.add_argument("file", help="Путь к XLSX или - для чтения из stdin")
     parser.add_argument("--as-of", required=True, type=date.fromisoformat)
     args = parser.parse_args()
@@ -146,7 +146,8 @@ def metadata(db, project, id):
 def snapshots(project_id: str, db: Access, limit: Limit = 25, cursor: str | None = None):
     if cursor:
         raise Problem(400, "invalid_request", "Сбросьте фильтры и повторите поиск.")
-    return {"items": [metadata(db, project_id, SNAPSHOT)], "next_cursor": None}
+    published = metadata(db, project_id, SNAPSHOT)
+    return {"items": [published] if published["row_count"] else [], "next_cursor": None}
 
 
 @router.get("/catalog-snapshots/{id}", operation_id="getCatalogSnapshot")
@@ -305,16 +306,23 @@ def select_tool(project_id: str, card_id: str, db: Access, request: Request, dat
         if card["stage"] != "review" or not data.confirmed:
             raise Problem(422, "invalid_field", "Подтвердите выбор в режиме сверки.")
         # Never trust a previous search response. The accepted callout owns the marking.
-        thread = next(
-            (
-                f["accepted"]
-                for f in card["fields"]
-                if f["field"] == "thread"
-                and f["confirmed"]
-                and data.evidence_id in f["accepted"]["evidence_ids"]
-            ),
-            None,
-        )
+        thread = None
+        for field in card["fields"]:
+            if field["field"] != "thread":
+                continue
+            if groups := field.get("thread_groups"):
+                thread = next(
+                    (
+                        group
+                        for group in groups
+                        if group["confirmed"] and group["evidence_id"] == data.evidence_id
+                    ),
+                    None,
+                )
+            elif field["confirmed"] and field["accepted"]["evidence_ids"] == [data.evidence_id]:
+                thread = field["accepted"]
+            if thread:
+                break
         if not thread:
             raise Problem(422, "invalid_evidence", "Сначала подтвердите выбранную выноску резьбы.")
         try:

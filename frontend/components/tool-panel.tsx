@@ -5,40 +5,74 @@ import { useCallback, useMemo, useState } from "react";
 import { ApiError, projectPath, type Card, type Schema } from "@/lib/api";
 import { describe, markingParts, saveTool, searchTools, unitLabel, type Candidate, type Search } from "@/lib/tools";
 import { useCommandKey, useRequest, message } from "./requests";
+import { ThreadPicker, groupLabel, type ThreadGroups } from "./thread-groups";
 import { Failure, Icon, plural } from "./ui";
 import "@/styles/tools.css";
 
-type Props = { card: Card; etag: string; reload: () => void; onBack: () => void; onReport?: () => void };
+type Props = {
+  card: Card;
+  etag: string;
+  reload: () => void;
+  onBack: (evidenceId?: string) => void;
+  onReport?: () => void;
+  initialEvidenceId?: string;
+};
 
 function StockIcon({ name, size }: { name: string; size: number }) {
   return <Image width={size} height={size} unoptimized src={`/icons/${name}.svg`} alt="" />;
 }
 
-/** Use one confirmed thread callout. Never infer the quantity from a hole count. */
+/** A stock request refers to one reviewed group. The route can use several groups. */
 export function ToolPanel(props: Props) {
   const { card } = props;
-  const thread = card.fields.find((field) => field.field === "thread" && field.confirmed)?.accepted;
-  const evidence = thread?.evidence_ids[0];
+  const [picked, select] = useState(props.initialEvidenceId ?? card.tool_request?.evidence_id);
+  const thread = card.fields.find((field) => field.field === "thread");
+  const groups = thread?.thread_groups ?? [];
+  const confirmed = groups.filter((g) => g.confirmed && g.value);
+  const current = confirmed.find((g) => g.evidence_id === picked) ?? confirmed[0];
+  const single = !groups.length && thread?.confirmed ? thread.accepted : undefined;
+  const evidence = current?.evidence_id ?? single?.evidence_ids[0];
+  const marking = current?.value ?? single?.value;
   const snapshot = card.catalog_snapshot_id;
-  if (!snapshot || !thread?.value || !evidence) {
+  if (!card.available_actions.includes("edit")) {
+    const saved = card.selected_tool;
     return (
       <section className="panel notice tools-empty">
         <Icon name="wrench" />
-        <h2>{snapshot ? "Подтвердите выноску резьбы" : "Снимок склада не выбран"}</h2>
-        <p>{snapshot ? "Откройте поле «Резьбовые отверстия» на сверке и укажите конкретную выноску на чертеже."
-          : "Для подбора инструмента создайте проверку со снимком складского перечня."}</p>
-        <button type="button" className="link" onClick={props.onBack}>К сверке</button>
+        <h2>{saved ? "Заявка на метчики" : "Заявки на метчики нет"}</h2>
+        {saved && <p>{saved.raw_name} · {saved.selection.quantity} {unitLabel(saved.selection.unit)}</p>}
+        <small>Только просмотр</small>
+        {thread && <button type="button" className="link" onClick={() => props.onBack(saved?.selection.evidence_id)}>
+          Посмотреть выноску на чертеже
+        </button>}
       </section>
     );
   }
-  return <Selection {...props} key={evidence} marking={thread.value} evidence={evidence} snapshot={snapshot} />;
+  if (!snapshot || !marking || !evidence) {
+    return (
+      <section className="panel notice tools-empty">
+        <Icon name="wrench" />
+        <h2>{!snapshot ? "Снимок склада не выбран" : thread ? "Сначала проверьте резьбу" : "Резьбовые отверстия не найдены"}</h2>
+        <p>{snapshot ? thread ? "В разделе «Сверка» подтвердите обозначение хотя бы одной группы отверстий. По нему сервис подберёт метчик."
+          : "Для остальных инструментов откройте «По операциям»."
+          : "Для подбора инструмента создайте проверку со снимком складского перечня."}</p>
+        {snapshot && thread && <button type="button" className="link" onClick={() => props.onBack(groups[0]?.evidence_id)}>
+          Сверить резьбу на чертеже
+        </button>}
+      </section>
+    );
+  }
+  return <Selection {...props} key={evidence} marking={marking} evidence={evidence} snapshot={snapshot}
+    groups={groups} select={select} />;
 }
 
-function Selection({ card, etag, reload, onBack, onReport, marking, evidence, snapshot }: Props & {
-  marking: string; evidence: string; snapshot: string;
+function Selection({ card, etag, reload, onBack, onReport, marking, evidence, snapshot, groups, select }: Props & {
+  marking: string; evidence: string; snapshot: string; groups: ThreadGroups; select: (id: string) => void;
 }) {
-  const request = card.tool_request;
+  const request = card.tool_request?.evidence_id === evidence ? card.tool_request : null;
   const saved = card.selected_tool?.selection;
+  const otherGroup = saved && saved.evidence_id !== evidence;
+  const next = groups.find((g) => !g.confirmed);
   const [quantity, setQuantity] = useState(request?.quantity ?? "1");
   const [unit, setUnit] = useState<Schema["Unit"]>(request?.unit ?? "pcs");
   const [choice, setChoice] = useState<string | null>(null);
@@ -48,7 +82,7 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
   const [size, tolerance] = markingParts(marking);
   const valid = /^[1-9]\d{0,14}$/.test(quantity);
   const same = saved && saved.quantity === quantity && saved.unit === unit && saved.evidence_id === evidence;
-  const reset = !!saved && !same;
+  const reset = !!saved && !otherGroup && !same;
   const locked = !card.available_actions.includes("edit") || stale || busy ||
     ["queued", "running", "retry_wait"].includes(card.latest_job?.status ?? "");
   const commandKey = useCommandKey();
@@ -110,7 +144,13 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
     <div className="tool-panel">
       <div className="stock-left">
         <section className="panel tool-controls">
-          <h2>Параметры операции</h2>
+          <h2>Заявка на метчики</h2>
+          {!!groups.length && <div className="thread-choice">
+            <ThreadPicker groups={groups} value={evidence} disabled={busy || stale} select={select} />
+            {next && <button type="button" className="link" disabled={busy} onClick={() => onBack(next.evidence_id)}>
+              Сверить группу {groupLabel(next, groups.indexOf(next))}
+            </button>}
+          </div>}
           <div className="tool-parameters">
             <label>Вид инструмента
               <select value={unit} disabled={locked} onChange={(e) => change(quantity, e.target.value as Schema["Unit"])}>
@@ -158,9 +198,9 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
               </div>
               {data.matches.map(option)}
               {data.clarify.slice(0, 1).map(option)}
-              {!data.matches.length && <p className="notice">Точных совпадений по маркировке нет.</p>}
+              {!data.matches.length && <p className="notice">На складе нет точного совпадения с {marking}. Проверьте обозначение в выноске и единицу измерения.</p>}
               {data.clarify.length > 1 && <details>
-                <summary>Ещё требуют уточнения · {data.clarify.length - 1}</summary>
+                <summary>Другие позиции с неполной маркировкой · {data.clarify.length - 1}</summary>
                 {data.clarify.slice(1).map(option)}
               </details>}
               {!!data.excluded.length && <details>
@@ -180,7 +220,7 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
           <Image unoptimized width={432} height={188} alt="Подтверждённая выноска на чертеже"
             src={projectPath + "/evidence/" + encodeURIComponent(evidence) + "/image"} />
         </div>
-        <button className="link tool-back" onClick={onBack}>
+        <button className="link tool-back" onClick={() => onBack(evidence)}>
           <StockIcon name="active-review-crosshair" size={15} />Рис. {card.figure}　·　Выноска {marking}
         </button>
         <dl>
@@ -210,14 +250,19 @@ function Selection({ card, etag, reload, onBack, onReport, marking, evidence, sn
                 "Проверьте тип отверстия и условия обработки. Остаток на складе не изменится."}</p></div>
           </div>
         )}
-        {!picked && !reset && data && <p>Выберите одну позицию из таблицы.</p>}
+        {otherGroup && <p className="stock-callout warning">
+          В листе сверки уже есть заявка для другой группы. При подтверждении новая заявка заменит её. Назначения в маршруте сохранятся.
+        </p>}
+        {!picked && !reset && data?.matches.some((item) => item.quantity_check === "sufficient") &&
+          <p>Выберите метчик из строк со статусом «В наличии».</p>}
         {error && <p role="alert">{error}</p>}
         {stale && <button className="link" onClick={() => { setStale(false); setError(""); reload(); }}>Обновить паспорт</button>}
         <footer>
           <small>{picked ? (confirmed ? "Сохранено" : "Выбрано " + quantity + " " + label) : "Позиция не выбрана"}</small>
           {confirmed && onReport ? <button className="button" onClick={onReport}>К листу сверки<Icon name="arrow-right" /></button> :
           <button type="button" className="button" onClick={save} disabled={!valid || locked || (!reset && (!picked || confirmed))}>
-            {reset ? "Изменить заявку" : confirmed ? "Подтверждено" : <><Icon name="clipboard-check" />Подтвердить выбор</>}
+            {reset ? "Изменить заявку" : confirmed ? "Подтверждено" : otherGroup ? "Заменить заявку" :
+              <><Icon name="clipboard-check" />Подтвердить выбор</>}
           </button>}
         </footer>
       </aside>

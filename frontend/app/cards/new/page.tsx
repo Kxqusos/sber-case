@@ -124,7 +124,7 @@ export default function NewCard() {
                   </div>
                 </details>
               </>}
-              <small>Только учебные чертежи. Файл увидят все участники проекта.</small>
+              <small>Файл увидят участники проекта. Не загружайте конфиденциальные документы на внешний стенд.</small>
               {error && <p role="alert">{error}</p>}
               <div className="actions create-actions">
                 <button className="link" type="button" disabled={!ready} onClick={() => void create("draft")}>

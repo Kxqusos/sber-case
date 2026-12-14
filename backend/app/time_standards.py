@@ -1,4 +1,4 @@
-"""Local, versioned time inputs. Examples and handbook rows are immutable references."""
+"""Local, versioned time inputs. Only the handbook supplies built-in references."""
 
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -14,6 +14,13 @@ from app.operations import OperationKind
 from app.search import Identifier
 
 router = APIRouter()
+
+
+def archived_source(source: str | None) -> bool:
+    """Recognize the two former built-in source prefixes in saved snapshots."""
+    return (
+        (source or "").strip().casefold().startswith(("учебный пример", "условный учебный пример"))
+    )
 
 
 class TimeRule(BaseModel):
@@ -33,6 +40,8 @@ class TimeRule(BaseModel):
 
     @model_validator(mode="after")
     def check_value(self):
+        if archived_source(self.source):
+            raise ValueError("Укажите фактический источник нормы времени.")
         amount = Decimal(self.value)
         if self.category == "basic" and amount <= 0:
             raise ValueError
@@ -49,25 +58,6 @@ class TimeStandardCreate(BaseModel):
     rule: TimeRule
     previous_id: Identifier | None = None
 
-
-_EXAMPLES = (
-    ("auxiliary", "Вспомогательное время", "0.5", "min"),
-    ("service", "Обслуживание рабочего места", "5", "percent"),
-    ("rest", "Отдых и личные надобности", "3", "percent"),
-    ("setup", "Наладка", "8", "min"),
-    ("finish", "Завершение работы с партией", "2", "min"),
-)
-_BASIC = {
-    "preparation": ("Подготовка заготовки", "1"),
-    "casting": ("Литьё", "1"),
-    "turning": ("Точение", "1.5"),
-    "milling": ("Фрезерование", "1"),
-    "drilling": ("Сверление", "1.2"),
-    "threading": ("Обработка резьбы", "1"),
-    "finishing": ("Отделка и упрочнение", "1"),
-    "inspection": ("Контроль", "1"),
-}
-_DEMO_SOURCE = "Условный учебный пример для демонстрации расчёта."
 
 # Each triplet follows the handbook's machine capacity columns. The drill
 # column describes the machine, not the current hole or the selected tool.
@@ -115,7 +105,7 @@ _BOOK = (
 )
 
 
-def _builtin(key, kind, category, label, value, unit, source=_DEMO_SOURCE, page=None):
+def _builtin(key, kind, category, label, value, unit, source, page):
     rule = TimeRule(category=category, label=label, value=value, unit=unit, source=source)
     return {
         "id": key,
@@ -123,7 +113,7 @@ def _builtin(key, kind, category, label, value, unit, source=_DEMO_SOURCE, page=
         "kind": kind,
         "version": 1,
         "rule": rule.model_dump(),
-        "example": page is None,
+        "example": False,
         "page": page,
         "created_at": None,
     }
@@ -145,10 +135,6 @@ def _references():
                 f"Горбацевич, Шкред, 2007, прил. {appendix}, с. {page}",
                 page,
             )
-    for category, label, value, unit in _EXAMPLES:
-        yield _builtin(f"demo-{category}", None, category, label, value, unit)
-    for kind, (label, value) in _BASIC.items():
-        yield _builtin(f"demo-basic-{kind}", kind, "basic", label, value, "min")
 
 
 def _standard(row):
@@ -172,7 +158,11 @@ def catalogue(db, project_id: str, kind: OperationKind | None = None) -> list[di
         sql += " AND (kind IS NULL OR kind=:kind)"
         params["kind"] = kind
     sql += " ORDER BY created_at DESC, version DESC, id DESC"
-    items = [_standard(row) for row in db.execute(text(sql), params).mappings()]
+    items = [
+        _standard(row)
+        for row in db.execute(text(sql), params).mappings()
+        if not archived_source(row["rule"]["source"])
+    ]
     items.extend(r for r in _references() if kind is None or r["kind"] in (None, kind))
     return items
 
@@ -191,7 +181,9 @@ def create_time_standard(project_id: str, db: Access, request: Request, data: Ti
         new_id = uuid4().hex
         series, version = new_id, 1
         if data.previous_id is not None:
-            if any(row["id"] == data.previous_id for row in _references()):
+            if data.previous_id.startswith("demo-") or any(
+                row["id"] == data.previous_id for row in _references()
+            ):
                 raise Problem(
                     422,
                     "invalid_field",

@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app import stock, thread_groups
 from app.cards import Label
 from app.drawing import CLAUSES, DEFAULT_FIELDS, TABLE_FIELDS
 from app.evidence import get_linked
@@ -170,12 +171,39 @@ def accept(entry, change):
     )
 
 
+def _accept_group(field, change):
+    if len(change.evidence_ids) != 1:
+        raise invalid("Укажите одну выноску для каждого решения о резьбе.")
+    source = change.evidence_ids[0]
+    group = next((g for g in field["thread_groups"] if g["evidence_id"] == source), None)
+    if not group:
+        raise invalid("Выноска не относится к этой группе резьбовых отверстий.")
+    if change.unit or change.scope or change.lower is not None or change.upper is not None:
+        raise invalid("Для группы укажите только обозначение резьбы по выбранной выноске.")
+    mark = stock.marking(change.value)
+    if not mark or not change.value.startswith(("M", "М")):
+        raise invalid("Проверьте размер и поле допуска резьбы. Например, М8-6Н.")
+    if change.action == "correct" and not change.reason:
+        raise invalid("Укажите причину исправления обозначения резьбы.")
+    if change.action == "confirm" and mark != stock.marking(group["value"] or ""):
+        raise invalid("Маркировка отличается от выноски. Укажите исправление и его основание.")
+    group.update(
+        value=change.value if change.action == "correct" else group["value"],
+        confirmed=True,
+        confirmed_by=current_user()["id"],
+        confirmed_at=utc(datetime.now(UTC)),
+    )
+    thread_groups.summarize(field)
+
+
 def apply(db, row, items):
     """Build the whole batch before saving it. A single invalid item rejects all decisions."""
     fields = ensure_fields(row)
     findings = deepcopy(row["findings"])
     issues = {f["id"]: f for f in findings}
     touched = set()
+    group_ids = set()
+    revised = []
     for change in items:
         issue = issues.get(change.finding_id)
         if change.finding_id and (not issue or (change.field and issue["field"] != change.field)):
@@ -184,13 +212,27 @@ def apply(db, row, items):
         matches = [f for f in fields if f["field"] == key]
         if len(matches) > 1:
             matches = [f for f in matches if f.get("scope") == getattr(change, "scope", None)]
-        if len(matches) != 1 or key in touched:
+        if len(matches) != 1:
+            raise invalid("Укажите одно решение на каждое поле карточки.")
+        field = matches[0]
+        grouped = field.get("thread_groups") and isinstance(change, ValueDecision)
+        if key in touched and (not grouped or not group_ids):
             raise invalid("Укажите одно решение на каждое поле карточки.")
         touched.add(key)
-        field = matches[0]
         if change.evidence_ids:
             get_linked(db, row, change.evidence_ids)
-        if isinstance(change, ValueDecision):
+        if grouped:
+            if change.evidence_ids[0] in group_ids:
+                raise invalid("Выноска уже есть в этом списке решений.")
+            group = next(
+                (g for g in field["thread_groups"] if g["evidence_id"] == change.evidence_ids[0]),
+                None,
+            )
+            if group and stock.marking(change.value) != stock.marking(group["value"] or ""):
+                revised.append(group)
+            _accept_group(field, change)
+            group_ids.add(change.evidence_ids[0])
+        elif isinstance(change, ValueDecision):
             accept(field, change)
         else:
             if isinstance(change, Clarification) and change.assignee_id != current_user()["id"]:
@@ -202,8 +244,14 @@ def apply(db, row, items):
             else:
                 issue["state"] = "open"
                 field.update(confirmed=False, accepted=None, confirmed_by=None, confirmed_at=None)
+                for g in field.get("thread_groups", []):
+                    g.update(confirmed=False, confirmed_by=None, confirmed_at=None)
             issue["updated_at"] = utc(datetime.now(UTC))
     result = {"fields": fields, "findings": findings}
-    if "thread" in touched:
+    if touched == {"thread"} and revised and row.get("plan_edit"):
+        result["plan_edit"] = thread_groups.revised_plan(db, row, fields, revised)
+    if "thread" in touched and (
+        not group_ids or (row.get("tool_request") or {}).get("evidence_id") in group_ids
+    ):
         result.update(tool_request=None, selected_tool=None)
     return result

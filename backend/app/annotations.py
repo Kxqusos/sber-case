@@ -3,23 +3,13 @@
 import re
 from collections import defaultdict
 
+from app import surface_marks
 from app.layout import Span, combine
+from app.surface_marks import _lines, has_fit
 
 _ITEM = re.compile(r"[1-9]\d{0,2}[.)](?![.\d])")
 _GRADE = re.compile(r"(?=.*\d)[\w-]+")
 _METAL = {"сталь", "чугун", "сплав"}
-_THREAD = re.compile(r"[MМ]\d+(?:[.,]\d+)?(?:[×хxХX]\d+(?:[.,]\d+)?)?[-−–]\d{1,2}[HНG]")
-_HOLES = re.compile(r"\d+отв(?:ерсти[яйе])?\.?$", re.IGNORECASE)
-_FIT = re.compile(
-    r"(?P<size>(?:[1-9]\d{0,5}|0)(?:[.,]\d{1,6})?)"
-    r"(?:[a-hjkmnprstuvxyzA-HJKMNPRSTUVXYZНн]|js|JS|cd|CD|ef|EF|fg|FG|z[abc]|Z[ABC])(?:[1-9]|1[0-8])"
-)
-
-
-def has_fit(label: str) -> bool:
-    """A complete tolerance designation. Preserve case, which distinguishes H7 from h7."""
-    fit = _FIT.fullmatch(label)
-    return bool(fit and fit["size"].strip("0.,"))
 
 
 def isolated_diameter(words: list[Span]) -> Span | None:
@@ -42,17 +32,6 @@ def isolated_diameter(words: list[Span]) -> Span | None:
         if len(candidates) > 1:
             return None
     return combine(candidates, padding=0.25) if candidates else None
-
-
-def _lines(words: list[Span], height: float):
-    """Reconstruct reading order within a single block, across CAD paint layers."""
-    rows: list[list[Span]] = []
-    for word in sorted(words, key=lambda s: s.cy):
-        if not rows or word.cy - rows[-1][0].cy > height * 0.75:
-            rows.append([])
-        rows[-1].append(word)
-    for row in rows:
-        yield sorted(row, key=lambda s: s.x)
 
 
 def _title(words: list[Span], found):
@@ -170,49 +149,9 @@ def requirements(words: list[Span]) -> list[Span]:
     return clauses
 
 
-def _threads(words: list[Span]) -> list[Span]:
-    grouped, singles = [], []
-    for mark in [s for s in words if _THREAD.fullmatch(s.text)][:128]:
-        # Different arrows may carry identical text. Accept a count only
-        # alongside the marking or left-aligned below its leader.
-        neighbors = sorted(
-            (
-                w
-                for w in words
-                if 0 < mark.x - w.x < 6 * mark.h and abs(w.cy - mark.cy) < mark.h / 2
-            ),
-            key=lambda w: w.x,
-        )
-        prefix = []
-        if neighbors and mark.x - neighbors[-1].right <= mark.h:
-            for count in (1, 2):
-                previous = neighbors[-count:]
-                if _HOLES.fullmatch("".join(w.text for w in previous)):
-                    prefix = previous
-                    break
-        if prefix:
-            grouped.append(combine([*prefix, mark], padding=0.55))
-            continue
-        below = [
-            w
-            for w in words
-            if mark.x - mark.h * 0.4 <= w.x < mark.right
-            and 1.1 * mark.h < w.cy - mark.cy < 2.8 * mark.h
-        ]
-        aligned = sorted(below, key=lambda s: s.x)
-        if (
-            aligned
-            and abs(aligned[0].x - mark.x) < mark.h * 0.4
-            and abs(aligned[-1].cy - aligned[0].cy) < mark.h / 2
-            and _HOLES.fullmatch("".join(w.text for w in aligned))
-        ):
-            grouped.append(combine([mark, *aligned], padding=0.4))
-        else:
-            singles.append(combine([mark], padding=0.5))
-    return sorted(grouped or singles, key=lambda s: (not s.text[0].isdigit(), s.x, s.y))
-
-
-def detect(spans: list[Span]) -> dict[str, list[Span]]:
+def detect(
+    spans: list[Span], *, marks: list[surface_marks.Mark] | None = None
+) -> dict[str, list[Span]]:
     """Suggest actual source fragments. Missing or competing evidence stays explicit."""
     words = list({(s.text, tuple(s.bbox)): s for s in spans if s.rotation == 0}.values())
     found = defaultdict(list)
@@ -221,6 +160,13 @@ def detect(spans: list[Span]) -> dict[str, list[Span]]:
         field = _clause_type(clause.text)
         if field:
             found[field].append(clause)
-    if threads := _threads(words):
-        found["thread"] = threads
+    # Use the same evidence rectangle in the passport and in route proposals.
+    # A rotated standalone thread may belong to another view. Retain rotated
+    # hole groups only when a count explicitly associates them with a leader.
+    marks = surface_marks.detect(spans) if marks is None else marks
+    threads = [
+        m.span for m in marks if m.kind == "tap" and (m.span.rotation == 0 or m.count is not None)
+    ]
+    if threads:
+        found["thread"] = sorted(threads, key=lambda s: (not s.text[0].isdigit(), s.x, s.y))
     return dict(found)

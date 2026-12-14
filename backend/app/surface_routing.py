@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from decimal import Decimal
 
-from app import corpus, engineering_math, evidence, operations
+from app import corpus, engineering_math, evidence, operations, stock, surface_marks
 from app.http import Problem
 
 # The operation is a hypothesis. No stock, setup, tool, or speed is implied by a fit.
@@ -50,8 +50,19 @@ def _sources(db, card):
     if not marks:
         return []
     found = evidence.get_linked(db, card, [item["evidence_id"] for item in marks])
+    by_surface = {
+        group["surface_evidence_id"]: group
+        for field in card["fields"]
+        for group in field.get("thread_groups", [])
+        if group.get("surface_evidence_id")
+    }
     return [
-        {**mark, "text": row["raw_text"], "page": row["address"]["page"]}
+        {
+            **mark,
+            "text": row["raw_text"],
+            "page": row["address"]["page"],
+            "count": mark.get("count") or by_surface.get(mark["evidence_id"], {}).get("count"),
+        }
         for mark, row in zip(marks, found, strict=True)
         if row["address"]["type"] == "pdf"
         and row.get("figure") == card["figure"]
@@ -91,7 +102,19 @@ def extend(db, card, plan, fields, rows):
         for i in card["findings"]
         if i["state"] == "open" and i["code"] != "choose_callout"
     }
+    corrected = set()
     for f in card["fields"]:
+        if groups_on_sheet := f.get("thread_groups"):
+            for entry in groups_on_sheet:
+                parsed = surface_marks.thread_callout(entry["raw_text"])
+                if entry["confirmed"] and (
+                    not parsed or stock.marking(parsed[0]) != stock.marking(entry["value"])
+                ):
+                    if anchor := entry.get("surface_evidence_id"):
+                        corrected.add(anchor)
+                    else:
+                        blocked.add("thread")
+            continue
         # A manual correction takes precedence over the original machine reading.
         if f["confirmed"] and (f.get("accepted") or {}).get("value") != (
             f.get("proposed") or {}
@@ -100,8 +123,10 @@ def extend(db, card, plan, fields, rows):
     groups = defaultdict(list)
     for mark in marks:
         field = "thread" if mark["kind"] in {"tap", "thread"} else "diameter"
-        if field in blocked or (
-            mark.get("variable") and fields.get("diameter", {}).get("value") != mark["text"]
+        if (
+            field in blocked
+            or mark["evidence_id"] in corrected
+            or (mark.get("variable") and fields.get("diameter", {}).get("value") != mark["text"])
         ):
             plan["warnings"].append("Сверьте исправленные или спорные выноски вручную.")
             continue

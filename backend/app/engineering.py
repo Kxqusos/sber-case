@@ -5,7 +5,16 @@ from decimal import Decimal
 
 from pydantic import ValidationError
 
-from app import corpus, engineering_math, evidence, machining, plan_edit, stock
+from app import (
+    corpus,
+    engineering_math,
+    evidence,
+    machining,
+    plan_edit,
+    stock,
+    tool_matching,
+    tool_needs,
+)
 from app.cutting import BY_METHOD as TOOLS
 from app.http import Problem
 
@@ -38,7 +47,17 @@ def _drawing(db, card, surfaces):
             raise Problem(422, "invalid_evidence", "Выберите область чертежа текущего исполнения.")
 
 
-def _resource(step, move, result, surface, issues):
+def _step_machine(step, machines, evidence_id):
+    """A transition can use a disputed record only through its own operation's decision."""
+    assigned = step["machine"]
+    if assigned and assigned["evidence_id"] != evidence_id:
+        return None
+    return plan_edit.candidate(
+        machines, evidence_id, assigned.get("resolution") if assigned else None
+    )
+
+
+def _resource(step, move, result, surface, issues, options):
     def reject(message):
         raise Problem(
             422, "invalid_selection", f"Операция {step['number']}, «{move.title}». {message}"
@@ -52,16 +71,30 @@ def _resource(step, move, result, surface, issues):
     if move.estimate and move.method == "boring" and step["kind"] != "turning":
         reject("Коэффициент растачивания на с. 146 применим только к токарному станку.")
     if move.machine_evidence_id:
-        machine = plan_edit.candidate(step["machines"], move.machine_evidence_id)
-        if not machine:
-            reject("Станок отсутствует среди кандидатов этой операции.")
         if step["machine"] and step["machine"]["evidence_id"] != move.machine_evidence_id:
             reject("Выбран другой станок. Проверьте назначение операции.")
+        machine = _step_machine(step, step["machines"], move.machine_evidence_id)
+        if not machine:
+            reject("Проверьте назначение станка. Спорную строку сначала подтвердите в операции.")
         result["machine"] = machine
     if move.tool_row_id:
         tool = next((t for t in step["tools"] if t["row_id"] == move.tool_row_id), None)
         if not tool or (move.method != "manual" and tool["kind"] != TOOLS[move.method]):
             reject("Выберите инструмент нужного вида из назначений операции.")
+        if tool["kind"] == "tap":
+            # The warehouse row belongs to the operation, its drawing reference
+            # belongs to this particular transition. Revalidate even on direct edits.
+            raw = move.model_dump()
+            need = tool_needs.tap_requirement(
+                step,
+                raw,
+                surface.model_dump() if surface else {},
+                options.fields.get("thread"),
+                [m for m in options.surface_targets if m["operation_id"] == step["id"]],
+            )
+            if not tool_matching.compatible(need, tool, raw, options.fields):
+                reject("Метчик не соответствует подтверждённой группе резьбы этого перехода.")
+            tool = {**tool, "drawing_evidence_id": need.drawing_evidence_id}
         result["tool"] = tool
     if move.method == "manual":
         return
@@ -78,6 +111,23 @@ def _resource(step, move, result, surface, issues):
             reject("Для обработки отверстия выберите внутренний диаметр.")
         if move.method == "turning" and surface.kind != "outer":
             reject("Для продольного точения выберите наружный диаметр.")
+    # Omitting the transition link leaves it unconfirmed but cannot bypass a
+    # known restriction of the machine already selected for the whole operation.
+    limit_source = machine or step["machine"]
+    if limit_source and limit_source["status"] == "conflict" and step["kind"] == "turning":
+        if (
+            move.estimate
+            and (maximum := limit_source["max_length_mm"])
+            and Decimal(move.estimate.length_mm) > Decimal(maximum)
+        ):
+            reject("Длина обработки для оценки превышает предел станка.")
+        if (
+            surface
+            and surface.kind == "outer"
+            and (maximum := limit_source["diameter_mm"])
+            and Decimal(surface.nominal_mm) > Decimal(maximum)
+        ):
+            reject("Диаметр поверхности превышает предел станка.")
     if not mode:
         return
     diameter = Decimal(mode.diameter_mm)
@@ -98,14 +148,16 @@ def _resource(step, move, result, surface, issues):
             missing(
                 f"Сверьте диаметр режима с цепочкой размеров. Расчётный диаметр {allowance[key]} мм."
             )
-    if machine and step["kind"] == "turning":
-        if (maximum := machine["max_length_mm"]) and Decimal(mode.length_mm) > Decimal(maximum):
+    if limit_source and step["kind"] == "turning":
+        if (maximum := limit_source["max_length_mm"]) and Decimal(mode.length_mm) > Decimal(
+            maximum
+        ):
             reject("Длина обработки превышает предел станка.")
-        if (maximum := machine["diameter_mm"]) and diameter > Decimal(maximum):
+        if (maximum := limit_source["diameter_mm"]) and diameter > Decimal(maximum):
             reject("Диаметр превышает предел станка.")
 
 
-def study(db, card, plan, inputs):
+def study(db, card, plan, inputs, options):
     if [op.id for op in inputs.operations] != [op["id"] for op in plan["operations"]]:
         raise Problem(
             409, "version_conflict", "Порядок или состав операций изменился. Обновите маршрут."
@@ -133,7 +185,7 @@ def study(db, card, plan, inputs):
             issues.append(issue("Для операции резания нужен переход с режимом обработки.", step))
         assigned = set()
         for move, outcome in zip(op.transitions, calculated["transitions"], strict=True):
-            _resource(step, move, outcome, surfaces.get(move.surface_id), issues)
+            _resource(step, move, outcome, surfaces.get(move.surface_id), issues, options)
             if move.machine_evidence_id:
                 assigned.add(move.machine_evidence_id)
         if len(assigned) > 1:
@@ -181,18 +233,22 @@ def reconcile(db, card, plan, options, *, editing=False):
         machines = options.choices(step["id"], step["kind"]) if editing else step["machines"]
         for move in entry["transitions"]:
             machine = move.get("machine_evidence_id")
-            if machine and (
-                not plan_edit.candidate(machines, machine)
-                or (step["machine"] and step["machine"]["evidence_id"] != machine)
-            ):
-                move["machine_evidence_id"] = None
+            if machine:
+                # Only a deliberate change of this operation may rebind a transition.
+                # Comparing registers on GET must not move any link to another record.
+                previous_machine = (old_step or {}).get("machine")
+                if editing and previous_machine and previous_machine["evidence_id"] == machine:
+                    machine = (step["machine"] or {}).get("evidence_id")
+                move["machine_evidence_id"] = (
+                    machine if machine and _step_machine(step, machines, machine) else None
+                )
             if not any(t["row_id"] == move.get("tool_row_id") for t in step["tools"]):
                 move["tool_row_id"] = None
         inputs.append(entry)
         hydrated.append({**step, "machines": machines})
     try:
         payload = engineering_math.EngineeringInput(**{**old["inputs"], "operations": inputs})
-        updated = study(db, card, {"operations": hydrated}, payload)
+        updated = study(db, card, {"operations": hydrated}, payload, options)
     except (Problem, ValidationError) as exc:
         if editing:
             if isinstance(exc, Problem):
@@ -232,7 +288,7 @@ def check(card, plan):
     if not study:
         problems.append(issue("Опишите заготовку, поверхности и переходы."))
     elif synthetic(study):
-        problems.append(issue("Замените учебный пример данными с проверенными источниками."))
+        problems.append(issue("Проверьте геометрию по чертежу и замените условные значения."))
     if study and (
         not study.get("blank")
         or not study["surfaces"]
@@ -259,7 +315,7 @@ def check(card, plan):
         if not step.get("timing"):
             problems.append(issue("Заполните норму времени.", step))
         elif step["timing"]["example"]:
-            problems.append(issue("Замените учебные значения норм времени.", step))
+            problems.append(issue("Введите нормы времени из подтверждённого источника.", step))
     if study and study.get("blank"):
         blank = study["inputs"]["blank"]
         material = next(

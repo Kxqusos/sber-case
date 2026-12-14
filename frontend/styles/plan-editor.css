@@ -35,6 +35,18 @@
 .editor-danger { font-weight: 500; color: var(--danger); font-size: 13px; }
 .editor-danger:hover { text-decoration: underline; }
 .editor-machine .link, .editor-assignment .link { text-align: left; }
+.editor-machine .badge { white-space: normal; }
+.editor-assignment p, .editor-assignment b { color: var(--text); font-size: 13px; line-height: 19px; }
+.editor-assignment.disputed { background: var(--review-warm); border: 1px solid var(--review-border); }
+.editor-assignment.disputed .badge { white-space: normal; }
+.editor-assignment.disputed input[aria-invalid=true] { border-color: var(--review-border); }
+.plan-editor .machine-incomplete { margin-bottom: 8px; color: var(--warning); text-align: left; }
+.editor-suggestions {
+  display: grid; gap: 8px; padding: 14px; margin-bottom: 14px;
+  background: #eaf8f2; border-radius: 9px;
+}
+.editor-suggestions > div:last-child { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.editor-suggestions .link { text-align: left; }
 .plan-editor > footer {
   position: sticky; bottom: 0; z-index: 1; padding-block: 14px;
   background: white; border-top: 1px solid var(--line);
@@ -51,6 +63,7 @@
   .editor-columns, .editor-filters { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .editor-fields :is(input, select, textarea) { font-size: 16px; }
   .editor-actions { flex-wrap: wrap; gap: 10px; width: 100%; justify-content: space-between; }
+  .editor-suggestions .link, .machine-incomplete { min-height: 32px; }
 }
 
 dialog.plan-editor {

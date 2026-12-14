@@ -1,0 +1,59 @@
+.thread-review, .thread-detail, .thread-picker { display: grid; min-width: 0; gap: 8px; }
+.thread-review { gap: 12px; }
+.thread-review h3 { font-size: 17px; }
+.thread-review > p { font-size: 13px; line-height: 19px; color: var(--text); }
+.thread-rows {
+  border: 1px solid var(--line); border-radius: 9px;
+  max-height: 265px; overflow-y: auto;
+}
+.thread-rows button {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 8px;
+  align-items: center; min-height: 48px; padding: 8px 11px; width: 100%; text-align: left;
+}
+.thread-rows button + button { border-top: 1px solid var(--line); }
+.thread-rows button:hover:not(:disabled) { background: var(--subtle); }
+.thread-rows button[aria-pressed=true] {
+  background: #eaf8f2; box-shadow: inset 3px 0 var(--primary);
+}
+.thread-rows button:focus-visible { outline-offset: -3px; }
+.thread-rows strong, .thread-detail strong { font: 600 14px/19px var(--mono); overflow-wrap: anywhere; }
+.thread-rows small { display: block; font-size: 12px; }
+.thread-rows button > :first-child { color: var(--muted); font: 500 13px/18px var(--mono); }
+.thread-rows button > :last-child { color: var(--warning); font-size: 12px; font-weight: 500; }
+.thread-rows button > .checked:last-child { color: var(--primary); }
+.thread-detail { gap: 6px; padding: 10px 12px; border-radius: 8px; background: var(--subtle); }
+.thread-detail .link { font-size: 13px; }
+.thread-review .review-options .link { min-height: 32px; text-align: left; }
+.thread-picker { font-size: 13px; font-weight: 500; gap: 6px; }
+.thread-picker select { text-overflow: ellipsis; }
+.thread-choice { display: grid; margin-bottom: 12px; gap: 8px; }
+.thread-choice .link { text-align: left; }
+.thread-batch {
+  width: min(760px, 94vw); max-width: 94vw; max-height: 90dvh; padding: 0;
+  border: 0; border-radius: 14px; color: var(--text); overflow: hidden;
+}
+.thread-batch[open] { display: flex; flex-direction: column; }
+.thread-batch::backdrop { background: rgb(18 43 52 / 54%); }
+.thread-batch header, .thread-batch footer { padding: 16px 20px; display: grid; gap: 8px; }
+.thread-batch header p { font-size: 13px; line-height: 18px; }
+.thread-batch section { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.thread-batch article {
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding: 10px 20px; gap: 8px; min-height: 112px; border-top: 1px solid var(--line);
+}
+.thread-batch article small { display: block; margin-top: 3px; }
+.thread-batch img { width: 100%; height: min(104px, 18dvh); object-fit: contain; }
+.thread-batch footer { border-top: 1px solid var(--line); }
+@media (max-width: 1080px) {
+  .review-fields-grid > .review-left { display: contents; }
+  .review-fields-grid .review-passport { order: 1; }
+  .review-fields-grid .review-panel { min-width: 0; scroll-margin-top: 12px; }
+}
+@media (max-width: 480px) {
+  .thread-rows button { gap: 5px; padding: 7px 8px; grid-template-columns: 15px minmax(0, 1fr) auto; }
+  .thread-review .review-options { gap: 10px; }
+  .thread-detail .link { min-height: 30px; }
+  .thread-batch article { grid-template-columns: minmax(0, 1fr); min-height: 167px; }
+  .thread-batch header, .thread-batch footer, .thread-batch article { padding: 12px; }
+  .thread-batch footer .button { padding-inline: 10px; }
+}

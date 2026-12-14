@@ -217,6 +217,9 @@ def findings(
     sql = """SELECT item->>'id' AS id,item,CAST(item->>'updated_at' AS timestamptz) AS updated_at
         FROM card_versions, jsonb_array_elements(snapshot->'findings') AS item
         WHERE project_id=:project AND card_id=:card AND version=:version"""
+    if version is None:
+        sql += " AND item->>'id'=ANY(:visible)"
+        params["visible"] = [f["id"] for f in row["findings"]]
     for key, value in (("field", field), ("state", status), ("basis", basis)):
         if value is not None:
             sql += f" AND item->>'{key}'=:{key}"

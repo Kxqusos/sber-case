@@ -22,23 +22,16 @@ type EditorProps = {
 };
 
 function draftOf(result?: Calculation | null): Draft {
-  return result ? { ...result.inputs, count: String(result.inputs.count) } : {
+  return result && !archivedInputs(result.inputs) ? { ...result.inputs, count: String(result.inputs.count) } : {
     diameter_mm: "", length_mm: "", approach_mm: "", overrun_mm: "", count: "",
     feed_mm_rev: "", base_speed_m_min: "", factors: [], geometry_source: "", regime_source: "",
   };
 }
 
-function example(kind: Kind): Draft {
-  const turning = kind === "turning";
-  const source = turning ? "Учебный пример М-01" : "Учебный пример М-02";
-  return {
-    diameter_mm: turning ? "50" : "10", length_mm: turning ? "96" : "18",
-    approach_mm: "2", overrun_mm: turning ? "2" : "0", count: turning ? "2" : "4",
-    feed_mm_rev: turning ? "0,25" : "0,1", base_speed_m_min: turning ? "100" : "25",
-    factors: [{ target: "speed", name: "Учебная поправка", value: turning ? "0,9" : "0,8", source }],
-    selected_rpm: turning ? "550" : "600", selected_feed_mm_rev: null, machine_source: source,
-    geometry_source: source, regime_source: source,
-  };
+function archivedInputs(input: Inputs) {
+  return [input.geometry_source, input.regime_source, input.machine_source,
+    ...input.factors.map((factor) => factor.source)]
+    .some((source) => /^(?:условный )?учебный пример/i.test(source?.trim() ?? ""));
 }
 
 const decimal = (value: string) => value.trim().replace(",", ".");
@@ -66,6 +59,7 @@ function validate(input: Inputs, count: string, turning: boolean,
   machine: EditorProps["machine"], drillDiameters: string[]) {
   const errors: Record<string, string> = {};
   const numberError = "Введите число больше нуля, до 6 знаков с каждой стороны запятой.";
+  if (archivedInputs(input)) errors.geometry_source = "Замените условные значения и укажите фактические источники.";
   const sourceError = "Укажите документ и место в нём, от 3 символов.";
   for (const key of ["diameter_mm", "length_mm", "feed_mm_rev", "base_speed_m_min"] as const) {
     if (!positive(input[key])) errors[key] = numberError;
@@ -124,8 +118,9 @@ export function MachiningResult({ result, handbookId, compact }: {
 }) {
   const input = result.inputs;
   const turning = result.kind === "turning";
-  const example = [input.geometry_source, input.regime_source, input.machine_source,
-    ...input.factors.map((factor) => factor.source)].some((source) => source?.startsWith("Учебный пример"));
+  if (archivedInputs(input)) return <p className="machining-caution">
+    Режимы требуют замены. Введите параметры с чертежа и из документации предприятия.
+  </p>;
   const trace = <>
     <div className="machining-lines">
       {result.lines.map((line, i) => <div key={i}>
@@ -154,7 +149,6 @@ export function MachiningResult({ result, handbookId, compact }: {
   </>;
   return (
     <div className={"machining-result" + (compact ? " compact" : "")}>
-      {example && <strong>Учебный пример · В расчёте есть условные значения</strong>}
       <div className="machining-values">
         <span>Т₀ на деталь<strong>{formatValue(result.time_min)} мин</strong></span>
         <span>Обороты<strong>{formatValue(result.rpm)} об/мин</strong></span>
@@ -290,26 +284,16 @@ export function MachiningEditor({ plan, kind, initial, previous, drillDiameters,
         Расчёт снят. Чтобы записать изменения, нажмите «Сохранить маршрут».
       </p>}
       {expanded && <div className="machining-form">
-        <div className="review-between">
-          <strong>{turning ? "Продольное точение" : "Непрерывное сверление"}</strong>
-          <button type="button" className="link" onClick={() => {
-            if ((dirty || accepted) && !window.confirm("Заменить введённые параметры учебным примером?")) return;
-            setAttempted(false);
-            update(example(kind));
-          }}>Заполнить учебный пример</button>
-        </div>
+        <strong>{turning ? "Продольное точение" : "Непрерывное сверление"}</strong>
         <p>{turning ? "Одинаковые проходы с постоянными оборотами. Для расчёта укажите максимальный диаметр обработки." :
           "Одинаковые отверстия без промежуточного вывода сверла. Врезание и перебег вместе составляют l₁. Учтите длину вершины один раз."}
           {" "}После сохранения Т₀ учитывается при нормировании.</p>
         <Pages id={plan.calculation_handbook_id} pages={turning ? [235, 146] : [237, 238, 146]} />
-        {!initial && !accepted && previous?.kind === kind && <button type="button" className="link" onClick={() => {
+        {!initial && !accepted && previous?.kind === kind && !archivedInputs(previous.inputs) && <button type="button" className="link" onClick={() => {
           if (dirty && !window.confirm("Заменить введённые параметры данными прежнего расчёта?")) return;
           setAttempted(false);
           update(draftOf(previous));
         }}>Взять прежние данные для сверки</button>}
-        {draft.geometry_source.startsWith("Учебный пример") && <p className="machining-caution">
-          Условные значения для проверки формул. Для работы по чертежу замените их и укажите свои источники.
-        </p>}
         <div className="machining-grid machining-geometry">
           {field("diameter_mm", turning ? "Диаметр Dmax, мм" : "Диаметр сверла d, мм")}
           {field("length_mm", turning ? "Длина точения l, мм" : "Глубина l, мм")}

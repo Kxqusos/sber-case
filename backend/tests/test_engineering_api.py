@@ -373,7 +373,9 @@ def test_example_cannot_be_frozen_or_bypass_automatic_time(client, route):
     commit(client, card, data)
     current = timed(client, card, url)
     result = client.get(url).json()
-    assert any("пример" in p["message"] for p in result["route_check"]["issues"])
+    assert any(
+        "замените условные значения" in p["message"] for p in result["route_check"]["issues"]
+    )
     assert (
         client.post(
             url + "/finalize",

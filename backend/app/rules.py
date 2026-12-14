@@ -13,6 +13,12 @@ router = APIRouter()
 RULESET_ID = "eskd-training-v1"
 EDITION = "2026.12.13-r1"
 BLOCKERS = ("rule_failed", "rule_needs_review")
+_CATALOG = {
+    "ГОСТ 2.113-75": "88da5791-5c13-4028-b642-1fbc039084c7",
+    "ГОСТ 2.307-2011": "62de9da6-e1a7-4023-955e-7dd9777eaab6",
+    "ГОСТ Р 2.316-2023": "25054f20-f35a-45ff-8d1f-1c198c35ea06",
+    "ГОСТ Р 2.104-2023": "69d422a2-3c0e-4561-a521-0c99f9cf4417",
+}
 
 
 @dataclass(frozen=True)
@@ -90,7 +96,7 @@ RULES = (
         "ТЗ, NR-01",
         "Получить утверждённый профиль с применимыми редакциями и поправками.",
         "Официальный выпуск внутреннего листа сверки.",
-        ("Демонстрационная редакция не даёт права выпуска.",),
+        ("Для выпуска требуется утверждение редакции на предприятии.",),
         "unavailable",
     ),
 )
@@ -100,12 +106,20 @@ def profile():
     return {
         "id": RULESET_ID,
         "edition": EDITION,
-        "name": "ЕСКД · учебная сверка чертежей",
-        "applies_to": "Проверка отдельных реквизитов пробных чертежей. Подтверждение соответствия недоступно.",
+        "name": "ЕСКД · проверка чертежей",
+        "applies_to": "Проверяются отдельные требования к чертежам. Для заключения о соответствии нужен нормоконтроль.",
         "required_fields": ["material", "mass"],
         "updated_at": "2026-12-12T21:00:00Z",
         "rules": [
-            {**asdict(rule), "basis": "standard", "required": True, "evidence_ids": []}
+            {
+                **asdict(rule),
+                "basis": "standard",
+                "required": True,
+                "evidence_ids": [],
+                "source_url": ("https://protect.gost.ru/gost/details/" + _CATALOG[rule.edition])
+                if rule.edition in _CATALOG
+                else None,
+            }
             for rule in RULES
         ],
     }

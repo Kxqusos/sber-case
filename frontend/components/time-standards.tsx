@@ -29,6 +29,7 @@ function load(signal: AbortSignal) {
 function bySeries(items: Standard[]) {
   const series = new Map<string, Standard[]>();
   for (const item of items) {
+    if (item.example || item.id.startsWith("demo-")) continue;
     const versions = series.get(item.series_id);
     if (versions) versions.push(item);
     else series.set(item.series_id, [item]);
@@ -41,7 +42,7 @@ function amount(rule: Rule) {
 }
 
 function builtIn(item: Standard) {
-  return item.example || item.page != null;
+  return item.page != null;
 }
 
 function StandardRows({ versions, handbook, edit }: {
@@ -49,7 +50,7 @@ function StandardRows({ versions, handbook, edit }: {
 }) {
   const [expanded, setExpanded] = useState(false);
   const [current, ...older] = versions;
-  const { rule, kind, page, example, version, created_at: date } = current;
+  const { rule, kind, page, version, created_at: date } = current;
   const project = !builtIn(current);
   const action = project ? "Новая версия" : "Скопировать";
   const category = categories[rule.category];
@@ -57,7 +58,7 @@ function StandardRows({ versions, handbook, edit }: {
     <tbody className={project ? "ts-project" : undefined}>
       <tr>
         <th scope="row" title={category}>
-          <strong>{example && kind && rule.label === kinds[kind] ? category : rule.label}</strong>
+          <strong>{rule.label}</strong>
           {project && rule.label !== category && <small>{category}</small>}
         </th>
         <td>{kind ? kinds[kind] : "Все операции"}</td>
@@ -68,7 +69,7 @@ function StandardRows({ versions, handbook, edit }: {
               href={projectPath + "/document-versions/" + encodeURIComponent(handbook) + "/pages/" + page}>
               Пособие · с. {page}
             </a>
-          ) : page ? <>Пособие · с. {page}</> : example ? "Учебный пример" : (
+          ) : page ? <>Пособие · с. {page}</> : (
             <>
               {rule.source}
               <div className="ts-history">

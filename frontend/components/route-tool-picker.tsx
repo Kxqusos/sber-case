@@ -3,6 +3,7 @@ import { ApiError, json, projectPath, type Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
 import { toolIssue, toolNames, toolTotals } from "./operation-tools";
+import type { ThreadGroups } from "./thread-groups";
 import { message, useRequest } from "./requests";
 import { Failure, Icon } from "./ui";
 import "@/styles/route-tool-picker.css";
@@ -13,13 +14,14 @@ type Suggestion = Schema["RouteToolSuggestion"];
 type Tool = Schema["OperationTool"];
 type Diameter = Schema["RouteToolDiameter"];
 type Props = {
+  review: (field: string) => void; editStep: (id: string) => void; threadGroups?: ThreadGroups;
   plan: Plan; show: (id: string) => void; close: () => void; reload: () => void;
   save: (body: Schema["RouteToolApply"]) => Promise<void>;
 };
 
 const statusLabel = {
   matched: ["Подобран", "succeeded"], choice: ["Требует выбора", "review"],
-  clarify: ["Уточнить данные", "review"], unavailable: ["Нет в наличии", "failed"],
+  clarify: ["Проверить условия", "review"], unavailable: ["Нет в наличии", "failed"],
   assigned: ["Уже назначен", ""], skip: ["Не требуется", ""],
 };
 const keyOf = (item: Pick<Suggestion, "operation_id" | "transition_id">) =>
@@ -57,7 +59,8 @@ function summarize(plan: Plan, items: Suggestion[], choices: Map<string, string>
   return { selections, totals, issue };
 }
 
-function ToolRow({ item, selected, pick, show, totals, diameter, draft, change, update, loading }: {
+function ToolRow({ item, selected, pick, show, totals, diameter, draft, change, update, loading, resolve }: {
+  resolve: (item: Suggestion) => void;
   item: Suggestion; selected?: Tool; pick: (id: string) => void;
   show: Props["show"]; totals: Map<string, bigint>;
   diameter?: string; draft?: string; change: (value: string) => void;
@@ -75,10 +78,15 @@ function ToolRow({ item, selected, pick, show, totals, diameter, draft, change, 
       <div className="auto-tool-line">
         <strong>{item.kind ? toolNames[item.kind] : "Операция " + item.number}
           {item.diameter_mm && " Ø" + formatValue(item.diameter_mm, "mm")}</strong>
-        <span className={"badge " + status[1]}>{status[0]}</span>
+        <span className={"badge " + status[1]}>{item.status === "clarify" && item.can_set_diameter && !diameter ?
+          "Нужен диаметр" : status[0]}</span>
       </div>
       <div>{title}</div>
       <small>{item.reason}</small>
+      {item.status === "clarify" && !item.can_set_diameter && !hasOptions &&
+        <button type="button" className="link" disabled={loading} onClick={() => resolve(item)}>
+          {item.kind === "tap" ? "Сверить резьбу на чертеже" : "Открыть инструмент операции " + item.number}
+        </button>}
     </div>
     {(item.can_set_diameter || !!item.candidates.length) && <div>
       {item.can_set_diameter && <form className="auto-tool-diameter" onSubmit={(event) => {
@@ -130,7 +138,7 @@ function ToolRow({ item, selected, pick, show, totals, diameter, draft, change, 
   </article>;
 }
 
-export function RouteToolPicker({ plan, show, close, reload, save }: Props) {
+export function RouteToolPicker({ plan, show, close, reload, save, review, editStep, threadGroups }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [quantity, setQuantity] = useState("1");
   const [unit, setUnit] = useState<Schema["Unit"]>("pcs");
@@ -253,6 +261,19 @@ export function RouteToolPicker({ plan, show, close, reload, save }: Props) {
             {data.warnings.map((w, i) => <p key={i} className="auto-tool-warning">{w}</p>)}
             {!active.length && <p>Новых назначений для этого маршрута нет.</p>}
             {visible.map((item) => <ToolRow key={keyOf(item)} item={item} show={show} totals={totals}
+              resolve={(step) => {
+                if ((choices.size || drafts.size || diameters.size) &&
+                  !window.confirm("Выйти из автоподбора? Несохранённые варианты и диаметры сбросятся.")) return;
+                close();
+                if (step.kind !== "tap") return editStep(step.operation_id);
+                const data = plan.engineering?.inputs;
+                const move = data?.operations.find((op) => op.id === step.operation_id)
+                  ?.transitions.find((t) => t.id === step.transition_id);
+                const anchor = data?.surfaces.find((s) => s.id === move?.surface_id)?.evidence_id;
+                const group = anchor && threadGroups?.find((g) =>
+                  g.surface_evidence_id === anchor || g.evidence_id === anchor);
+                review(group ? "thread:" + group.evidence_id : "thread");
+              }}
               loading={loading} diameter={diameters.get(keyOf(item))?.diameter_mm} draft={drafts.get(keyOf(item))}
               change={(value) => editDiameter(item, value)} update={(value) => updateDiameter(item, value)}
               selected={selectedTool(item, choices)} pick={(id) => {

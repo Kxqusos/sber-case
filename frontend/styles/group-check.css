@@ -1,0 +1,48 @@
+.route-check .check-body {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.check-intro { padding-bottom: 5px; }
+.check-intro p { margin-block: 4px; }
+.check-group { border: 1px solid var(--line); border-radius: 9px; }
+.check-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  padding: 11px 12px;
+}
+.check-group > summary::-webkit-details-marker { display: none; }
+.check-group > summary b { flex: 1; min-width: 0; font-weight: 600; }
+.check-group > summary span { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.check-group[open] > summary { background: var(--subtle); border-radius: 9px 9px 0 0; }
+.check-group[open] > summary img { transform: rotate(180deg); }
+.check-group > summary:hover, .check-group .link:hover { color: var(--primary); }
+.check-group > ul { margin: 0; padding: 0 12px; list-style: none; }
+.check-group li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 7px 0;
+  font-size: 14px;
+}
+.check-body .check-group li + li { margin: 0; border-top: 1px solid var(--line); }
+.check-group li small { display: block; margin-bottom: 3px; }
+.check-group .link { text-align: left; min-height: 32px; font-size: 13px; }
+.check-group .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.eng-editor .eng-task { flex: 1; min-width: 0; }
+.eng-task p { color: var(--warning); line-height: 18px; margin-top: 3px; }
+.eng-editor:has(.eng-task p) .eng-content label:focus-within { color: var(--primary); }
+.eng-editor:has(.eng-task p) .eng-content :is(input, select, button):focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (max-width: 540px) {
+  .check-group li { grid-template-columns: minmax(0, 1fr); }
+  .check-group .link { min-height: 34px; }
+  .eng-editor:has(.eng-task p) > header.review-between { align-items: flex-start; }
+  .eng-editor:has(.eng-task p) > header > .link { max-width: 72px; }
+}

@@ -6,7 +6,7 @@ from copy import deepcopy
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import auth, inspection, reports, vision
+from app import auth, inspection, reports, thread_groups, vision
 from app.cards import get_row, save_version
 from app.db import engine, storage
 from app.decisions import ensure_fields
@@ -97,13 +97,17 @@ def complete_card(db, row, job, error, readings, report, surfaces):
                     changes["surface_marks"] = inspection.link_surfaces(
                         db, row, job["regions"], surfaces
                     )
+                grouped = thread_groups.materialize(db, {**row, **changes})
+                changes.update(fields=grouped["fields"], findings=grouped["findings"])
             run = inspection.check(row, changes["fields"], changes["findings"], db=db)
             changes["check_run_id"] = run["id"]
             result["check_run_id"] = run["id"]
         links = [
             i
             for f in changes["fields"]
-            for i in (f.get("accepted") or f.get("proposed") or {}).get("evidence_ids", [])
+            for i in ((f.get("accepted") if f["confirmed"] else f.get("proposed")) or {}).get(
+                "evidence_ids", []
+            )
         ]
         links.extend(mark["evidence_id"] for mark in changes.get("surface_marks", []))
         meta["evidence_ids"] = list(dict.fromkeys(links))

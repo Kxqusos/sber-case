@@ -92,7 +92,7 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
           )}
         </section>
         <section className="panel properties">
-          <h2>{card.sample ? "Учебный пример" : "Реквизиты детали"}</h2>
+          <h2>{card.sample ? "Архивная запись" : "Реквизиты детали"}</h2>
           {editing ? (
             <form onSubmit={save}>
               <fieldset disabled={busy} className="card-form">
@@ -154,12 +154,12 @@ function CardDetail({ card, etag, reload, edit = false, rerun }: {
                 </div>
               )}
               {card.stage === "issued" && card.content_url?.startsWith("/api/v1/projects/") && (
-                <a className="link" href={card.content_url}>Скачать учебный лист</a>
+                <a className="link" href={card.content_url}>Скачать лист</a>
               )}
               {canEdit && <button className="button" onClick={() => setEditing(true)}>Изменить данные</button>}
             </>
           )}
-          {!editing && <p>{card.sample ? "Пример доступен для просмотра. Для анализа загрузите свой учебный чертёж."
+          {!editing && <p>{card.sample ? "Архивная запись доступна только для просмотра."
             : canEdit ? "Размер партии можно изменить без повторного анализа. При смене исполнения или рисунка потребуется новая сверка."
             : "Реквизиты доступны только для просмотра."}</p>}
         </section>

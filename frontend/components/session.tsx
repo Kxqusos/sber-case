@@ -41,11 +41,11 @@ function LoginForm({ login, expired }: { login: Login; expired: boolean }) {
   }
 
   return <>
-    <h1 id="login-title">{expired ? "Сессия истекла" : local ? "Учебный проект" : "Вход в систему"}</h1>
+    <h1 id="login-title">{expired ? "Сессия истекла" : "Вход в систему"}</h1>
     {expired && config && !local && <p>Войдите под тем же логином, чтобы продолжить работу.</p>}
     {error ? <Failure error={error} retry={retry} /> : !config ? <p role="status">Проверяем доступ…</p> :
       <form method="post" onSubmit={submit}>
-        {local ? <p>Используйте только учебные документы.</p> : <>
+        {local ? <p>Локальный доступ. Загружайте только разрешённые документы.</p> : <>
           <label htmlFor="login-name">Логин
             <input id="login-name" name="username" required autoComplete="username"
               autoCapitalize="none" spellCheck={false} maxLength={64} readOnly={busy} />
@@ -61,7 +61,7 @@ function LoginForm({ login, expired }: { login: Login; expired: boolean }) {
         </>}
         {problem && <p role="alert">{problem}</p>}
         <button type="submit" className="button" disabled={busy}>
-          {busy ? "Входим…" : local ? "Войти в учебный проект" : "Войти"}
+          {busy ? "Входим…" : "Войти"}
         </button>
       </form>}
   </>;

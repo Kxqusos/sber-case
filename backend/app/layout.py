@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import resource
 import subprocess
 import sys
@@ -64,6 +65,26 @@ def combine(spans: list[Span], *, padding: float = 0.0) -> Span:
     return Span(" ".join(i.text for i in spans), [x, y, right - x, bottom - y], spans[0].rotation)
 
 
+def recover_callout_text(words: list[Span]) -> list[Span]:
+    """Some CAD fonts expose Windows-1251 bytes as Latin-1 glyphs in the PDF layer.
+
+    Only repair unambiguous callout tokens on pages with independent Russian
+    engineering text. Never decode arbitrary user text, symbols or dimensions.
+    """
+    hints = {"îòâ", "îòâ.", "ìàññà", "ìàñøòàá", "ëèñò", "êîðïóñ", "äåòàëü"}
+    if len({s.text.lower() for s in words} & hints) < 2:
+        return words
+
+    def repair(text):
+        if re.fullmatch(r"(?:[1-9][0-9]*)?îòâ\.?", text, re.IGNORECASE):
+            return text.encode("latin-1").decode("cp1251")
+        if re.fullmatch(r"[MÌ]\d+(?:[xõ×]\d+(?:[,.]\d+)?)?[-−]\d+[HhGgÍí]", text):
+            return text.translate(str.maketrans("ÌõÍí", "МхНн"))
+        return text
+
+    return [Span(repair(s.text), s.bbox, s.rotation) for s in words]
+
+
 def read_spans(path: Path, page: int, *, timeout: float = 12) -> list[Span]:
     """Run untrusted PDFium work in a bounded child, as for the image renderer."""
     from app.pdf import MAX_BYTES, MAX_PAGES, InvalidDocument
@@ -88,7 +109,7 @@ def read_spans(path: Path, page: int, *, timeout: float = 12) -> list[Span]:
             raise TimeoutError("Не удалось разобрать структуру листа.") from None
     if proc.returncode:
         raise InvalidDocument("Не удалось прочитать структуру листа.")
-    return [Span(*values) for values in json.loads(proc.stdout)]
+    return recover_callout_text([Span(*values) for values in json.loads(proc.stdout)])
 
 
 def _words(page, layer):

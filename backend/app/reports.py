@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 
-from app import auth, rules
+from app import auth, rules, thread_groups
 from app.cards import Label, get_row, require_edit
 from app.db import engine, storage
 from app.decisions import Input
@@ -35,7 +35,11 @@ def create_report(project_id: str, card_id: str, db: Access, request: Request, d
     def execute():
         require_edit(row, request)
         if data.mode == "issued":
-            raise Problem(403, "forbidden", "Для учебной сессии доступен только черновик.")
+            raise Problem(
+                403,
+                "forbidden",
+                "Для выпуска требуется утверждённый профиль предприятия. Доступен черновик.",
+            )
         if data.check_run_id and data.check_run_id != row["check_run_id"]:
             raise Problem(409, "not_ready", "Указанная сверка устарела.")
         return enqueue(db, row, "report", "report_started", {})
@@ -106,6 +110,18 @@ def report_inputs(job, report_id, created_at):
         )
         if not card or card["author_id"] != author["id"]:
             raise missing()
+        # A first export of a pre-grouping passport must match the read-only
+        # projection presented on screen, without changing its past snapshot.
+        card = thread_groups.materialize(db, {**card, "project_id": project})
+        if not card["open_findings"]:
+            card["blockers"] = [s for s in card["blockers"] if s != "open_findings"]
+        if (
+            any(not f["confirmed"] for f in card["fields"])
+            and "unconfirmed_fields" not in card["blockers"]
+        ):
+            card["blockers"].append("unconfirmed_fields")
+        if not card.get("tool_request"):
+            card["blockers"] = [s for s in card["blockers"] if s != "tool_selection_required"]
         source = version(get_source(db, project, card["drawing_version_id"]))
         source.update(
             author_name=author["display_name"], generated_at=created_at, report_id=report_id

@@ -9,7 +9,7 @@ import { RouteCheck, RouteDownload } from "./route-check";
 import { unitLabel } from "@/lib/tools";
 import { EvidenceDialog } from "./evidence-dialog";
 import { PartPassport } from "./part-passport";
-import { PlanEditor } from "./plan-editor";
+import { canReviewMachine, PlanEditor } from "./plan-editor";
 import { AttachedTools, groupedTools, PlanTools, PlanToolsSummary } from "./plan-tools";
 import { toolKinds, toolNames } from "./operation-tools";
 import { RouteToolPicker } from "./route-tool-picker";
@@ -31,11 +31,13 @@ type Props = {
   saveTimes: (data: Schema["TimingRequest"]) => Promise<void>;
   commitRoute: (command: RouteCommand) => Promise<void>;
   tapPanel?: ReactNode;
+  initialTapRequest?: boolean;
+  onParameters: () => void;
 };
 
 const states = {
   candidate: ["Кандидат", "processing"], conflict: ["Расхождение", "review"],
-  exceeds: ["Превышение", "failed"], unknown: ["Уточнить", ""],
+  exceeds: ["Превышение", "failed"], unknown: ["Не хватает данных", ""],
 };
 
 function position(row: Machine) {
@@ -54,7 +56,9 @@ function MachineRow({ row, show, choose }: { row: Machine; show: Show; choose?: 
     <div className={"plan-machine " + row.status}>
       <div className="review-between">
         <strong>{row.machine}{row.model && !row.machine.includes(row.model) && " · " + row.model}</strong>
-        <span className={"badge " + tone}>{label}</span>
+        <span className={"badge " + tone}>{row.eligibility === "exceeds" ? "Предел превышен" :
+          row.eligibility === "incompatible" ? "Не подходит" : row.recommended ?
+            row.status === "conflict" ? "Сверить по паспорту" : "Рекомендуем" : label}</span>
       </div>
       {limits(row) && <b>{limits(row)}</b>}
       <p>{row.reason}</p>
@@ -62,6 +66,8 @@ function MachineRow({ row, show, choose }: { row: Machine; show: Show; choose?: 
         <button className="link" onClick={() => show(row.evidence_id)}><Icon name="crosshair1" />{position(row)}</button>
         {choose && row.status === "candidate" &&
           <button type="button" className="link" onClick={choose}>Назначить на операцию</button>}
+        {choose && canReviewMachine(row) &&
+          <button type="button" className="link" onClick={choose}>Сверить и назначить</button>}
       </div>
     </div>
   );
@@ -136,8 +142,10 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time, 
   const transitions = study?.operations.find((op) => op.id === item.id)?.transitions;
   const assigned = item.machine ?? transitions?.find((t) => t.machine)?.machine;
   const tool = item.tools[0];
+  const recommendation = item.machines.find((m) => m.status === "candidate" && m.recommended);
   const equipment = assigned ? assigned.model || assigned.machine :
-    conflict ? "Расхождение" : item.machines.length ? "Не назначено" : "—";
+    recommendation ? "Предложен " + (recommendation.model || recommendation.machine) :
+    conflict ? "Сравнить строки" : item.machines.length ? "Выбрать станок" : "—";
   return (
     <details className="plan-step">
       <summary className="route-row" data-timed={!!item.timing} data-equipped={!!(assigned || item.machines.length || tool)}>
@@ -146,13 +154,13 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time, 
           {!!transitions?.length && <small className="transition-count" title="Число переходов"> · {transitions.length} пер.</small>}
         </strong>
         <span className="route-area" title={item.surface}>{item.surface}</span>
-        <span className={assigned ? "route-assigned" : conflict ? "route-alert" : "route-muted"} title={equipment}>{equipment}</span>
+        <span className={assigned ? "route-assigned" : conflict && !recommendation ? "route-alert" : "route-muted"} title={equipment}>{equipment}</span>
         <span className="route-tool" title={item.tools.map((t) => t.raw_name).join(", ")}>
           {tool ? toolNames[tool.kind] + (tool.diameter_mm ? " Ø" + formatValue(tool.diameter_mm) : "") +
             (item.tools.length > 1 ? " +" + (item.tools.length - 1) : "") : "—"}
         </span>
-        <span className="route-minutes" data-label="Тшт">{item.timing ? formatValue(item.timing.piece_min) : "—"}</span>
-        <span className="route-minutes" data-label="Тпз">{item.timing ? formatValue(item.timing.setup_min) : "—"}</span>
+        <span className="route-minutes" data-label="Тшт">{item.timing && !item.timing.example ? formatValue(item.timing.piece_min) : "—"}</span>
+        <span className="route-minutes" data-label="Тпз">{item.timing && !item.timing.example ? formatValue(item.timing.setup_min) : "—"}</span>
         <Icon name="chevron-down1" />
       </summary>
       <div className="plan-detail">
@@ -179,7 +187,7 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time, 
         </div>
         <p><b>{item.surface}.</b> {item.description}</p>
         {study && <TransitionList study={study} operationId={item.id} handbookId={handbookId} />}
-        {item.timing && <TimingResult result={item.timing} handbookId={handbookId} />}
+        {item.timing && !item.timing.example && <TimingResult result={item.timing} handbookId={handbookId} />}
         {item.calculation && <details className="step-more">
           <summary>Режимы · Т₀ {formatValue(item.calculation.time_min)} мин</summary>
           <MachiningResult result={item.calculation} handbookId={handbookId} />
@@ -187,6 +195,7 @@ function Step({ item, card, show, suggestion, edit, handbook, handbookId, time, 
         {assigned && <div className="plan-assigned">
           <small>Назначено на операцию · Без бронирования</small>
           <strong>{assigned.machine} · {assigned.model}</strong>
+          {assigned.resolution && <p><b>Основание выбора</b> · {assigned.resolution}</p>}
           <p>{assigned.reason}</p>
           <button className="link" onClick={() => show(assigned.evidence_id)}>
             <Icon name="crosshair1" />{position(assigned)}
@@ -308,7 +317,7 @@ function PrintPlan({ plan, card, proposal }: { plan: Plan; card: Card; proposal?
           {!!step.needs.length && <p>{step.needs.join(" ")}</p>}
           {step.calculation && <MachiningResult result={step.calculation} handbookId={plan.calculation_handbook_id} compact />}
           {plan.engineering && <TransitionList study={plan.engineering} operationId={step.id} handbookId={plan.calculation_handbook_id} compact />}
-          {step.timing && <TimingResult result={step.timing} handbookId={plan.calculation_handbook_id} compact />}
+          {step.timing && !step.timing.example && <TimingResult result={step.timing} handbookId={plan.calculation_handbook_id} compact />}
           {!!step.references.length && <p>Пособие · {step.references.map((ref) => (
             <a key={ref.evidence_id} href={projectPath + "/evidence/" + encodeURIComponent(ref.evidence_id) + "/image"}>
               {ref.section ? "§ " + ref.section : ref.title} · с. {ref.page}
@@ -371,7 +380,8 @@ function PrintEquipment({ item }: { item: Operation }) {
   </>;
 }
 
-export function ProcessPlan({ card, reload, review, tools, save, saveTimes, commitRoute, tapPanel, handbook }: Props) {
+export function ProcessPlan(props: Props) {
+  const { card, reload } = props;
   const [version, select] = useState("");
   const load = useCallback((signal: AbortSignal) => json<Plan>(projectPath + "/cards/" + encodeURIComponent(card.id) +
     "/process-plan" + (version ? "?equipment_version_id=" + encodeURIComponent(version) : ""), { signal }), [card.id, version]);
@@ -385,17 +395,18 @@ export function ProcessPlan({ card, reload, review, tools, save, saveTimes, comm
       <button className="link" onClick={reload}>Обновить паспорт</button>
     </section>;
   }
-  return <ReadyPlan card={card} plan={plan} select={select} retry={retry} reload={reload} review={review} tools={tools} save={save} saveTimes={saveTimes} commitRoute={commitRoute} tapPanel={tapPanel} handbook={handbook} />;
+  return <ReadyPlan {...props} plan={plan} select={select} retry={retry} />;
 }
 
-function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, saveTimes, commitRoute, tapPanel, handbook }: Props & {
+function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, saveTimes, commitRoute, tapPanel, handbook, initialTapRequest, onParameters }: Props & {
   plan: Plan; select: (value: string) => void; retry: () => void;
 }) {
   const { user } = useWorkspace();
   const owner = user.id === card.author_id;
   const [source, show] = useState<string>();
   const [timeStep, setTimeStep] = useState<string>();
-  const [develop, setDevelop] = useState<{ start?: string }>();
+  const [develop, setDevelop] = useState<{ start?: string; row?: string; issue?: string }>();
+  const threadGroups = card.fields.find((item) => item.field === "thread")?.thread_groups;
   const [checking, setChecking] = useState(false);
   const [pickingTools, setPickingTools] = useState(false);
   const [editor, setEditor] = useState<{ start?: { id: string; machine?: Machine; tools?: boolean; calculate?: boolean } }>();
@@ -415,7 +426,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
     })
   );
   const canTime = edit && !needsSave && plan.operations.length > 0;
-  const engineering = canTime ? (start?: string) => setDevelop({ start }) : undefined;
+  const engineering = canTime ? (start?: string, row?: string, issue?: string) => setDevelop({ start, row, issue }) : undefined;
   const final = card.plan_edit?.finalization;
 
   async function reset() {
@@ -465,20 +476,25 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
       </button>
     ) : null;
   const dialogs = <>
-    {pickingTools && autoTools && <RouteToolPicker plan={plan} show={show}
+    {pickingTools && autoTools && <RouteToolPicker plan={plan} show={show} review={review}
+      threadGroups={threadGroups} editStep={(id) => edit?.(id, undefined, true)}
       save={(body) => commitRoute({ action: "tools/suggestions", body })}
       close={() => setPickingTools(false)} reload={reload} />}
     {checking && <RouteCheck plan={plan} card={card} submit={owner ? commitRoute : undefined} close={() => setChecking(false)}
+      onParameters={editable ? onParameters : undefined} onTools={autoTools ? () => setPickingTools(true) : undefined}
+      editOperation={edit && ((id) => id ? edit(id) : setEditor({}))}
       engineering={engineering} timing={canTime ? setTimeStep : undefined} review={review} />}
-    {develop && <EngineeringEditor plan={plan} card={card} start={develop.start}
+    {develop && <EngineeringEditor plan={plan} card={card} start={develop.start} row={develop.row} issue={develop.issue}
       save={(body) => commitRoute({ action: "engineering", body })} cancel={() => setDevelop(undefined)} />}
-    {timeStep && <TimingEditor plan={plan} start={timeStep} save={saveTimes} cancel={() => setTimeStep(undefined)} />}
-    {editor && <PlanEditor plan={plan} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
+    {timeStep && <TimingEditor plan={plan} start={timeStep} save={saveTimes} cancel={() => setTimeStep(undefined)}
+      engineering={engineering} editOperation={edit && ((id) => id ? edit(id, undefined, false, true) : setEditor({}))} />}
+    {editor && <PlanEditor plan={plan} threadGroups={threadGroups} start={editor.start} save={save} cancel={() => setEditor(undefined)} show={show}
       changedRegister={!!card.plan_edit && card.plan_edit.equipment_version_id !== plan.equipment_version_id} />}
     {source && <EvidenceDialog id={source} close={() => show(undefined)} />}
   </>;
   if (tapPanel) return <>
     <PlanTools plan={plan} show={show} review={review} tapPanel={tapPanel} autoTools={autoTools}
+      initialTapRequest={initialTapRequest} threadGroups={threadGroups}
       choose={edit && ((step) => step ? edit(step.id, undefined, true) : setEditor({}))} />
     {dialogs}
   </>;
@@ -489,7 +505,9 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
       !!plan.tool_matches.length || !!plan.selected_tool));
   return (
     <div className="process-plan">
-      <PartPassport card={card} plan={plan} review={review} />
+      <PartPassport card={card} plan={plan} review={review} check={() => setChecking(true)}
+        edit={edit && (() => setEditor({}))} parameters={editable ? onParameters : undefined}
+        geometry={engineering && (() => engineering("drawing"))} needsSave={needsSave} />
       <section className="panel plan-sequence route">
         <div className="route-toolbar">
           <h2>Операции <span>{plan.operations.length}</span></h2>
@@ -505,7 +523,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
               Заготовка и переходы
             </button>}
             {autoTools}
-            {canTime && <button className="button" type="button" onClick={() => setTimeStep(plan.operations[0].id)}>
+            {canTime && <button className="review-outline" type="button" onClick={() => setTimeStep(plan.operations[0].id)}>
               Нормирование
             </button>}
             {owner && final && <button className="review-outline" onClick={() => setChecking(true)}>Вернуть в работу</button>}
@@ -533,7 +551,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
         </div>}
         {summary && <div className="route-totals">
           <strong>{summary.complete ? "Весь маршрут" : "Учтено операций " + summary.timed_count + " из " + summary.operation_count}</strong>
-          {summary.example && <span className="route-alert">Учебные значения</span>}
+          {summary.example && <span className="route-alert">Замените условные нормы</span>}
           <span>Тшт <b>{formatValue(summary.piece_min)} мин</b></span>
           <span>Тпз <b>{formatValue(summary.setup_min)} мин</b></span>
           {summary.batch_size && <span>Тш-к <b>{formatValue(summary.unit_min)} мин</b></span>}
@@ -590,7 +608,7 @@ function ReadyPlan({ card, plan, select, retry, reload, review, tools, save, sav
           </a>}
           {equipment && plan.operations.some((step) => step.machines.some((m) => m.status === "conflict")) &&
             <Link className="link" target="_blank" rel="noopener noreferrer"
-              href={"/sources/equipment/" + encodeURIComponent(equipment.id)}>
+              href={"/sources/equipment/" + encodeURIComponent(equipment.id) + "?card=" + encodeURIComponent(card.id)}>
               <Icon name="triangle-alert" />Сверить строки ведомости
             </Link>}
           </>}

@@ -29,3 +29,9 @@
   .equipment-scan { min-height: auto; padding: 10px 6px; }
   .equipment-values { gap: 8px; }
 }
+.machine-target, .machine-target label { display: grid; min-width: 0; gap: 12px; }
+.machine-target label { gap: 6px; font-size: 13px; font-weight: 500; }
+.machine-target select { height: 38px; }
+.machine-choice { border-top: 1px solid var(--line); padding-top: 10px; }
+.machine-choice p { font-size: 13px; line-height: 19px; margin-block: 4px; color: var(--text); }
+.machine-choice button { font-size: 13px; text-align: left; }

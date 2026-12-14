@@ -3,6 +3,7 @@ import { ApiError, json, projectPath, type Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
 import { unitLabel } from "@/lib/tools";
 import { useRequest } from "./requests";
+import { ThreadPicker, groupLabel, type ThreadGroups } from "./thread-groups";
 import { Failure, Icon, plural } from "./ui";
 import "@/styles/operation-tools.css";
 
@@ -18,6 +19,7 @@ type Props = {
   show: (id: string) => void;
   change: (tools: Tool[]) => void;
   initial?: boolean;
+  threadGroups?: ThreadGroups;
 };
 
 export const toolNames: Record<Kind, string> = {
@@ -60,21 +62,22 @@ export function toolIssue(row: Tool, total: bigint) {
   return shortage > 0n ? "На весь маршрут не хватает " + shortage + " " + unitLabel(row.unit) : "";
 }
 
-function References({ row, show }: { row: Tool; show: Props["show"] }) {
+function References({ row, show, groups }: { row: Tool; show: Props["show"]; groups?: ThreadGroups }) {
   const drawingId = row.drawing_evidence_id;
+  const group = groups?.find((g) => g.evidence_id === drawingId);
   return (
     <div className="operation-tool-links">
       <button type="button" className="link" onClick={() => show(row.evidence_id)}>
         <Icon name="crosshair1" />Строка {row.row_number}
       </button>
       {drawingId && <button type="button" className="link" onClick={() => show(drawingId)}>
-        <Icon name="crosshair1" />Выноска
+        <Icon name="crosshair1" />{groups && group ? "Группа " + groupLabel(group, groups.indexOf(group)) : "Выноска"}
       </button>}
     </div>
   );
 }
 
-function SelectedTools({ selected, totals, change, show }: Props) {
+function SelectedTools({ selected, totals, change, show, threadGroups }: Props) {
   return selected.map((row) => {
     const total = totals.get(row.row_id) ?? 0n;
     const issue = toolIssue(row, total);
@@ -95,7 +98,7 @@ function SelectedTools({ selected, totals, change, show }: Props) {
         </div>
         {issue && <small role="alert">{issue}</small>}
         <div className="review-between">
-          <References row={row} show={show} />
+          <References row={row} show={show} groups={threadGroups} />
           <button type="button" className="editor-danger" onClick={() =>
             change(selected.filter((item) => item.row_id !== row.row_id))}>Снять позицию</button>
         </div>
@@ -104,7 +107,7 @@ function SelectedTools({ selected, totals, change, show }: Props) {
   });
 }
 
-function ToolSearch({ plan, operation, selected, totals, change, show }: Props) {
+function ToolSearch({ plan, operation, selected, totals, change, show, threadGroups }: Props) {
   const kinds = toolKinds[operation];
   const [kind, setKind] = useState<Kind>(kinds[0]);
   const [query, setQuery] = useState("");
@@ -113,6 +116,11 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
   const [quantity, setQuantity] = useState("1");
   const [offset, setOffset] = useState(0);
   const [status, setStatus] = useState<Params["status"]>(null);
+  const [pickedGroup, setGroup] = useState("");
+  const groups = kind === "tap" ? threadGroups : undefined;
+  const groupId = groups?.find((g) => g.evidence_id === pickedGroup && g.confirmed && g.value)?.evidence_id;
+  const needGroup = !!groups?.length && !groupId;
+  const hasConfirmed = !!groups?.some((g) => g.confirmed && g.value);
   const usesDiameter = kind !== "turning_tool" && kind !== "tap";
   const mm = usesDiameter ? diameter.trim().replace(",", ".") : "";
   const invalidDiameter = !!mm && (!/^(?:0|[1-9]\d{0,4})(?:\.\d{1,5})?$/.test(mm) || Number(mm) <= 0);
@@ -121,10 +129,11 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
   // The request and rendered rows share a single filter state. A changed
   // filter clears outdated results and cancels the previous fetch.
   const load = useCallback(async (signal: AbortSignal) => {
-    if (invalidQuantity || invalidDiameter) return null;
+    if (invalidQuantity || invalidDiameter || needGroup) return null;
     const body: Params = {
       version: plan.version, operation_kind: operation, kind, query: query.trim(), quantity, unit,
       ...(mm && { diameter_mm: mm }), status, offset, limit: pageSize,
+      ...(groupId && { drawing_evidence_id: groupId }),
     };
     const page = await json<Schema["OperationToolPage"]>(
       projectPath + "/cards/" + encodeURIComponent(plan.card_id) + "/process-plan/tools/search",
@@ -132,11 +141,12 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
     );
     if (page.version !== plan.version || page.catalog_snapshot_id !== plan.catalog_snapshot_id ||
         page.items.some((row) => row.catalog_snapshot_id !== page.catalog_snapshot_id ||
-          row.kind !== kind || row.unit !== unit || row.quantity !== quantity)) {
+          row.kind !== kind || row.unit !== unit || row.quantity !== quantity ||
+          (groupId && row.drawing_evidence_id !== groupId))) {
       throw new ApiError(409, "Данные паспорта или склада изменились. Обновите паспорт.");
     }
     return page;
-  }, [plan, operation, kind, query, quantity, unit, mm, offset, invalidQuantity, invalidDiameter, status]);
+  }, [plan, operation, kind, query, quantity, unit, mm, offset, invalidQuantity, invalidDiameter, status, groupId, needGroup]);
   const { value: page, error, retry } = useRequest(load, 260);
 
   return (
@@ -154,8 +164,20 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
             onChange={(e) => { setOffset(0); setQuery(e.target.value); setStatus(null); }} />
         </label>
       </div>
+      {!!groups?.length && <>
+        {hasConfirmed && <ThreadPicker groups={groups} value={groupId ?? ""} disabled={false}
+          select={(id) => { setGroup(id); setOffset(0); setStatus(null); setQuery(""); }} />}
+        {groupId && <button type="button" className="link" onClick={() => show(groupId)}>
+          <Icon name="crosshair1" />Открыть выноску на чертеже
+        </button>}
+        {groups.some((g) => !g.confirmed) && <small className="operation-tool-warning">
+          {hasConfirmed ? "Часть групп ещё не подтверждена." : "Нет подтверждённых групп."}
+          {" "}Сохраните изменения маршрута, затем на вкладке «Сверка» откройте «Резьбовые отверстия» и подтвердите нужную группу.
+        </small>}
+      </>}
       {kind === "tap" && plan.selected_tool && <button className="link" type="button" onClick={() => {
         const choice = plan.selected_tool!.selection;
+        setGroup(choice.evidence_id);
         setQuery("строка " + choice.row_id.slice(1));
         setUnit(choice.unit);
         setQuantity(choice.quantity);
@@ -182,11 +204,11 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
       </div>
       {invalidDiameter && <p role="alert">Укажите положительный диаметр в мм, до пяти знаков с каждой стороны запятой.</p>}
       {invalidQuantity && <p role="alert">Укажите целое количество больше нуля, не более 15 цифр.</p>}
-      {!invalidQuantity && !invalidDiameter && (error ? <Failure error={error} retry={retry} /> :
+      {!invalidQuantity && !invalidDiameter && !needGroup && (error ? <Failure error={error} retry={retry} /> :
         !page ? <small role="status">Ищем позиции в снимке склада…</small> : <>
           <small role="status">Склад на {page.as_of.split("-").reverse().join(".")} · {plural(page.total, "позиция", "позиции", "позиций")}</small>
           {!page.warning && <div className="cutting-groups" role="group" aria-label="По остатку на одну операцию">
-            {([["Все", null], ["Кандидаты", "candidate"], ["Дефицит", "shortage"], ["Уточнить", "clarify"]] as const)
+            {([["Все", null], ["Кандидаты", "candidate"], ["Дефицит", "shortage"], ["Неполные данные", "clarify"]] as const)
               .map(([text, value]) => (
                 <button key={text} type="button" aria-pressed={status === value}
                   onClick={() => { setOffset(0); setStatus(value); }}>
@@ -203,7 +225,7 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
             const requested = added ? spent : spent + BigInt(row.quantity);
             const issue = toolIssue(row, requested);
             const enough = row.status === "candidate" && !issue;
-            const label = added ? "В операции" : row.status === "clarify" ? "Уточнить" : enough ? "Хватает" : "Дефицит";
+            const label = added ? "В операции" : row.status === "clarify" ? "Сверить со складом" : enough ? "Хватает" : "Дефицит";
             return (
               <div className="operation-tool-hit" key={row.row_id}>
                 <div className="review-between">
@@ -216,7 +238,7 @@ function ToolSearch({ plan, operation, selected, totals, change, show }: Props) 
                 {!added && issue && row.status !== "clarify" && <p className="operation-tool-warning">{issue}</p>}
                 {!!row.notes.length && <small>{row.notes.join(" ")}</small>}
                 <div className="review-between">
-                  <References row={row} show={show} />
+                  <References row={row} show={show} groups={groups} />
                   {!added && enough && <button type="button" className="review-outline" disabled={selected.length >= maxTools}
                     onClick={() => change([...selected, row])}>Добавить в операцию</button>}
                 </div>

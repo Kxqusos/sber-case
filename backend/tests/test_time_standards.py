@@ -37,7 +37,7 @@ def create(client, url, data, headers=None):
     return response.json()
 
 
-def test_examples_are_distinct_from_handbook_and_filtered_by_operation(client, url, monkeypatch):
+def test_only_documented_book_values_appear_in_builtin_catalogue(client, url, monkeypatch):
     from app import machining
     from app.operations import OperationKind
 
@@ -45,34 +45,18 @@ def test_examples_are_distinct_from_handbook_and_filtered_by_operation(client, u
     assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
     assert response.json()["handbook_id"] is None
     rows = response.json()["items"]
-    assert len({r["id"] for r in rows}) == len(rows) == 28
+    assert len({r["id"] for r in rows}) == len(rows) == 15
     assert all(
         r["version"] == 1 and r["series_id"] == r["id"] and not r["created_at"] for r in rows
     )
-    examples = {r["id"]: r for r in rows if r["example"]}
-    assert len(examples) == 13
-    for row in examples.values():
-        assert row["page"] is None and "учебный пример" in row["rule"]["source"].lower()
-    common = {
-        "demo-auxiliary": ("0.5", "min"),
-        "demo-service": ("5", "percent"),
-        "demo-rest": ("3", "percent"),
-        "demo-setup": ("8", "min"),
-        "demo-finish": ("2", "min"),
-    }
-    for code, (value, unit) in common.items():
-        row = examples[code]
-        assert row["kind"] is None and row["rule"]["value"] == value and row["rule"]["unit"] == unit
+    assert all(not row["example"] and row["page"] in (214, 215, 216) for row in rows)
+    assert all(row["id"].startswith("book-") for row in rows)
     monkeypatch.setattr(machining, "handbook_id", lambda db, project_id: "book-" + project_id)
     for kind in get_args(OperationKind):
         body = client.get(url, params={"kind": kind}).json()
         assert body["handbook_id"] == "book-" + url.split("/")[-2]
         assert all(r["kind"] in (None, kind) for r in body["items"])
-        ids = {r["id"] for r in body["items"] if r["example"]}
-        assert ids == set(common) | {f"demo-basic-{kind}"}
-        basic = examples[f"demo-basic-{kind}"]["rule"]
-        assert basic["unit"] == "min" and basic["category"] == "basic"
-        assert basic["value"] == {"turning": "1.5", "drilling": "1.2"}.get(kind, "1")
+        assert len(body["items"]) == {"turning": 9, "drilling": 6}.get(kind, 0)
     assert client.get(url, params={"kind": "unknown"}).status_code == 422
 
 
@@ -190,6 +174,8 @@ def test_access_and_strict_rule_boundaries(client, url):
         {"label": " "},
         {"label": "а" * 101},
         {"source": ""},
+        {"source": "Условный учебный пример для демонстрации расчёта."},
+        {"source": "уЧеБнЫй Пример М-02"},
         {"source": "aa"},
         {"unit": "percent"},
         {"category": "basic", "value": "0.0"},

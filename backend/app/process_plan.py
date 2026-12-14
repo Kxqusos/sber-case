@@ -24,6 +24,7 @@ from app import (
     rules,
     stock,
     surface_routing,
+    time_suggestions,
     timing,
     vision,
 )
@@ -110,6 +111,14 @@ def _generic_source(key, reading, sources):
         return False
     value = reading.get("value") or ""
     if key == "thread":
+        if groups := reading.get("thread_groups"):
+            return all(
+                stock.marking(g["value"] or "")
+                and stock.marking(
+                    vision.thread_mark(sources[g["evidence_id"]]["raw_text"] or "") or ""
+                )
+                for g in groups
+            )
         marks = [stock.marking(vision.thread_mark(t) or t) for t in texts]
         return all(marks) and (not value or all(m == stock.marking(value) for m in marks))
     if key == "diameter":
@@ -135,6 +144,13 @@ def _inputs(db, card, warnings):
     for item in card["fields"]:
         key = item["field"]
         value = item.get("accepted") if item["confirmed"] else item.get("proposed")
+        if key == "thread" and (groups := item.get("thread_groups")):
+            # Never treat a summary of multiple regions as a global thread size.
+            value = {
+                "value": None,
+                "evidence_ids": [g["evidence_id"] for g in groups],
+                "thread_groups": groups,
+            }
         if key not in operations.LABELS or not value:
             continue
         if counts[key] > 1:
@@ -218,6 +234,14 @@ def _stock(db, card, thread, plan):
     if not thread:
         return
     warnings = plan["warnings"]
+    if groups := thread.get("thread_groups"):
+        # The standalone stock request is scoped to one explicitly chosen group.
+        # Route recommendations use all confirmed groups via the transitions.
+        chosen = (card.get("tool_request") or {}).get("evidence_id")
+        group = next((g for g in groups if g["confirmed"] and g["evidence_id"] == chosen), None)
+        if not group:
+            return
+        thread = {"value": group["value"], "confirmed": True, "evidence_ids": [chosen]}
     preview = not thread["confirmed"]
     if (preview and not thread.get("preview")) or (
         not preview and len(thread["evidence_ids"]) != 1
@@ -491,6 +515,24 @@ def _timing_preview(db, card, data: timing.TimingRequest):
     return snapshot, timing.preview(db, card["project_id"], plan, data)
 
 
+@router.post("/cards/{card_id}/process-plan/timing/suggestions", operation_id="suggestTiming")
+def suggest_timing(project_id: str, card_id: str, db: Access, data: time_suggestions.Request):
+    """Derive a read-only proposal from exactly the route being edited."""
+    card = get_row(db, project_id, card_id)
+    if card["sample"]:
+        raise missing()
+    if data.version != card["version"]:
+        raise Problem(409, "version_conflict", "Данные детали изменились. Обновите маршрут.")
+    if active(card) or card["stage"] != "review" or (card["plan_edit"] or {}).get("finalization"):
+        raise Problem(409, "invalid_stage", "Для подбора норм нужен открытый маршрут.")
+    plan = _current_plan(db, card, None if card["plan_edit"] else data.equipment_version_id)
+    if data.equipment_version_id != plan["equipment_version_id"]:
+        raise Problem(409, "version_conflict", "Ведомость изменилась. Сначала сохраните маршрут.")
+    if not any(step["id"] == data.operation_id for step in plan["operations"]):
+        raise Problem(422, "invalid_field", "Выберите операцию текущего маршрута.")
+    return time_suggestions.suggest(db, card, plan, data)
+
+
 @router.post("/cards/{card_id}/process-plan/timing/preview", operation_id="previewTiming")
 def preview_timing(project_id: str, card_id: str, db: Access, data: timing.TimingRequest):
     _, result = _timing_preview(db, get_row(db, project_id, card_id), data)
@@ -563,10 +605,16 @@ def save_process_plan(
             refs = [op["machine"]["evidence_id"] for op in saved["operations"] if op["machine"]]
             tools = [tool for op in saved["operations"] for tool in op["tools"]]
             calculations = sum("calculation" in op for op in saved["operations"])
+            reviewed = [
+                op["number"]
+                for op in saved["operations"]
+                if (op.get("machine") or {}).get("resolution")
+            ]
             event = {
                 "reason": (
                     f"Операций — {len(saved['operations'])}. Назначений оборудования — {len(refs)}. "
                     f"Позиций инструмента по операциям — {len(tools)}. Расчётов — {calculations}."
+                    + (" Станки с обоснованием выбора · " + ", ".join(reviewed) if reviewed else "")
                 ),
                 "evidence_ids": list(dict.fromkeys([*refs, *(t["evidence_id"] for t in tools)])),
             }
@@ -601,6 +649,8 @@ def propose_process_plan(project_id: str, card_id: str, data: ProposalRequest, r
         for field in ("engineering", "route_check", "finalization"):
             plan.pop(field, None)
         for operation in plan["operations"]:
+            if operation.get("machine"):
+                operation["machine"].pop("resolution", None)
             if operation["kind"] == "threading":
                 # The passport and geometry can cite two crops of the same arrow.
                 count = sum(

@@ -19,6 +19,7 @@ class Need:
     marking: str | None = None
     fit: str | None = None
     entered: bool = False
+    drawing_evidence_id: str | None = None
 
     @property
     def can_set_diameter(self):
@@ -106,7 +107,7 @@ def _operation_kind(step, text):
     return _DEFAULT.get(step["kind"])
 
 
-def _tap(step, move, surface, text, thread, marks):
+def _single_tap(step, move, surface, text, thread, marks):
     """Do not borrow the passport's confirmed thread for another hole or execution."""
     if not thread or not thread.get("confirmed") or len(thread.get("evidence_ids", [])) != 1:
         return None
@@ -133,22 +134,102 @@ def _tap(step, move, surface, text, thread, marks):
         if matches != [linked]:
             return None
     match = linked == source or (not move and source in step.get("evidence_ids", []))
+    return mark if _fits_thread(wanted, move, surface, text, match) else None
+
+
+def _fits_thread(wanted, move, surface, text, anchored):
+    """Without an explicit link, require a complete matching inscription in the step."""
     mode = move.get("mode") or {}
     for value in (surface.get("nominal_mm"), mode.get("diameter_mm")):
         if value and stock.number(value) != wanted["diameter"]:
-            return None
+            return False
     if mode.get("pitch_mm") and stock.number(mode["pitch_mm"]) != wanted.get("pitch"):
-        return None
+        return False
     for diameter, pitch, fit in _THREAD.findall(text):
         if stock.number(diameter) != wanted["diameter"]:
-            return None
+            return False
         if pitch and stock.number(pitch) != wanted.get("pitch"):
-            return None
+            return False
         if fit:
             if fit[-1].islower() or stock.normalize(fit) != wanted["tolerance_class"]:
-                return None
-            match = True
-    return mark if match else None
+                return False
+            if bool(pitch) == bool(wanted.get("pitch")):
+                anchored = True
+    return anchored
+
+
+def allows_tap(step, value):
+    """A manual operation may cover several groups but cannot contradict all of them."""
+    text = " ".join(step.get(key, "") for key in ("title", "surface", "description"))
+    labels = [match[0] for match in _THREAD.finditer(text)]
+    if not labels:
+        return True
+    wanted = stock.marking(value)
+    return any(_fits_thread(wanted, {}, {}, label, True) for label in labels)
+
+
+def tap_requirement(step, move, surface, thread, marks):
+    """Keep distinct physical groups even if some have equal metric designations."""
+    op, tid = step["id"], move.get("id")
+    text = (
+        f"{move['title']} {surface.get('name', '')}"
+        if move
+        else " ".join(step.get(key, "") for key in ("title", "surface", "description"))
+    )
+    thread = thread or {}
+
+    def clarify(reason):
+        return Need(op, tid, "tap", None, reason, "clarify")
+
+    if "thread_groups" not in thread:
+        value = _single_tap(step, move, surface, text, thread, marks)
+        if not value:
+            return clarify("Подтвердите одну выноску резьбы для этого шага.")
+        anchor = thread["evidence_ids"][0]
+        reason = f"По выноске {value}."
+    else:
+        if (surface and surface["kind"] != "inner") or _EXTERNAL.search(text):
+            return clarify("Метчик применим только для внутренней резьбы.")
+        linked = surface.get("evidence_id")
+        # A transition with its own surface must never borrow a neighbouring group's
+        # mark, even if the texts match. Unlinked transitions need unique evidence.
+        refs = set() if move else set(step.get("evidence_ids", []))
+        if linked:
+            refs = {linked}
+        groups = list(enumerate(thread["thread_groups"], 1))
+        if refs:
+            groups = [
+                (index, group)
+                for index, group in groups
+                if group["evidence_id"] in refs or group.get("surface_evidence_id") in refs
+            ]
+        if linked and len(groups) != 1:
+            return clarify("Проверьте связь поверхности с выноской резьбы этого перехода.")
+        matched = []
+        for index, group in groups:
+            wanted = stock.marking(group.get("value") or "")
+            # Unconfirmed duplicates also take part in the ambiguity check.
+            if wanted and _fits_thread(
+                wanted, move, surface, text, bool(refs) and len(groups) == 1
+            ):
+                matched.append((index, group))
+        if len(matched) != 1:
+            return clarify("Укажите группу резьбы для этого шага и сверьте её обозначение.")
+        index, group = matched[0]
+        anchor, value = group["evidence_id"], group["value"]
+        if not group["confirmed"]:
+            return clarify(f"Подтвердите группу {index} ({value}) на вкладке «Сверка».")
+        reason = f"Группа {index}, резьба {value}."
+    return Need(
+        op,
+        tid,
+        "tap",
+        None,
+        reason,
+        query=f"Метчик {value}",
+        marking=value,
+        drawing_evidence_id=anchor,
+    )
 
 
 def _size(kind, text, mode, surface, methods, marks):
@@ -240,20 +321,7 @@ def _need(step, move, surface, methods, marks, fields):
         )
     query = _NAMES[kind] + " " + text
     if kind == "tap":
-        marking = _tap(step, move, surface, text, fields.get("thread"), marks)
-        if not marking:
-            return Need(
-                op, tid, kind, None, "Подтвердите одну выноску резьбы для этого шага.", "clarify"
-            )
-        return Need(
-            op,
-            tid,
-            kind,
-            None,
-            f"По выноске {marking}.",
-            query=f"Метчик {marking}",
-            marking=marking,
-        )
+        return tap_requirement(step, move, surface, fields.get("thread"), marks)
     if kind == "turning_tool":
         if "канавк" in text.lower() and move.get("method") != "thread_turning":
             query = "Резец канавочный " + text

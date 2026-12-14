@@ -71,7 +71,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Войти под учебной учётной записью
+         * Открыть локальную сессию технолога
          * @description Только на локальном стенде при AUTH_MODE=local, DEMO_MODE=true и локальных адресах. Проверяет Origin и устанавливает
          *     HttpOnly cookie без передачи идентификатора сессии в JSON.
          *     Не меняет данные проекта и не требует Idempotency-Key.
@@ -197,7 +197,7 @@ export interface paths {
         };
         /**
          * Получить документы проекта
-         * @description При выключенных примерах список исключает документы, связанные только со встроенными примерами.
+         * @description Список содержит документы рабочих паспортов и источники проекта.
          */
         get: operations["listDocuments"];
         put?: never;
@@ -586,7 +586,7 @@ export interface paths {
         };
         /**
          * Найти проверки в реестре
-         * @description Реестр исключает скрытые проверки и при DEMO_SEED=false встроенные примеры до применения фильтров и пагинации. Доступ к истории по идентификатору сохраняется.
+         * @description Реестр исключает скрытые проверки и архивные образцы до применения фильтров и пагинации. Доступ к истории по идентификатору сохраняется.
          */
         get: operations["listCards"];
         put?: never;
@@ -764,7 +764,7 @@ export interface paths {
         put?: never;
         /**
          * Записать пакет решений и запустить сверку
-         * @description Все решения принимаются в одной транзакции. Уточнение либо повторное открытие снимает готовность. Отклонение ложного замечания не отменяет обязательных условий.
+         * @description Все решения принимаются в одной транзакции. Уточнение либо повторное открытие снимает готовность. Отклонение ложного замечания не отменяет обязательных условий. Для нескольких групп резьбы передайте отдельное решение на каждую проверенную выноску.
          */
         post: operations["submitDecisions"];
         delete?: never;
@@ -806,7 +806,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Получить версии нормативов проекта и учебные строки */
+        /** Получить версии нормативов проекта и справочные значения из пособия */
         get: operations["listTimeStandards"];
         put?: never;
         /** Создать норматив или следующую редакцию записи проекта */
@@ -907,7 +907,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Зафиксировать завершённый учебный маршрут
+         * Зафиксировать завершённый маршрут
          * @description Требуется явное подтверждение и успешная проверка полноты на сервере. Фиксация маршрута не разрешает выпуск в производство.
          */
         post: operations["finalizeRoute"];
@@ -961,6 +961,32 @@ export interface paths {
         get: operations["downloadRouteCard"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/cards/{card_id}/process-plan/timing/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Предложить нормативы для одной операции без записи
+         * @description Для стадии review. Требуется разрешённый Origin. Используются данные операции и проверяемые условия выбора норм.
+         *     Метод не меняет паспорт. Для применения выбранных строк передайте standard.id как standard_id в обычный расчёт.
+         */
+        post: operations["suggestTiming"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1035,7 +1061,7 @@ export interface paths {
          *     В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
          *     Поле calculation возвращает сохранённый расчёт при совпадении условий операции и назначений.
          *     При наличии переходов transition_basis содержит их исходные параметры, а transition_time_min — суммарное время без дублирования расчёта операции.
-         *     Перед завершением проверьте route_check. Поле finalization хранит сведения о зафиксированной учебной карте.
+         *     Перед завершением проверьте route_check. Поле finalization хранит сведения о зафиксированной карте.
          *     Для просмотра страниц из calculation.pages используйте calculation_handbook_id и номер страницы DjVu.
          *     При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
          *     Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
@@ -1045,8 +1071,11 @@ export interface paths {
          * Сохранить операции, назначения и расчёты либо восстановить автоматический маршрут
          * @description Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
          *     Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
-         *     Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
-         *     доступной выбранной версии. В каждой операции разрешено до 20 позиций режущего инструмента.
+         *     Сервер повторно проверяет назначение по выбранной версии ведомости. Для candidate укажите строку.
+         *     Для conflict дополнительно требуется обоснование выбора конкретной строки после проверки паспорта станка.
+         *     Оно допустимо только при наличии модели и eligibility=candidate или unknown.
+         *     Обычные unknown, превышение предела и несовместимость исключают назначение.
+         *     В каждой операции разрешено до 20 позиций режущего инструмента.
          *     Сервер проверяет снимок склада и общую потребность по каждой строке во всех шагах.
          *     Для точения и сверления передайте исходные данные в operations[].calculation.
          *     Сервер пересчитает результат. При наличии свёрл с известным диаметром для сверления
@@ -1080,7 +1109,7 @@ export interface paths {
         };
         /**
          * Подобрать оборудование для вида операции в выбранной ведомости
-         * @description Для ручной операции доступны кандидаты по виду работ. Для автоматической используйте её собственный список machines. Назначать можно только строки со статусом candidate. Проверяйте версию паспорта в ответе.
+         * @description Для ручной операции доступны кандидаты по виду работ. Для автоматической используйте её собственный список machines. Перед назначением проверьте версию паспорта и статус строки. Для conflict учитывайте eligibility и сохраняйте обоснование выбора по паспорту станка. Рекомендация сама по себе не назначает станок.
          */
         get: operations["listProcessMachines"];
         put?: never;
@@ -1112,6 +1141,7 @@ export interface paths {
          *     Развёртки доступны для точения, фрезерования и сверления. Для отделки доступен шлифовальный круг.
          *     Для поиска нужна стадия review и доступный снимок склада. Без снимка сервер возвращает 422 inventory_unavailable.
          *     Без подтверждённой выноски поиск метчиков возвращает пустой список и предупреждение.
+         *     При нескольких группах резьбы укажите в drawing_evidence_id подтверждённую выноску для этой операции.
          *     Диаметр инструмента можно задать для свёрл, фрез, развёрток, зенкеров, зенковок и кругов. Количество задаёт технолог.
          */
         post: operations["searchOperationTools"];
@@ -1704,6 +1734,8 @@ export interface components {
             };
             evidence_id: components["schemas"]["Id"];
         };
+        /** @description Основание выбора конкретной строки по паспорту станка. Одна непустая строка. При записи сервер убирает пробелы по краям. */
+        MachineResolution: string;
         /** @description Одна запись в ведомости. Для текстового абзаца номер строки и таблица могут отсутствовать. */
         MachineMatch: {
             evidence_id: components["schemas"]["Id"];
@@ -1718,6 +1750,14 @@ export interface components {
              * @enum {string}
              */
             status: "candidate" | "conflict" | "exceeds" | "unknown";
+            /**
+             * @description Отдельная оценка строки при расхождении в ведомости. Превышение предела и несовместимость запрещают назначение даже с обоснованием.
+             * @enum {string}
+             */
+            eligibility?: "candidate" | "unknown" | "exceeds" | "incompatible";
+            /** @description Предварительная рекомендация по доступным данным. Решение принимает технолог. */
+            recommended?: boolean;
+            resolution?: components["schemas"]["MachineResolution"];
             reason: string;
             max_length_mm: components["schemas"]["Decimal"] | null;
             diameter_mm: components["schemas"]["Decimal"] | null;
@@ -1750,6 +1790,8 @@ export interface components {
         OperationToolOffset: number;
         /** @default 12 */
         OperationToolLimit: number;
+        /** @description Для метчика укажите evidence_id подтверждённой группы резьбы из паспорта. При нескольких группах нужен явный выбор. Для остальных видов инструмента опустите поле или передайте null. */
+        TapEvidence: components["schemas"]["Id"] | null;
         OperationToolQuery: {
             version: number;
             operation_kind: components["schemas"]["OperationKind"];
@@ -1763,6 +1805,7 @@ export interface components {
              */
             status?: "candidate" | "shortage" | "clarify" | null;
             diameter_mm?: components["schemas"]["CuttingDiameter"];
+            drawing_evidence_id?: components["schemas"]["TapEvidence"];
             offset?: components["schemas"]["OperationToolOffset"];
             limit?: components["schemas"]["OperationToolLimit"];
         } & (unknown & unknown & unknown & unknown & unknown & unknown);
@@ -1773,7 +1816,8 @@ export interface components {
             unit: components["schemas"]["Unit"];
             quantity: components["schemas"]["OperationToolQuantity"];
             diameter_mm?: components["schemas"]["CuttingDiameter"];
-        };
+            drawing_evidence_id?: components["schemas"]["TapEvidence"];
+        } & (unknown & unknown);
         OperationTool: {
             catalog_snapshot_id: components["schemas"]["Id"];
             row_id: components["schemas"]["Id"];
@@ -1888,9 +1932,10 @@ export interface components {
             equipment_version_id: components["schemas"]["Id"];
             items: components["schemas"]["MachineMatch"][];
         };
+        /** @enum {string} */
+        TimeCategory: "basic" | "auxiliary" | "service" | "rest" | "service_rest" | "setup" | "finish" | "setup_total";
         TimeRule: {
-            /** @enum {string} */
-            category: "basic" | "auxiliary" | "service" | "rest" | "service_rest" | "setup" | "finish" | "setup_total";
+            category: components["schemas"]["TimeCategory"];
             label: string;
             value: components["schemas"]["MachiningDecimal"];
             /** @enum {string} */
@@ -1908,7 +1953,7 @@ export interface components {
             version: number;
             kind: components["schemas"]["OperationKind"] | null;
             rule: components["schemas"]["TimeRule"];
-            /** @description Условное значение для примера. */
+            /** @description Служебное поле совместимости. В актуальном справочнике всегда false. */
             example: boolean;
             page: number | null;
             /** Format: date-time */
@@ -1917,6 +1962,62 @@ export interface components {
         TimeStandardList: {
             items: components["schemas"]["TimeStandard"][];
             handbook_id: string | null;
+        };
+        /** @enum {string} */
+        TimingConditionKey: "center_height_mm" | "max_drilling_mm" | "mounting" | "tool_count" | "mechanical_feed" | "vertical_or_radial";
+        /** @description Известные условия операции. Пропущенные и неизвестные значения можно оставить для сверки. */
+        TimingConditionInputs: {
+            center_height_mm?: components["schemas"]["MachiningPositive"] | null;
+            /** @description Максимальный диаметр сверления по паспорту станка. */
+            max_drilling_mm?: components["schemas"]["MachiningPositive"] | null;
+            /** @enum {string|null} */
+            mounting?: "centres" | "chuck" | "table_unclamped" | "other" | null;
+            tool_count?: number | null;
+            mechanical_feed?: boolean | null;
+            vertical_or_radial?: boolean | null;
+        };
+        TimingConditions: {
+            center_height_mm: components["schemas"]["MachiningPositive"] | null;
+            /** @description Максимальный диаметр сверления по паспорту станка. */
+            max_drilling_mm: components["schemas"]["MachiningPositive"] | null;
+            /** @enum {string|null} */
+            mounting: "centres" | "chuck" | "table_unclamped" | "other" | null;
+            tool_count: number | null;
+            mechanical_feed: boolean | null;
+            vertical_or_radial: boolean | null;
+        };
+        TimingSuggestionRequest: {
+            version: number;
+            equipment_version_id: components["schemas"]["Id"] | null;
+            operation_id: components["schemas"]["RouteToolOperationId"];
+            conditions?: components["schemas"]["TimingConditionInputs"];
+            /** @description Категории, занятые в форме. При пропуске учитываются сохранённые значения. Переданный массив полностью заменяет этот список при подборе, включая пустой массив. */
+            occupied?: components["schemas"]["TimeCategory"][];
+        };
+        TimingSuggestions: {
+            version: number;
+            equipment_version_id: string | null;
+            operation_id: components["schemas"]["RouteToolOperationId"];
+            kind: components["schemas"]["OperationKind"];
+            basic_min: string | null;
+            /** @enum {string|null} */
+            basic_source: "calculation" | "transitions" | "saved" | null;
+            conditions: components["schemas"]["TimingConditions"];
+            derived: {
+                field: components["schemas"]["TimingConditionKey"];
+                reason: string;
+            }[];
+            suggestions: {
+                standard: components["schemas"]["TimeStandard"];
+                /** @constant */
+                quantity: 1;
+                reason: string;
+            }[];
+            missing: {
+                field: components["schemas"]["TimingConditionKey"] | components["schemas"]["TimeCategory"];
+                reason: string;
+            }[];
+            warnings: string[];
         };
         /** @description Укажите либо версию норматива, либо ручное значение. Повторы допустимы только для длительности отдельных действий. */
         TimingItem: {
@@ -2189,7 +2290,7 @@ export interface components {
             complete: boolean;
             issues: components["schemas"]["RouteIssue"][];
         };
-        /** @description Фиксация учебной версии маршрутной карты без допуска к производству. */
+        /** @description Фиксация версии маршрутной карты без допуска к производству. */
         RouteFinalization: {
             version: number;
             at: components["schemas"]["Utc"];
@@ -2305,8 +2406,10 @@ export interface components {
             title: string;
             surface: string;
             description: string;
-            /** @description Ссылка на строку candidate выбранной версии ведомости или null для снятия назначения. */
+            /** @description Ссылка на выбранную строку актуальной ведомости или null для снятия назначения. */
             machine_evidence_id: components["schemas"]["Id"] | null;
+            /** @description Для назначения спорной строки укажите основание проверки. При сохранении той же операции, вида работ, версии ведомости и строки пропуск поля сохраняет прежнее основание. Явный null не подтверждает спорный выбор. */
+            machine_resolution?: components["schemas"]["MachineResolution"] | null;
             /**
              * @description Исходные данные для пересчёта. null удаляет расчёт. При пропуске поля сохраняется
              *     совместимый результат операции с тем же id, в том числе при перестановке операций.
@@ -2314,7 +2417,7 @@ export interface components {
             calculation?: components["schemas"]["MachiningInput"] | null;
             /** @description При пропуске поля сохраняются ранее выбранные позиции той же операции и вида работ после повторной проверки. При смене вида работ прежние назначения снимаются. Пустой массив явно снимает назначения инструмента. */
             tools?: components["schemas"]["OperationToolPick"][];
-        } & (unknown & unknown & unknown & unknown & unknown & unknown & unknown & unknown);
+        } & (unknown & unknown & unknown & unknown & unknown & unknown & unknown & unknown & unknown);
         ProcessPlanEdit: {
             equipment_version_id: components["schemas"]["Id"] | null;
             /** @description Полный маршрут с уникальными id в нужном порядке. null сбрасывает правки, назначения и расчёты. */
@@ -2346,7 +2449,7 @@ export interface components {
             equipment_version_id: components["schemas"]["Id"] | null;
             operations: components["schemas"]["SavedOperation"][];
         };
-        /** @description Ссылка на учебную методику. Применимость к конкретной операции проверяет технолог. */
+        /** @description Ссылка на методику из пособия. Применимость к конкретной операции проверяет технолог. */
         MethodReference: {
             evidence_id: components["schemas"]["Id"];
             document_version_id: components["schemas"]["Id"];
@@ -2421,7 +2524,7 @@ export interface components {
                 evidence_ids: components["schemas"]["Id"][];
             }[];
         };
-        /** @description Учебный маршрут с переходами, расчётами, проверкой полноты и состоянием маршрутной карты. Допуск в производство отсутствует. */
+        /** @description Маршрут с переходами, расчётами, проверкой полноты и состоянием маршрутной карты. Допуск в производство отсутствует. */
         ProcessPlan: {
             route_check: components["schemas"]["RouteCheck"];
             engineering?: components["schemas"]["EngineeringStudy"] | null;
@@ -2438,7 +2541,7 @@ export interface components {
             /** @enum {string} */
             part_kind: "shaft" | "housing" | "unknown";
             drawing_version_id: components["schemas"]["Id"];
-            /** @description Версия учебного пособия для просмотра страниц из calculation.pages или null при отсутствии издания. */
+            /** @description Версия пособия для просмотра страниц из calculation.pages или null при отсутствии издания. */
             calculation_handbook_id?: components["schemas"]["Id"] | null;
             equipment_sources: components["schemas"]["EquipmentSource"][];
             equipment_version_id: components["schemas"]["Id"] | null;
@@ -2521,6 +2624,11 @@ export interface components {
             code: string;
             edition: string;
             clause: string;
+            /**
+             * Format: uri
+             * @description Публичная карточка стандарта в официальном каталоге. Без параметров паспорта, документа и запроса пользователя. Поле можно опустить, если ссылка недоступна.
+             */
+            source_url?: string | null;
             basis: components["schemas"]["Basis"];
             description: string;
             applies_to: string;
@@ -2561,6 +2669,22 @@ export interface components {
             /** @enum {string} */
             reading_status?: "read" | "needs_review";
         };
+        /** @description Одна выноска резьбы в конкретной области чертежа. Даже при совпадении маркировок у разных областей свои идентификаторы источника и решения технолога. */
+        ThreadGroup: {
+            /** @description Источник выноски для сверки и выбора метчика. */
+            evidence_id: components["schemas"]["Id"];
+            /** @description Идентификатор соответствующей выноски поверхности в маршруте, если связь установлена. */
+            surface_evidence_id: components["schemas"]["Id"] | null;
+            /** @description Текущее обозначение резьбы без количества. При неоднозначном чтении возможно null. */
+            value: string | null;
+            /** @description Исходный текст выноски до исправлений. */
+            raw_text: string;
+            /** @description Число отверстий в группе, если указано. Потребность в инструменте задают отдельно. */
+            count: number | null;
+            confirmed: boolean;
+            confirmed_by?: components["schemas"]["Id"] | null;
+            confirmed_at?: components["schemas"]["Utc"] | null;
+        };
         /** @description Исходная запись, предложение и принятый вариант хранятся отдельно. */
         CardField: {
             field: components["schemas"]["FieldKey"];
@@ -2569,13 +2693,15 @@ export interface components {
             scope?: string;
             evidence_ids?: components["schemas"]["EvidenceIds"];
             proposed?: components["schemas"]["FieldValue"] | null;
+            /** @description Группы поля thread. Для каждой группы можно принять отдельное решение. Поле подтверждено после проверки всех групп. Для подбора используйте значение конкретной группы, так как accepted может содержать сводку по уже подтверждённым выноскам. */
+            thread_groups?: components["schemas"]["ThreadGroup"][];
             accepted?: components["schemas"]["FieldValue"] | null;
             confirmed: boolean;
             confirmed_by?: components["schemas"]["Id"] | null;
             confirmed_at?: components["schemas"]["Utc"] | null;
             /** @enum {string} */
             reading_status?: "read" | "needs_review";
-        } & (unknown & unknown & unknown & unknown);
+        } & (unknown & unknown & unknown & unknown & unknown);
         Finding: {
             id: components["schemas"]["Id"];
             code: string;
@@ -2622,7 +2748,7 @@ export interface components {
             pages?: number[];
             evidence_ids?: components["schemas"]["EvidenceIds"];
         } & (unknown | unknown);
-        /** @description Исправление с основанием. Для нового ручного значения замечание необязательно. */
+        /** @description Исправление с основанием. Для нового ручного значения замечание необязательно. Для thread передайте ровно один идентификатор выноски в evidence_ids. */
         Correction: {
             /** @constant */
             action: "correct";
@@ -2635,14 +2761,14 @@ export interface components {
             scope?: string;
             evidence_ids: components["schemas"]["EvidenceIds"];
             reason: components["schemas"]["Reason"];
-        } & (unknown & unknown & unknown & {
+        } & (unknown & unknown & unknown & unknown & {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             action: "correct";
         });
-        /** @description Подтверждение фактического значения и связанных с ним источников. */
+        /** @description Подтверждение фактического значения и связанных с ним источников. Для thread передайте ровно один идентификатор выноски в evidence_ids. */
         Confirmation: {
             /** @constant */
             action: "confirm";
@@ -2655,7 +2781,7 @@ export interface components {
             scope?: string;
             evidence_ids: components["schemas"]["EvidenceIds"];
             reason?: components["schemas"]["Reason"];
-        } & (unknown & unknown & unknown & {
+        } & (unknown & unknown & unknown & unknown & {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -2700,7 +2826,7 @@ export interface components {
             reason: components["schemas"]["Reason"];
         };
         Decision: components["schemas"]["Correction"] | components["schemas"]["Confirmation"] | components["schemas"]["Clarification"] | components["schemas"]["Dismissal"] | components["schemas"]["Reopening"];
-        /** @description Сервер применяет весь пакет или отклоняет его целиком. После применения запускается повторная сверка. */
+        /** @description Сервер применяет весь пакет или отклоняет его целиком. После применения запускается повторная сверка. Несколько решений confirm или correct по полю thread допустимы для разных групп. Повторное решение по одной выноске в пакете запрещено. */
         DecisionBatch: {
             items: components["schemas"]["Decision"][];
         };
@@ -2822,7 +2948,7 @@ export interface components {
             status: components["schemas"]["JobState"];
         };
         CardSummary: {
-            /** @description Предзаполненный учебный пример для просмотра. */
+            /** @description Признак архивного образца. В рабочем реестре такие записи скрыты. */
             sample?: boolean;
             id: components["schemas"]["Id"];
             series_id: components["schemas"]["Id"];
@@ -2844,7 +2970,7 @@ export interface components {
             /** @description Снимок сохранённого маршрута. При отсутствии правок равен null, в ранних версиях поле может отсутствовать. */
             plan_edit?: components["schemas"]["SavedProcessPlan"] | null;
             batch_size?: components["schemas"]["BatchSize"];
-            /** @description Предзаполненный учебный пример для просмотра. */
+            /** @description Признак архивного образца. В рабочем реестре такие записи скрыты. */
             sample?: boolean;
             id: components["schemas"]["Id"];
             series_id: components["schemas"]["Id"];
@@ -3243,7 +3369,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Вход по паролю либо локальный учебный режим. */
+            /** @description Вход по паролю либо локальный режим. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3333,7 +3459,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Учебная сессия открыта. */
+            /** @description Локальная сессия открыта. */
             200: {
                 headers: {
                     "Set-Cookie"?: string;
@@ -3367,8 +3493,8 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "id": "u1",
-                     *       "display_name": "Анна Котова"
+                     *       "id": "anna",
+                     *       "display_name": "Технолог"
                      *     }
                      */
                     "application/json": components["schemas"]["User"];
@@ -3431,17 +3557,17 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "id": "p1",
-                     *       "name": "Учебный проект",
+                     *       "id": "demo",
+                     *       "name": "ТехКонтроль",
                      *       "roles": [
                      *         "technologist"
                      *       ],
-                     *       "can_issue": true,
+                     *       "can_issue": false,
                      *       "available_actions": [
-                     *         "create_card",
-                     *         "issue"
+                     *         "upload_document",
+                     *         "create_card"
                      *       ],
-                     *       "updated_at": "2026-12-12T08:00:00Z"
+                     *       "updated_at": "2026-12-12T00:00:00Z"
                      *     }
                      */
                     "application/json": components["schemas"]["Project"];
@@ -4837,6 +4963,14 @@ export interface operations {
                  *           "evidence_ids": [
                  *             "e6"
                  *           ]
+                 *         },
+                 *         {
+                 *           "action": "confirm",
+                 *           "field": "thread",
+                 *           "value": "M5-6H",
+                 *           "evidence_ids": [
+                 *             "e7"
+                 *           ]
                  *         }
                  *       ]
                  *     }
@@ -5090,66 +5224,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 3,
-                 *       "equipment_version_id": null,
-                 *       "inputs": {
-                 *         "blank": {
-                 *           "shape": "round",
-                 *           "material": "Учебный материал",
-                 *           "density_kg_m3": "7800",
-                 *           "length_mm": "100",
-                 *           "source": "Учебный пример, условные размеры и плотность"
-                 *         },
-                 *         "surfaces": [
-                 *           {
-                 *             "id": "cylinder-1",
-                 *             "name": "Наружная поверхность",
-                 *             "kind": "outer",
-                 *             "axis": "diameter",
-                 *             "nominal_mm": "46",
-                 *             "lower_mm": "-0.02",
-                 *             "upper_mm": "0.02",
-                 *             "source": "Учебный пример, условный эскиз"
-                 *           }
-                 *         ],
-                 *         "operations": [
-                 *           {
-                 *             "id": "auto-turning",
-                 *             "shop": "01",
-                 *             "station": "02",
-                 *             "code": "01",
-                 *             "transitions": [
-                 *               {
-                 *                 "id": "turn-1",
-                 *                 "title": "Обточить поверхность",
-                 *                 "setup": "А",
-                 *                 "surface_id": "cylinder-1",
-                 *                 "method": "turning",
-                 *                 "allowance": {
-                 *                   "per_side_mm": "0.5",
-                 *                   "lower_mm": "-0.1",
-                 *                   "upper_mm": "0.1",
-                 *                   "source": "Учебный пример, условный припуск"
-                 *                 },
-                 *                 "mode": {
-                 *                   "diameter_mm": "47",
-                 *                   "length_mm": "60",
-                 *                   "approach_mm": "2",
-                 *                   "overrun_mm": "1",
-                 *                   "count": 1,
-                 *                   "speed_m_min": "90",
-                 *                   "feed_mm_rev": "0.2",
-                 *                   "source": "Учебный пример, условный режим"
-                 *                 }
-                 *               }
-                 *             ]
-                 *           }
-                 *         ]
-                 *       }
-                 *     }
-                 */
                 "application/json": components["schemas"]["EngineeringRequest"];
             };
         };
@@ -5337,7 +5411,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Учебная маршрутная карта. */
+            /** @description Маршрутная карта текущей версии. */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["PrivateCache"];
@@ -5346,6 +5420,45 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": components["schemas"]["BinaryFile"];
+                };
+            };
+            401: components["responses"]["SessionRequired"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    suggestTiming: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Разрешённый источник запроса. */
+                Origin: string;
+            };
+            path: {
+                /** @description Проект */
+                project_id: components["parameters"]["ProjectId"];
+                /** @description Редакция карточки */
+                card_id: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimingSuggestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Основания, подходящие строки, неизвестные параметры и предупреждения. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PrivateCache"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimingSuggestions"];
                 };
             };
             401: components["responses"]["SessionRequired"];
@@ -5454,7 +5567,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Учебная последовательность операций с основаниями и вопросами для уточнения. */
+            /** @description Предварительная последовательность операций с основаниями и вопросами для уточнения. */
             200: {
                 headers: {
                     "Cache-Control": components["headers"]["PrivateCache"];
@@ -5759,33 +5872,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 4,
-                 *       "kind": "drilling",
-                 *       "inputs": {
-                 *         "diameter_mm": "10",
-                 *         "length_mm": "18",
-                 *         "approach_mm": "2",
-                 *         "overrun_mm": "0",
-                 *         "count": 4,
-                 *         "feed_mm_rev": "0.1",
-                 *         "base_speed_m_min": "25",
-                 *         "geometry_source": "Учебный пример М-02",
-                 *         "regime_source": "Учебный пример М-02",
-                 *         "selected_rpm": "600",
-                 *         "machine_source": "Учебный пример М-02",
-                 *         "factors": [
-                 *           {
-                 *             "target": "speed",
-                 *             "name": "Учебная поправка",
-                 *             "value": "0.8",
-                 *             "source": "Учебный пример М-02"
-                 *           }
-                 *         ]
-                 *       }
-                 *     }
-                 */
                 "application/json": components["schemas"]["MachiningPreviewRequest"];
             };
         };

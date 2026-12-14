@@ -1,0 +1,64 @@
+.norm-suggest {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 11px 13px;
+  background: var(--subtle);
+  border-radius: 9px;
+  line-height: 18px;
+}
+.norm-suggest strong { font-size: 14px; }
+.norm-suggest .review-between { gap: 3px 14px; }
+.norm-basic { color: var(--primary); font-weight: 500; }
+.norm-evidence, .norm-missing, .norm-apply {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.norm-evidence, .norm-missing { color: var(--muted); }
+.norm-evidence span + span::before { content: "·"; padding-right: 12px; }
+.norm-conditions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(184px, 100%), 1fr));
+  align-items: end;
+  gap: 6px 12px;
+}
+.norm-conditions label { display: grid; gap: 4px; min-width: 0; font-weight: 500; }
+.norm-conditions label span { font-size: 12px; }
+.norm-conditions input[aria-invalid=true] { border-color: var(--danger); }
+.norm-suggest .norm-apply .button { font-size: 13px; height: 34px; padding: 0 12px; }
+.norm-apply > small { flex: 1 1 180px; }
+.norm-suggest a, .norm-suggest .link { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.norm-offer {
+  display: flex;
+  align-items: baseline;
+  gap: 3px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.norm-offer details { flex: 1 1 45%; min-width: 0; }
+.norm-offer summary { font-weight: 500; }
+.norm-offer b { color: var(--primary); white-space: nowrap; }
+.norm-offer > small { max-width: 50%; }
+.norm-offer p { margin-top: 4px; }
+.timing-editor .timing-content .timing-row :is(input, button, select):focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .norm-suggest { padding: 10px; }
+  .norm-conditions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
+  .norm-conditions label:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .norm-conditions label span { line-height: 16px; }
+  .norm-offer { flex-wrap: wrap; }
+  .norm-offer details { flex-basis: 185px; }
+  .norm-offer > small { max-width: 100%; }
+  .norm-missing .link { min-height: 29px; }
+}
+@media (max-width: 380px) {
+  .norm-conditions { grid-template-columns: minmax(0, 1fr); }
+}
+.norm-explain summary { color: var(--primary); }
+.norm-explain p { margin-top: 4px; }
+.norm-evidence .link { display: inline-flex; margin-left: 6px; }

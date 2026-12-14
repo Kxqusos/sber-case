@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
-from app import cutting, inventory, stock
+from app import cutting, inventory, stock, tool_needs
 from app.http import Problem
 from app.operations import OperationKind
 from app.search import Identifier
@@ -23,11 +23,14 @@ class ToolInput(BaseModel):
     quantity: inventory.Quantity
     unit: Literal["pcs", "set"]
     diameter_mm: Diameter | None = None
+    drawing_evidence_id: Identifier | None = None
 
     @model_validator(mode="after")
     def positive_diameter(self):
         if self.diameter_mm is not None and Decimal(self.diameter_mm) <= 0:
             raise ValueError
+        if self.drawing_evidence_id is not None and self.kind != "tap":
+            raise ValueError("Выноска резьбы относится только к метчику.")
         return self
 
 
@@ -52,16 +55,36 @@ def _snapshot(db, card):
     return snapshot
 
 
-def confirmed_thread(fields):
-    thread = fields.get("thread")
+def confirmed_thread(fields, drawing_evidence_id=None):
+    """Resolve the current passport's callout, including its paired surface anchor."""
+    thread = fields.get("thread") or {}
+    if "thread_groups" in thread:
+        groups = [
+            group
+            for group in thread["thread_groups"]
+            if drawing_evidence_id is None
+            or drawing_evidence_id in (group["evidence_id"], group.get("surface_evidence_id"))
+        ]
+        if len(groups) != 1:
+            return None
+        group = groups[0]
+        thread = {**group, "evidence_ids": [group["evidence_id"]]}
+    elif drawing_evidence_id and thread.get("evidence_ids") != [drawing_evidence_id]:
+        return None
     if (
-        thread
-        and thread["confirmed"]
+        thread.get("confirmed")
         and len(thread["evidence_ids"]) == 1
         and stock.marking(thread.get("value") or "")
     ):
         return thread
     return None
+
+
+def same_thread(fields, source, target):
+    """A single stock row may serve two independently confirmed identical threads."""
+    a = confirmed_thread(fields, source)
+    b = confirmed_thread(fields, target)
+    return bool(a and b and stock.marking(a["value"]) == stock.marking(b["value"]))
 
 
 def match_row(row, request, snapshot, thread, query=""):
@@ -106,11 +129,14 @@ def search(db, card, request: Query, fields):
         "next_offset": None,
         "warning": None,
     }
-    thread = confirmed_thread(fields)
+    thread = confirmed_thread(fields, request.drawing_evidence_id)
     if request.kind == "tap" and not thread:
-        page["warning"] = (
-            "Для подбора метчика подтвердите одну выноску резьбы с размером и полем допуска во вкладке «Сверка»."
-        )
+        if (fields.get("thread") or {}).get("thread_groups"):
+            page["warning"] = "Выберите подтверждённую группу резьбы для этого метчика."
+        else:
+            page["warning"] = (
+                "Для подбора метчика подтвердите одну выноску резьбы с размером и полем допуска во вкладке «Сверка»."
+            )
         return page
     # Name prefixes narrow the database read. Only the classifier can make a match.
     prefixes = [stock.normalize(prefix) + "%" for prefix in cutting.NAMES[request.kind]]
@@ -149,7 +175,10 @@ def search(db, card, request: Query, fields):
 
 def saved_picks(step):
     """Old clients can update text without accidentally clearing tools from newer clients."""
-    return [Pick(**{k: item[k] for k in Pick.model_fields}) for item in step.get("tools", [])]
+    return [
+        Pick(**{k: item[k] for k in Pick.model_fields if k in item})
+        for item in step.get("tools", [])
+    ]
 
 
 def assign(db, card, fields, steps, picks):
@@ -161,7 +190,6 @@ def assign(db, card, fields, steps, picks):
     if not totals:
         return
     snapshot = _snapshot(db, card)
-    thread = confirmed_thread(fields)
     rows = {
         r["row_number"]: r
         for r in db.execute(
@@ -192,6 +220,19 @@ def assign(db, card, fields, steps, picks):
                     f"Операция {step['number']}. Проверьте снимок, строку и вид инструмента.",
                 )
             row = rows[number]
+            thread = (
+                confirmed_thread(fields, pick.drawing_evidence_id) if pick.kind == "tap" else None
+            )
+            if (
+                thread
+                and "evidence_id" in thread
+                and not tool_needs.allows_tap(step, thread["value"])
+            ):
+                raise Problem(
+                    422,
+                    "invalid_selection",
+                    f"Операция {step['number']}. Группа резьбы не соответствует обозначению в операции.",
+                )
             match = match_row(row, pick, snapshot, thread)
             if not match or match["status"] == "clarify":
                 raise Problem(

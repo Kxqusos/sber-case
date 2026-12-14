@@ -2,7 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = ["httpx==0.28.1", "jsonschema==4.26.0", "pypdf==7.1.1", "pyyaml==6.0.3"]
 # ///
-"""Проверка демостенда через Next.js. Оставляет один учебный PDF и черновик."""
+"""Проверка через Next.js. Запускать только на временной базе с тестовым PDF."""
 
 import argparse
 import hashlib
@@ -51,12 +51,12 @@ def run(client: httpx.Client) -> None:
     user = body(client.post(f"{API}/demo/session"), "User")
     check(body(client.get(f"{API}/me"), "User") == user, "Сессия не сохранилась")
     projects = body(client.get(f"{API}/projects"), "ProjectPage")["items"]
-    check(projects, "Нет учебного проекта")
+    check(projects, "Нет доступного проекта")
     project = f"{API}/projects/{projects[0]['id']}"
     cards = f"{project}/cards"
     body(client.get(cards), "CardSummaryPage")
     profiles = body(client.get(f"{project}/rulesets"), "RulesetPage")["items"]
-    check(profiles and profiles[0]["rules"], "Нет учебного профиля")
+    check(profiles and profiles[0]["rules"], "Нет профиля проверок")
     body(client.get(f"{project}/search/status"), "SearchStatus")
     methods = body(
         client.post(
@@ -314,11 +314,11 @@ def run(client: httpx.Client) -> None:
         "Расчёт рабочих ходов или оценка одного отверстия не совпали с примером М-02",
     )
     drilling = dict(
-        step, id="manual-" + uuid4().hex, kind="drilling", title="Учебное сверление",
+        step, id="manual-" + uuid4().hex, kind="drilling", title="Сверление",
         surface="Четыре отверстия", description="Проверка расчёта М-02.", calculation=inputs,
     )
     edit_headers = write_headers()
-    edit = {"operations": [step, drilling], "equipment_version_id": None}
+    edit = {"operations": [step, drilling], "equipment_version_id": plan["equipment_version_id"]}
     edited = body(client.put(plan_url, headers=edit_headers, json=edit), "Card")
     manual = body(client.get(plan_url), "ProcessPlan")
     check(
@@ -332,20 +332,35 @@ def run(client: httpx.Client) -> None:
     )
     standards = body(client.get(f"{project}/time-standards"), "TimeStandardList")
     check(any(row["page"] == 214 for row in standards["items"]), "Нет норм из пособия")
+    check(not any(item["example"] for item in standards["items"]), "В справочнике есть условные значения")
     rows = []
+    # Inputs belong solely to this disposable smoke test, never to the shared catalogue.
     for operation in manual["operations"]:
-        codes = ["auxiliary", "service", "rest", "setup", "finish"]
+        values = [("auxiliary", "0.5", "min"), ("service_rest", "8", "percent"),
+                  ("setup_total", "10", "min")]
         if not operation.get("calculation"):
-            codes.insert(0, "basic-" + operation["kind"])
+            values.insert(0, ("basic", "1", "min"))
         rows.append({
             "id": operation["id"],
-            "items": [{"standard_id": "demo-" + code, "quantity": 1} for code in codes],
+            "items": [
+                {"quantity": 1, "manual": {
+                    "category": category, "label": "Проверка " + category, "value": value,
+                    "unit": unit, "source": "Одноразовый сценарий проверки",
+                }}
+                for category, value, unit in values
+            ],
         })
-    timing = {"version": manual["version"], "equipment_version_id": None, "operations": rows}
+    timing = {"version": manual["version"], "equipment_version_id": manual["equipment_version_id"], "operations": rows}
+    suggestions = body(client.post(plan_url + "/timing/suggestions", json={
+        "version": manual["version"], "equipment_version_id": manual["equipment_version_id"],
+        "operation_id": drilling["id"],
+    }), "TimingSuggestions")
+    check(suggestions["basic_source"] == "calculation" and suggestions["basic_min"] == "1.333333",
+          "Не удалось взять основное время из режимов операции")
     study = body(client.post(plan_url + "/timing/preview", json=timing), "TimingPreview")
     check(
         study["time_summary"]["batch_min"] == "110"
-        and study["time_summary"]["example"] and study["time_summary"]["complete"],
+        and not study["time_summary"]["example"] and study["time_summary"]["complete"],
         "Тпз должно учитываться один раз на операцию для всей партии",
     )
     timed = body(client.put(plan_url + "/timing", headers=write_headers(), json=timing), "Card")
@@ -354,9 +369,9 @@ def run(client: httpx.Client) -> None:
         and body(client.get(plan_url), "ProcessPlan")["operations"][1]["timing"]["from_calculation"],
         "Не сохранены нормы или связь с расчётом режимов",
     )
-    source = "Учебный пример, сценарий проверки"
+    source = "Одноразовый сценарий проверки"
     engineering = {
-        "version": timed["version"], "equipment_version_id": None,
+        "version": timed["version"], "equipment_version_id": manual["equipment_version_id"],
         "inputs": {
             "blank": {"shape": "block", "material": "Сталь", "density_kg_m3": "7850",
                       "length_mm": "50", "width_mm": "50", "height_mm": "20", "source": source},

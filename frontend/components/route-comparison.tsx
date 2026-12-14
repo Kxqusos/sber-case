@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { json, projectPath, type CardSummary, type Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
+import { needsReview } from "./engineering";
 import { message } from "./requests";
 import { Icon, numberOf } from "./ui";
 import "@/styles/route-comparison.css";
@@ -27,7 +28,8 @@ function sumEstimates(rows: Estimate[]) {
 
 function overview(plan: Plan) {
   const ops = plan.operations;
-  const transitions = plan.engineering?.operations.flatMap((op) => op.transitions) ?? [];
+  const archived = plan.engineering && needsReview(plan.engineering.inputs);
+  const transitions = archived ? [] : plan.engineering?.operations.flatMap((op) => op.transitions) ?? [];
   const machines = new Set<string>();
   const tools = new Set<string>();
   for (const step of [...ops, ...transitions]) {
@@ -38,13 +40,14 @@ function overview(plan: Plan) {
   const estimates = transitions.flatMap((t) => t.estimate ? [t.estimate] : []);
   const modes = transitions.filter((t) => t.mode?.time_min != null);
   const norms = plan.time_summary;
-  const complete = norms?.complete && ops.length > 0 && norms.operation_count === ops.length &&
+  const replacement = !!(archived || norms?.example || ops.some((op) => op.timing?.example));
+  const complete = !replacement && norms?.complete && ops.length > 0 && norms.operation_count === ops.length &&
     norms.timed_count === ops.length && norms.batch_size === plan.batch_size;
   return {
     operations: ops.length, transitions: transitions.length, machines: machines.size, tools: tools.size,
     modes: modes.length, estimates: estimates.length, sum: sumEstimates(estimates),
-    timed: norms?.timed_count ?? 0, example: norms?.example, batch: plan.batch_size,
-    incomplete: plan.route_check?.complete === false,
+    timed: ops.filter((op) => op.timing && !op.timing.example).length, replacement, batch: plan.batch_size,
+    incomplete: replacement || plan.route_check?.complete === false,
     piece: complete ? norms.piece_min : null, setup: complete ? norms.setup_min : null,
     total: complete && plan.batch_size ? norms.batch_min : null,
   };
@@ -64,13 +67,13 @@ function csvCell(input?: string | number | null) {
 function download(cards: CardSummary[], plans: Plan[]) {
   const header = ["Паспорт", "Деталь", "Исполнение", "Версия", "Полнота маршрута", "Операций", "Переходов", "Станков", "Позиций инструмента",
     "Переходов с Т₀ по режимам", "Переходов с оценкой", "Сумма укрупнённых оценок по отмеченным переходам, мин",
-    "Нормировано операций", "Охват норм", "Учебные нормы", "Тшт, мин", "Тпз, мин", "Партия, шт.", "Тпарт, мин"];
+    "Нормировано операций", "Охват норм", "Нужна замена исходных данных", "Тшт, мин", "Тпз, мин", "Партия, шт.", "Тпарт, мин"];
   const data = cards.map((card, i) => {
     const row = overview(plans[i]);
     return [numberOf(card.series_id), card.name, "Исп. " + card.execution, plans[i].version,
       row.incomplete ? "Есть замечания" : "Проверка пройдена",
       row.operations, row.transitions, row.machines, row.tools, row.modes, row.estimates, row.sum?.replace(".", ","),
-      row.timed, coverage(row.timed, row.operations), row.timed ? (row.example ? "Да" : "Нет") : null,
+      row.timed, coverage(row.timed, row.operations), row.replacement ? "Да" : "Нет",
       row.piece?.replace(".", ","), row.setup?.replace(".", ","), row.batch, row.total?.replace(".", ",")];
   });
   const csv = [header, ...data].map((line) => line.map(csvCell).join(";")).join("\r\n");
@@ -82,9 +85,10 @@ function download(cards: CardSummary[], plans: Plan[]) {
 }
 
 function Breakdown({ plan }: { plan: Plan }) {
+  const archived = plan.engineering && needsReview(plan.engineering.inputs);
   return <div className="comparison-steps">
     {plan.operations.map((step) => {
-      const moves = plan.engineering?.operations.find((op) => op.id === step.id)?.transitions ?? [];
+      const moves = archived ? [] : plan.engineering?.operations.find((op) => op.id === step.id)?.transitions ?? [];
       const equipment = new Set([step.machine, ...moves.map((t) => t.machine)].flatMap((m) =>
         m ? [m.model || m.machine] : []));
       const estimates = moves.flatMap((m) => m.estimate ? [m.estimate] : []);
@@ -92,7 +96,7 @@ function Breakdown({ plan }: { plan: Plan }) {
         <b>{step.number} · {step.title}</b>
         <span>{[...equipment].join(", ") || "Станок не назначен"} · Инструмент {step.tools.length}</span>
         <span>Переходов {moves.length}{estimates.length > 0 && " · Оценки " + value(sumEstimates(estimates)) + " мин"}</span>
-        <span>{step.timing ? "Тшт " + value(step.timing.piece_min) + " · Тпз " + value(step.timing.setup_min) + " мин" : "Без нормы"}</span>
+        <span>{step.timing && !step.timing.example ? "Тшт " + value(step.timing.piece_min) + " · Тпз " + value(step.timing.setup_min) + " мин" : "Без нормы"}</span>
       </div>;
     })}
   </div>;
@@ -108,7 +112,7 @@ function ComparisonRow({ card, result }: { card: CardSummary; result?: Result })
         <Link href={"/cards/" + encodeURIComponent(card.id)} prefetch={false}>{card.name}</Link>
         <small>{numberOf(card.series_id)} · Исп. {card.execution} · Вер. {card.version}</small>
         {row?.incomplete && <small className="comparison-warning">Маршрут не завершён</small>}
-        {row?.example && <small className="comparison-warning">Учебные нормы</small>}
+        {row?.replacement && <small className="comparison-warning">Требуется заменить условные данные</small>}
       </th>
       {row ? <>
         <td data-label={headings[1]}>{row.operations ?

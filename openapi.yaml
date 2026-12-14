@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.16.0
+  version: 1.17.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
-    Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
+    Действующая внутренняя сессия обязательна, кроме входа в проект. Права проверяются для каждого проекта, документа и источника.
     При изменении через cookie сервер проверяет происхождение запроса и защиту от CSRF.
     Каждая команда записи в проект получает Idempotency-Key. Вход и выход используют отдельный протокол сессии.
     Для команд над карточкой, заданием и членством передайте If-Match именно этого ресурса.
@@ -54,7 +54,7 @@ paths:
       summary: Получить доступный способ входа
       responses:
         '200':
-          description: Вход по паролю либо локальный учебный режим.
+          description: Вход по паролю либо локальный режим.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AuthConfig'}
@@ -119,7 +119,7 @@ paths:
     post:
       tags:
         - Session
-      summary: Войти под учебной учётной записью
+      summary: Открыть локальную сессию технолога
       operationId: startDemoSession
       security: []
       description: |-
@@ -128,7 +128,7 @@ paths:
         Не меняет данные проекта и не требует Idempotency-Key.
       responses:
         '200':
-          description: Учебная сессия открыта.
+          description: Локальная сессия открыта.
           headers:
             Set-Cookie:
               schema:
@@ -163,8 +163,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
               example:
-                id: u1
-                display_name: Анна Котова
+                id: anna
+                display_name: Технолог
         '401':
           $ref: '#/components/responses/SessionRequired'
         '403':
@@ -221,15 +221,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Project'
               example:
-                id: p1
-                name: Учебный проект
+                id: demo
+                name: ТехКонтроль
                 roles:
                   - technologist
-                can_issue: true
+                can_issue: false
                 available_actions:
+                  - upload_document
                   - create_card
-                  - issue
-                updated_at: '2026-12-12T08:00:00Z'
+                updated_at: '2026-12-12T00:00:00Z'
         '401':
           $ref: '#/components/responses/SessionRequired'
         '403':
@@ -337,7 +337,7 @@ paths:
         - Documents
       summary: Получить документы проекта
       operationId: listDocuments
-      description: При выключенных примерах список исключает документы, связанные только со встроенными примерами.
+      description: Список содержит документы рабочих паспортов и источники проекта.
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
@@ -1076,7 +1076,7 @@ paths:
         - Cards
       summary: Найти проверки в реестре
       operationId: listCards
-      description: Реестр исключает скрытые проверки и при DEMO_SEED=false встроенные примеры до применения фильтров и пагинации. Доступ к истории по идентификатору сохраняется.
+      description: Реестр исключает скрытые проверки и архивные образцы до применения фильтров и пагинации. Доступ к истории по идентификатору сохраняется.
       parameters:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/Stage'
@@ -1565,6 +1565,7 @@ paths:
       operationId: submitDecisions
       description: Все решения принимаются в одной транзакции. Уточнение либо повторное открытие снимает готовность.
         Отклонение ложного замечания не отменяет обязательных условий.
+        Для нескольких групп резьбы передайте отдельное решение на каждую проверенную выноску.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatch'
@@ -1605,6 +1606,11 @@ paths:
                   value: M5-6H
                   evidence_ids:
                     - e6
+                - action: confirm
+                  field: thread
+                  value: M5-6H
+                  evidence_ids:
+                    - e7
       responses:
         '202':
           description: Задание принято. Продолжайте опрос по Location.
@@ -1735,7 +1741,7 @@ paths:
     get:
       operationId: listTimeStandards
       tags: [Review]
-      summary: Получить версии нормативов проекта и учебные строки
+      summary: Получить версии нормативов проекта и справочные значения из пособия
       parameters:
         - name: kind
           in: query
@@ -1827,50 +1833,6 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/EngineeringRequest'}
-            example:
-              version: 3
-              equipment_version_id: null
-              inputs:
-                blank:
-                  shape: round
-                  material: Учебный материал
-                  density_kg_m3: '7800'
-                  length_mm: '100'
-                  source: Учебный пример, условные размеры и плотность
-                surfaces:
-                  - id: cylinder-1
-                    name: Наружная поверхность
-                    kind: outer
-                    axis: diameter
-                    nominal_mm: '46'
-                    lower_mm: '-0.02'
-                    upper_mm: '0.02'
-                    source: Учебный пример, условный эскиз
-                operations:
-                  - id: auto-turning
-                    shop: '01'
-                    station: '02'
-                    code: '01'
-                    transitions:
-                      - id: turn-1
-                        title: Обточить поверхность
-                        setup: А
-                        surface_id: cylinder-1
-                        method: turning
-                        allowance:
-                          per_side_mm: '0.5'
-                          lower_mm: '-0.1'
-                          upper_mm: '0.1'
-                          source: Учебный пример, условный припуск
-                        mode:
-                          diameter_mm: '47'
-                          length_mm: '60'
-                          approach_mm: '2'
-                          overrun_mm: '1'
-                          count: 1
-                          speed_m_min: '90'
-                          feed_mm_rev: '0.2'
-                          source: Учебный пример, условный режим
       responses:
         '200':
           description: Расчёты и замечания по порядку переходов.
@@ -1929,7 +1891,7 @@ paths:
     post:
       tags: [Review]
       operationId: finalizeRoute
-      summary: Зафиксировать завершённый учебный маршрут
+      summary: Зафиксировать завершённый маршрут
       description: Требуется явное подтверждение и успешная проверка полноты на сервере. Фиксация маршрута не разрешает выпуск в производство.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -2013,13 +1975,50 @@ paths:
           schema: {type: integer, minimum: 1}
       responses:
         '200':
-          description: Учебная маршрутная карта.
+          description: Маршрутная карта текущей версии.
           headers:
             Cache-Control: {$ref: '#/components/headers/PrivateCache'}
             Content-Disposition: {$ref: '#/components/headers/Disposition'}
           content:
             application/pdf:
               schema: {$ref: '#/components/schemas/BinaryFile'}
+        '401': {$ref: '#/components/responses/SessionRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+
+  /projects/{project_id}/cards/{card_id}/process-plan/timing/suggestions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CardId'
+    post:
+      tags: [Review]
+      operationId: suggestTiming
+      summary: Предложить нормативы для одной операции без записи
+      description: |-
+        Для стадии review. Требуется разрешённый Origin. Используются данные операции и проверяемые условия выбора норм.
+        Метод не меняет паспорт. Для применения выбранных строк передайте standard.id как standard_id в обычный расчёт.
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: Разрешённый источник запроса.
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TimingSuggestionRequest'}
+      responses:
+        '200':
+          description: Основания, подходящие строки, неизвестные параметры и предупреждения.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PrivateCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TimingSuggestions'}
         '401': {$ref: '#/components/responses/SessionRequired'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -2105,7 +2104,7 @@ paths:
         В references каждой операции доступны ссылки на методику, отдельно от фактов чертежа.
         Поле calculation возвращает сохранённый расчёт при совпадении условий операции и назначений.
         При наличии переходов transition_basis содержит их исходные параметры, а transition_time_min — суммарное время без дублирования расчёта операции.
-        Перед завершением проверьте route_check. Поле finalization хранит сведения о зафиксированной учебной карте.
+        Перед завершением проверьте route_check. Поле finalization хранит сведения о зафиксированной карте.
         Для просмотра страниц из calculation.pages используйте calculation_handbook_id и номер страницы DjVu.
         При нескольких ведомостях без сохранённого или явного выбора возвращает список версий без подбора станков.
         Чтение не изменяет карточку, не подтверждает пригодность оборудования и не резервирует инструмент.
@@ -2119,7 +2118,7 @@ paths:
             $ref: '#/components/schemas/Id'
       responses:
         '200':
-          description: Учебная последовательность операций с основаниями и вопросами для уточнения.
+          description: Предварительная последовательность операций с основаниями и вопросами для уточнения.
           headers:
             Cache-Control:
               $ref: '#/components/headers/PrivateCache'
@@ -2145,8 +2144,11 @@ paths:
       description: |-
         Для паспорта на стадии review укажите текущий ETag и новый ключ команды. Передайте все операции в порядке выполнения.
         Сохраняйте id и kind автоматической операции. Для другого вида работ создайте ручную операцию.
-        Идентификаторы строк ведомости сервер проверяет повторно. Назначить можно только candidate из
-        доступной выбранной версии. В каждой операции разрешено до 20 позиций режущего инструмента.
+        Сервер повторно проверяет назначение по выбранной версии ведомости. Для candidate укажите строку.
+        Для conflict дополнительно требуется обоснование выбора конкретной строки после проверки паспорта станка.
+        Оно допустимо только при наличии модели и eligibility=candidate или unknown.
+        Обычные unknown, превышение предела и несовместимость исключают назначение.
+        В каждой операции разрешено до 20 позиций режущего инструмента.
         Сервер проверяет снимок склада и общую потребность по каждой строке во всех шагах.
         Для точения и сверления передайте исходные данные в operations[].calculation.
         Сервер пересчитает результат. При наличии свёрл с известным диаметром для сверления
@@ -2221,7 +2223,8 @@ paths:
       operationId: listProcessMachines
       summary: Подобрать оборудование для вида операции в выбранной ведомости
       description: Для ручной операции доступны кандидаты по виду работ. Для автоматической используйте её собственный список machines.
-        Назначать можно только строки со статусом candidate. Проверяйте версию паспорта в ответе.
+        Перед назначением проверьте версию паспорта и статус строки. Для conflict учитывайте eligibility
+        и сохраняйте обоснование выбора по паспорту станка. Рекомендация сама по себе не назначает станок.
       parameters:
         - name: kind
           in: query
@@ -2270,6 +2273,7 @@ paths:
         Развёртки доступны для точения, фрезерования и сверления. Для отделки доступен шлифовальный круг.
         Для поиска нужна стадия review и доступный снимок склада. Без снимка сервер возвращает 422 inventory_unavailable.
         Без подтверждённой выноски поиск метчиков возвращает пустой список и предупреждение.
+        При нескольких группах резьбы укажите в drawing_evidence_id подтверждённую выноску для этой операции.
         Диаметр инструмента можно задать для свёрл, фрез, развёрток, зенкеров, зенковок и кругов. Количество задаёт технолог.
       parameters:
         - name: Origin
@@ -2435,26 +2439,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/MachiningPreviewRequest'
-            example:
-              version: 4
-              kind: drilling
-              inputs:
-                diameter_mm: '10'
-                length_mm: '18'
-                approach_mm: '2'
-                overrun_mm: '0'
-                count: 4
-                feed_mm_rev: '0.1'
-                base_speed_m_min: '25'
-                geometry_source: Учебный пример М-02
-                regime_source: Учебный пример М-02
-                selected_rpm: '600'
-                machine_source: Учебный пример М-02
-                factors:
-                  - target: speed
-                    name: Учебная поправка
-                    value: '0.8'
-                    source: Учебный пример М-02
       responses:
         '200':
           description: Расчёт с формулами, подстановками, источниками и предупреждениями для проверки технологом.
@@ -4237,6 +4221,14 @@ components:
         evidence_id:
           $ref: '#/components/schemas/Id'
 
+    MachineResolution:
+      type: string
+      minLength: 1
+      maxLength: 500
+      pattern: '^(?![\s\S]*[\x00-\x1f\x7f\x85\u2028\u2029])(?=.*\S).+$'
+      description: Основание выбора конкретной строки по паспорту станка. Одна непустая строка.
+        При записи сервер убирает пробелы по краям.
+
     MachineMatch:
       type: object
       additionalProperties: false
@@ -4255,6 +4247,16 @@ components:
           type: string
           enum: [candidate, conflict, exceeds, unknown]
           description: Кандидат, расхождение в ведомости, превышение указанного предела или нехватка данных.
+        eligibility:
+          type: string
+          enum: [candidate, unknown, exceeds, incompatible]
+          description: Отдельная оценка строки при расхождении в ведомости. Превышение предела
+            и несовместимость запрещают назначение даже с обоснованием.
+        recommended:
+          type: boolean
+          description: Предварительная рекомендация по доступным данным. Решение принимает технолог.
+        resolution:
+          $ref: '#/components/schemas/MachineResolution'
         reason: {type: string}
         max_length_mm:
           anyOf:
@@ -4326,6 +4328,13 @@ components:
       maximum: 50
       default: 12
 
+    TapEvidence:
+      description: Для метчика укажите evidence_id подтверждённой группы резьбы из паспорта. При нескольких
+        группах нужен явный выбор. Для остальных видов инструмента опустите поле или передайте null.
+      anyOf:
+        - $ref: '#/components/schemas/Id'
+        - type: 'null'
+
     OperationToolQuery:
       type: object
       additionalProperties: false
@@ -4347,6 +4356,8 @@ components:
           description: Отбор по состоянию складской строки для указанного количества.
         diameter_mm:
           $ref: '#/components/schemas/CuttingDiameter'
+        drawing_evidence_id:
+          $ref: '#/components/schemas/TapEvidence'
         offset:
           $ref: '#/components/schemas/OperationToolOffset'
         limit:
@@ -4356,6 +4367,7 @@ components:
           then: {properties: {operation_kind: {enum: [turning, milling, threading]}, diameter_mm: {type: 'null'}}}
         - if: {properties: {kind: {const: tap}}}
           then: {properties: {operation_kind: {enum: [threading, drilling, milling]}, diameter_mm: {type: 'null'}}}
+          else: {properties: {drawing_evidence_id: {type: 'null'}}}
         - if: {properties: {kind: {const: mill}}}
           then: {properties: {operation_kind: {const: milling}}}
         - if: {properties: {kind: {const: reamer}}}
@@ -4383,8 +4395,13 @@ components:
           $ref: '#/components/schemas/OperationToolQuantity'
         diameter_mm:
           $ref: '#/components/schemas/CuttingDiameter'
-      if: {properties: {kind: {const: turning_tool}}}
-      then: {properties: {diameter_mm: {type: 'null'}}}
+        drawing_evidence_id:
+          $ref: '#/components/schemas/TapEvidence'
+      allOf:
+        - if: {properties: {kind: {const: turning_tool}}}
+          then: {properties: {diameter_mm: {type: 'null'}}}
+        - if: {properties: {kind: {const: tap}}}
+          else: {properties: {drawing_evidence_id: {type: 'null'}}}
 
     OperationTool:
       type: object
@@ -4582,12 +4599,16 @@ components:
           items:
             $ref: '#/components/schemas/MachineMatch'
 
+    TimeCategory:
+      type: string
+      enum: [basic, auxiliary, service, rest, service_rest, setup, finish, setup_total]
+
     TimeRule:
       type: object
       additionalProperties: false
       required: [category, label, value, unit, source]
       properties:
-        category: {type: string, enum: [basic, auxiliary, service, rest, service_rest, setup, finish, setup_total]}
+        category: {$ref: '#/components/schemas/TimeCategory'}
         label: {type: string, minLength: 1, maxLength: 100, pattern: '\S'}
         value: {$ref: '#/components/schemas/MachiningDecimal'}
         unit: {type: string, enum: [min, percent]}
@@ -4627,7 +4648,7 @@ components:
             - $ref: '#/components/schemas/OperationKind'
             - type: 'null'
         rule: {$ref: '#/components/schemas/TimeRule'}
-        example: {type: boolean, description: Условное значение для примера.}
+        example: {type: boolean, description: Служебное поле совместимости. В актуальном справочнике всегда false.}
         page: {type: [integer, 'null'], minimum: 1, maximum: 256}
         created_at: {type: [string, 'null'], format: date-time}
     TimeStandardList:
@@ -4639,6 +4660,121 @@ components:
           type: array
           items: {$ref: '#/components/schemas/TimeStandard'}
         handbook_id: {type: [string, 'null']}
+    TimingConditionKey:
+      type: string
+      enum: [center_height_mm, max_drilling_mm, mounting, tool_count, mechanical_feed, vertical_or_radial]
+
+    TimingConditionInputs:
+      type: object
+      additionalProperties: false
+      description: Известные условия операции. Пропущенные и неизвестные значения можно оставить для сверки.
+      properties:
+        center_height_mm:
+          anyOf:
+            - $ref: '#/components/schemas/MachiningPositive'
+            - type: 'null'
+        max_drilling_mm:
+          description: Максимальный диаметр сверления по паспорту станка.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningPositive'
+            - type: 'null'
+        mounting:
+          type: [string, 'null']
+          enum: [centres, chuck, table_unclamped, other, null]
+        tool_count: {type: [integer, 'null'], minimum: 1, maximum: 10000}
+        mechanical_feed: {type: [boolean, 'null']}
+        vertical_or_radial: {type: [boolean, 'null']}
+
+    TimingConditions:
+      type: object
+      additionalProperties: false
+      required: [center_height_mm, max_drilling_mm, mounting, tool_count, mechanical_feed, vertical_or_radial]
+      properties:
+        center_height_mm:
+          anyOf:
+            - $ref: '#/components/schemas/MachiningPositive'
+            - type: 'null'
+        max_drilling_mm:
+          description: Максимальный диаметр сверления по паспорту станка.
+          anyOf:
+            - $ref: '#/components/schemas/MachiningPositive'
+            - type: 'null'
+        mounting:
+          type: [string, 'null']
+          enum: [centres, chuck, table_unclamped, other, null]
+        tool_count: {type: [integer, 'null'], minimum: 1, maximum: 10000}
+        mechanical_feed: {type: [boolean, 'null']}
+        vertical_or_radial: {type: [boolean, 'null']}
+
+    TimingSuggestionRequest:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, operation_id]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        operation_id: {$ref: '#/components/schemas/RouteToolOperationId'}
+        conditions: {$ref: '#/components/schemas/TimingConditionInputs'}
+        occupied:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          description: Категории, занятые в форме. При пропуске учитываются сохранённые значения.
+            Переданный массив полностью заменяет этот список при подборе, включая пустой массив.
+          items: {$ref: '#/components/schemas/TimeCategory'}
+
+    TimingSuggestions:
+      type: object
+      additionalProperties: false
+      required: [version, equipment_version_id, operation_id, kind, basic_min, basic_source, conditions, derived, suggestions, missing, warnings]
+      properties:
+        version: {type: integer, minimum: 1}
+        equipment_version_id: {type: [string, 'null']}
+        operation_id: {$ref: '#/components/schemas/RouteToolOperationId'}
+        kind: {$ref: '#/components/schemas/OperationKind'}
+        basic_min: {type: [string, 'null']}
+        basic_source:
+          type: [string, 'null']
+          enum: [calculation, transitions, saved, null]
+        conditions: {$ref: '#/components/schemas/TimingConditions'}
+        derived:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, reason]
+            properties:
+              field: {$ref: '#/components/schemas/TimingConditionKey'}
+              reason: {type: string}
+        suggestions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [standard, quantity, reason]
+            properties:
+              standard: {$ref: '#/components/schemas/TimeStandard'}
+              quantity: {type: integer, const: 1}
+              reason: {type: string}
+        missing:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, reason]
+            properties:
+              field:
+                oneOf:
+                  - $ref: '#/components/schemas/TimingConditionKey'
+                  - $ref: '#/components/schemas/TimeCategory'
+              reason: {type: string}
+        warnings:
+          type: array
+          items: {type: string}
+
     TimingItem:
       type: object
       additionalProperties: false
@@ -5077,7 +5213,7 @@ components:
     RouteFinalization:
       type: object
       additionalProperties: false
-      description: Фиксация учебной версии маршрутной карты без допуска к производству.
+      description: Фиксация версии маршрутной карты без допуска к производству.
       required: [version, at, author, designation]
       properties:
         version: {type: integer, minimum: 1}
@@ -5309,9 +5445,16 @@ components:
         surface: {type: string, minLength: 1, maxLength: 240, pattern: '\S'}
         description: {type: string, minLength: 1, maxLength: 2000, pattern: '\S'}
         machine_evidence_id:
-          description: Ссылка на строку candidate выбранной версии ведомости или null для снятия назначения.
+          description: Ссылка на выбранную строку актуальной ведомости или null для снятия назначения.
           anyOf:
             - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        machine_resolution:
+          description: Для назначения спорной строки укажите основание проверки. При сохранении той же
+            операции, вида работ, версии ведомости и строки пропуск поля сохраняет прежнее основание.
+            Явный null не подтверждает спорный выбор.
+          anyOf:
+            - $ref: '#/components/schemas/MachineResolution'
             - type: 'null'
         calculation:
           description: |-
@@ -5328,6 +5471,8 @@ components:
           items:
             $ref: '#/components/schemas/OperationToolPick'
       allOf:
+        - if: {properties: {machine_evidence_id: {type: 'null'}}}
+          then: {properties: {machine_resolution: {type: 'null'}}}
         - if: {properties: {kind: {not: {enum: [turning, drilling]}}}}
           then: {properties: {calculation: {type: 'null'}}}
         - if: {properties: {kind: {const: turning}}}
@@ -5449,7 +5594,7 @@ components:
     MethodReference:
       type: object
       additionalProperties: false
-      description: Ссылка на учебную методику. Применимость к конкретной операции проверяет технолог.
+      description: Ссылка на методику из пособия. Применимость к конкретной операции проверяет технолог.
       required: [evidence_id, document_version_id, page, title, topic, reason]
       properties:
         evidence_id:
@@ -5597,7 +5742,7 @@ components:
     ProcessPlan:
       type: object
       additionalProperties: false
-      description: Учебный маршрут с переходами, расчётами, проверкой полноты и состоянием маршрутной карты. Допуск в производство отсутствует.
+      description: Маршрут с переходами, расчётами, проверкой полноты и состоянием маршрутной карты. Допуск в производство отсутствует.
       required:
         - route_check
         - card_id
@@ -5651,7 +5796,7 @@ components:
         drawing_version_id:
           $ref: '#/components/schemas/Id'
         calculation_handbook_id:
-          description: Версия учебного пособия для просмотра страниц из calculation.pages или null при отсутствии издания.
+          description: Версия пособия для просмотра страниц из calculation.pages или null при отсутствии издания.
           anyOf:
             - $ref: '#/components/schemas/Id'
             - type: 'null'
@@ -5836,6 +5981,12 @@ components:
         clause:
           type: string
           minLength: 1
+        source_url:
+          description: Публичная карточка стандарта в официальном каталоге. Без параметров паспорта,
+            документа и запроса пользователя. Поле можно опустить, если ссылка недоступна.
+          type: [string, 'null']
+          format: uri
+          pattern: '^https://protect\.gost\.ru/gost/details/[0-9a-fA-F-]+$'
         basis:
           $ref: '#/components/schemas/Basis'
         description:
@@ -5968,6 +6119,41 @@ components:
             - read
             - needs_review
 
+    ThreadGroup:
+      type: object
+      additionalProperties: false
+      description: Одна выноска резьбы в конкретной области чертежа. Даже при совпадении маркировок
+        у разных областей свои идентификаторы источника и решения технолога.
+      required: [evidence_id, surface_evidence_id, value, raw_text, count, confirmed]
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Id'
+          description: Источник выноски для сверки и выбора метчика.
+        surface_evidence_id:
+          description: Идентификатор соответствующей выноски поверхности в маршруте, если связь установлена.
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        value:
+          type: [string, 'null']
+          description: Текущее обозначение резьбы без количества. При неоднозначном чтении возможно null.
+        raw_text:
+          type: string
+          description: Исходный текст выноски до исправлений.
+        count:
+          type: [integer, 'null']
+          minimum: 1
+          description: Число отверстий в группе, если указано. Потребность в инструменте задают отдельно.
+        confirmed: {type: boolean}
+        confirmed_by:
+          anyOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        confirmed_at:
+          anyOf:
+            - $ref: '#/components/schemas/Utc'
+            - type: 'null'
+
     CardField:
       type: object
       additionalProperties: false
@@ -5997,6 +6183,15 @@ components:
           anyOf:
             - $ref: '#/components/schemas/FieldValue'
             - type: 'null'
+        thread_groups:
+          type: array
+          minItems: 2
+          maxItems: 24
+          description: Группы поля thread. Для каждой группы можно принять отдельное решение.
+            Поле подтверждено после проверки всех групп. Для подбора используйте значение конкретной
+            группы, так как accepted может содержать сводку по уже подтверждённым выноскам.
+          items:
+            $ref: '#/components/schemas/ThreadGroup'
         accepted:
           anyOf:
             - $ref: '#/components/schemas/FieldValue'
@@ -6017,6 +6212,8 @@ components:
             - read
             - needs_review
       allOf:
+        - if: {required: [thread_groups]}
+          then: {properties: {field: {const: thread}}}
         - if:
             properties:
               confirmed:
@@ -6281,6 +6478,7 @@ components:
       type: object
       additionalProperties: false
       description: Исправление с основанием. Для нового ручного значения замечание необязательно.
+        Для thread передайте ровно один идентификатор выноски в evidence_ids.
       required:
         - action
         - field
@@ -6319,6 +6517,8 @@ components:
         reason:
           $ref: '#/components/schemas/Reason'
       allOf:
+        - if: {properties: {field: {const: thread}}}
+          then: {properties: {evidence_ids: {maxItems: 1}}}
         - if:
             properties:
               field:
@@ -6375,6 +6575,7 @@ components:
       type: object
       additionalProperties: false
       description: Подтверждение фактического значения и связанных с ним источников.
+        Для thread передайте ровно один идентификатор выноски в evidence_ids.
       required:
         - action
         - field
@@ -6412,6 +6613,8 @@ components:
         reason:
           $ref: '#/components/schemas/Reason'
       allOf:
+        - if: {properties: {field: {const: thread}}}
+          then: {properties: {evidence_ids: {maxItems: 1}}}
         - if:
             properties:
               field:
@@ -6551,7 +6754,8 @@ components:
       type: object
       additionalProperties: false
       description: Сервер применяет весь пакет или отклоняет его целиком. После применения запускается повторная
-        сверка.
+        сверка. Несколько решений confirm или correct по полю thread допустимы для разных групп.
+        Повторное решение по одной выноске в пакете запрещено.
       required:
         - items
       properties:
@@ -6560,6 +6764,7 @@ components:
           items:
             $ref: '#/components/schemas/Decision'
           minItems: 1
+          maxItems: 100
 
     ToolRequest:
       type: object
@@ -6995,7 +7200,7 @@ components:
       properties:
         sample:
           type: boolean
-          description: Предзаполненный учебный пример для просмотра.
+          description: Признак архивного образца. В рабочем реестре такие записи скрыты.
         id:
           $ref: '#/components/schemas/Id'
         series_id:
@@ -7074,7 +7279,7 @@ components:
           $ref: '#/components/schemas/BatchSize'
         sample:
           type: boolean
-          description: Предзаполненный учебный пример для просмотра.
+          description: Признак архивного образца. В рабочем реестре такие записи скрыты.
         id:
           $ref: '#/components/schemas/Id'
         series_id:

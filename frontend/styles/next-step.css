@@ -1,0 +1,38 @@
+.drawing-tasks { min-width: 0; overflow: hidden; }
+.drawing-next, .drawing-nav, .drawing-nav summary, .drawing-task-list button { display: flex; gap: 12px; }
+.drawing-next, .drawing-task-list button { justify-content: space-between; align-items: center; }
+.drawing-next { padding: 12px 16px; background: #f3fbf7; border-left: 4px solid var(--primary); }
+.drawing-next > div { min-width: 0; overflow-wrap: anywhere; }
+.drawing-next strong { font-size: 15px; }
+.next-kicker { color: var(--primary); font-weight: 600; margin-right: 12px; font-size: 13px; }
+.drawing-next p { font-size: 13px; color: var(--text); margin-top: 3px; }
+.drawing-next .button { flex-shrink: 0; height: 36px; font-size: 13px; }
+.drawing-nav { justify-content: space-between; padding-inline: 16px; align-items: flex-start; }
+.drawing-nav details { flex: 1; min-width: 0; }
+.drawing-nav summary, .drawing-nav > a { align-items: center; min-height: 38px; font-size: 13px; }
+.drawing-nav summary { list-style: none; color: var(--muted); }
+.drawing-nav summary strong, .drawing-task-list strong { font-size: 14px; }
+.drawing-nav summary::-webkit-details-marker { display:none; }
+.drawing-nav details[open] summary img { transform: rotate(180deg); }
+.drawing-task-list { padding-bottom: 6px; }
+.drawing-task-list button { width: 100%; padding: 8px; text-align: left; border-top: 1px solid var(--line); }
+.drawing-task-list button:hover { background: var(--subtle); }
+.drawing-task-list button > span { min-width: 0; overflow-wrap: anywhere; }
+.drawing-task-list small { display: block; }
+.drawing-task-list button b { flex-shrink: 0; color: var(--primary); font-size: 13px; font-weight: 500; }
+.review-subheader .more-sections { flex-shrink: 0; }
+.review-subheader:has(.more-sections[aria-expanded=true]) { align-items: flex-start; }
+.review-subheader:has(.more-sections[aria-expanded=true]) nav { flex-wrap: wrap; }
+.review-subheader .more-sections[aria-expanded=true] img { transform: rotate(180deg); }
+.review-workspace details.plan-change-note { font-size: 13px; padding: 8px 14px; margin-bottom: 10px; }
+@media (max-width: 720px) {
+  .review-subheader:not(:has(.more-sections[aria-expanded=true])) nav button:nth-child(n+4):not([aria-current]) { display: none; }
+  .review-subheader:has(nav button:nth-child(n+4)[aria-current]):not(:has(.more-sections[aria-expanded=true])) nav button:nth-child(n+3):not([aria-current]) { display: none; }
+  .review-header .review-subheader .more-sections { padding-inline: 5px; }
+  .drawing-next, .drawing-task-list button { flex-direction: column; align-items: stretch; gap: 6px; }
+  .drawing-next { padding: 10px 12px; }
+  .drawing-nav { padding-inline: 10px; gap: 6px; }
+  .drawing-nav summary { gap: 7px; flex-wrap: wrap; padding-block: 6px; }
+  .drawing-nav summary > span { font-size: 12px; }
+  .review-header .review-subheader { gap: 2px; }
+}

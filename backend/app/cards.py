@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import Connection, text
 
 from app import db as database
-from app import operations, rules
+from app import operations, rules, stock, thread_groups
 from app.documents import get_source
 from app.drawing import check_variant
 from app.http import CATALOG, Access, Limit, Problem, command, current_user, missing, paginate, utc
@@ -121,7 +121,7 @@ def detail(row, *, viewer_id=None):
                 blockers.append("open_findings")
             if not row["fields"] or any(not f["confirmed"] for f in row["fields"]):
                 blockers.append("unconfirmed_fields")
-            if not row["selected_tool"]:
+            if row["tool_request"] and not row["selected_tool"]:
                 blockers.append("tool_selection_required")
             if active(row):
                 blockers.append("job_pending")
@@ -136,7 +136,7 @@ def detail(row, *, viewer_id=None):
                     "state": "open",
                     "evidence_ids": [],
                     "basis": "drawing",
-                    "message": "Учебный пример. Проверьте значение вручную.",
+                    "message": "Архивная запись. Сверьте значение с источником.",
                     "blocking": True,
                     "updated_at": card["updated_at"],
                 }
@@ -202,6 +202,17 @@ def _plan_inputs(fields):
     """Compare drawing values and links independently of reviewer, timestamp or approval."""
     data = {}
     for field in fields:
+        if groups := field.get("thread_groups"):
+            # Confirming a reading does not change the surface or invalidate
+            # manually planned steps. An actual correction still does.
+            data[field["field"], field.get("scope")] = (
+                field.get("raw_value"),
+                tuple(
+                    (g["evidence_id"], stock.marking(g["value"] or "") or g["value"])
+                    for g in groups
+                ),
+            )
+            continue
         reading = (field.get("accepted") if field["confirmed"] else field.get("proposed")) or {}
         if not (field.get("raw_value") or field.get("evidence_ids") or reading):
             continue
@@ -390,7 +401,13 @@ def cards(
         params.update(
             upper=upper, lower=upper.lower(), name=q.lower(), number=q.lower().replace("пр-", "pr-")
         )
-    return paginate(db, query, params, limit, cursor, summary)
+
+    def current_summary(row):
+        if any(f.get("field") == "thread" and f["state"] == "open" for f in row["findings"]):
+            row = thread_groups.materialize(db, row)
+        return summary(row)
+
+    return paginate(db, query, params, limit, cursor, current_summary)
 
 
 def merge_inputs(db, row, fields, patch):
@@ -417,9 +434,11 @@ def merge_inputs(db, row, fields, patch):
             continue
         if not current.get("evidence_ids"):
             current.pop("evidence_ids", None)
-        for k in ("proposed", "reading_status"):
+        for k in ("proposed", "reading_status", "thread_groups"):
             if k in previous:
-                current[k] = previous[k]
+                current[k] = deepcopy(previous[k])
+        for group in current.get("thread_groups", []):
+            group.update(confirmed=False, confirmed_at=None, confirmed_by=None)
         entries[key] = {**current, "confirmed": False}
         changed.add(key[0])
     if len(entries) > 100:
@@ -502,7 +521,7 @@ def get_row(db: Connection, project: str, id: str, *, lock=False):
     row = db.execute(text(query), {"project": project, "id": id}).mappings().first()
     if not row:
         raise missing()
-    return row
+    return thread_groups.materialize(db, row)
 
 
 @router.get("/cards/{card_id}", operation_id="getCard")

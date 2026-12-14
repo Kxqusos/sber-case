@@ -201,6 +201,7 @@ def _assign(db, card, data, plan, options, snapshot, requirements):
             assigned[row.row_id] = operation_tools.Pick(
                 kind=need.kind,
                 diameter_mm=need.diameter_mm,
+                drawing_evidence_id=need.drawing_evidence_id,
                 quantity=row.quantity,
                 catalog_snapshot_id=data.catalog_snapshot_id,
                 row_id=row.row_id,
@@ -220,7 +221,7 @@ def _assign(db, card, data, plan, options, snapshot, requirements):
     tools = {(step["id"], t["row_id"]): t for step in steps for t in step["tools"]}
     for need, row in checks:
         tool = tools[row.operation_id, row.row_id]
-        if not tool_matching.compatible(need, tool, moves.get(row.transition_id)):
+        if not tool_matching.compatible(need, tool, moves.get(row.transition_id), options.fields):
             raise _invalid()
     plan_edit.reconcile_calculations(snapshot, options)
     study = snapshot.get("engineering")
@@ -230,7 +231,9 @@ def _assign(db, card, data, plan, options, snapshot, requirements):
             {**step, "machines": op["machines"]}
             for step, op in zip(steps, plan["operations"], strict=True)
         ]
-        engineering.bind(snapshot, engineering.study(db, card, {"operations": hydrated}, inputs))
+        engineering.bind(
+            snapshot, engineering.study(db, card, {"operations": hydrated}, inputs, options)
+        )
     plan_edit.reconcile_timing(snapshot, options, card["batch_size"])
     return {
         "reason": f"Подбор инструмента подтверждён. Позиций по операциям — {len(selected)}.",

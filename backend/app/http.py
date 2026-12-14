@@ -13,10 +13,10 @@ from sqlalchemy import Connection, text
 
 from app.db import DB
 
-USER = {"id": "anna", "display_name": "Анна Котова"}
+USER = {"id": "anna", "display_name": "Технолог"}
 PROJECT = {
     "id": "demo",
-    "name": "Учебный проект",
+    "name": "ТехКонтроль",
     "roles": ["technologist"],
     "can_issue": False,
     "available_actions": ["upload_document", "create_card"],

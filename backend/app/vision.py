@@ -10,7 +10,7 @@ from decimal import Decimal
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
-from app import drawing, stock
+from app import drawing, stock, surface_marks
 from app.layout import SYMBOLS, Span
 from app.pdf import InvalidDocument
 from app.render import read_region
@@ -325,6 +325,9 @@ def _literal(page: int, key: str, span: Span) -> dict:
 
 def thread_mark(text: str) -> str | None:
     """Keep the internal thread marking separate from an adjacent hole count."""
+    parsed = surface_marks.thread_callout(text)
+    if parsed and stock.marking(parsed[0]):
+        return parsed[0]
     holes = r"[1-9][0-9]*\s*отв(?:ерсти[яйе])?\.?"
     match = re.fullmatch(rf"({holes}\s*)?([МM]\S+?)(\s+{holes})?", text, re.IGNORECASE)
     if match and not (match[1] and match[3]) and stock.marking(match[2]):
@@ -411,6 +414,10 @@ def _merge_choices(items: list[dict]) -> dict:
     first = items[0]
     for item in items[1:]:
         first.setdefault("related", []).append(_source(item))
+        if first.get("field") == "thread":
+            first["related"].extend(item.get("related", []))
+            if len(first["related"]) >= 24:
+                raise VisionError("invalid_evidence")
         if any(first.get(k) != item.get(k) for k in ("value", "lower", "upper", "scope")):
             first["value"] = None
             first.pop("lower", None)
@@ -496,10 +503,21 @@ def _layout(
                 ]
         if not marks:
             continue
-        if len(marks) > 8:
+        if len(marks) > (24 if key == "thread" else 8):
             # Never silently truncate a set of competing callouts.
             raise VisionError("invalid_evidence")
-        readings = [_read_mark(path, page, mark, key, deadline) for mark in marks]
+        # A complete, positioned text label needs no model round trip. Keep
+        # local inference for regions that cannot be read from the text layer.
+        readings = [
+            _read_mark(
+                path,
+                page,
+                mark,
+                key,
+                None if key == "thread" and surface_marks.thread_callout(mark.text) else deadline,
+            )
+            for mark in marks
+        ]
         choice = _merge_choices(readings)
         if linked_figure:
             choice["scope"] = f"По ссылке на рис. {linked_figure}. Проверьте применимость выноски."
@@ -544,13 +562,19 @@ def _offline(
         if (
             features == {"thread"}
             and not sheet.designation
-            and not any("отв" in mark.text.casefold() for mark in sheet.notes["thread"])
+            and not any(
+                "отв" in mark.text.casefold()
+                or ((parsed := surface_marks.thread_callout(mark.text)) and parsed[1])
+                for mark in sheet.notes["thread"]
+            )
         ):
             raise VisionError("model_unavailable")
     readings = _layout(path, sheet, execution, figure, None)
     if surfaces is not None:
         surfaces.extend(sheet.surfaces(execution, figure))
-    if not surfaces and not any(item["value"] is not None for item in readings):
+    if not surfaces and not any(
+        item["value"] is not None or item.get("issue") == "choose_callout" for item in readings
+    ):
         raise VisionError("model_unavailable")
     return readings
 

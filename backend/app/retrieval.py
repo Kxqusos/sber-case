@@ -647,9 +647,7 @@ def _retry(db, params, *, document_version=None, text_only=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Индекс исходных PDF и пособий DjVu учебного проекта"
-    )
+    parser = argparse.ArgumentParser(description="Индекс исходных PDF и пособий DjVu проекта")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--document-version")
     parser.add_argument("--retry", action="store_true")
@@ -657,7 +655,7 @@ def main():
     parser.add_argument("--text-only", action="store_true")
     args = parser.parse_args()
     if not demo_mode:
-        parser.error("Нужен учебный проект")
+        parser.error("Индексация проекта отключена")
     if args.retry and not args.status:
         with engine.begin() as db:
             _retry(

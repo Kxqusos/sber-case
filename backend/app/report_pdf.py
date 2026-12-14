@@ -53,7 +53,7 @@ ACTIONS = {
 }
 BLOCKERS = {
     "rules_unavailable": "Утверждённый профиль стандартов недоступен.",
-    "rule_failed": "Есть расхождения по учебным правилам.",
+    "rule_failed": "Есть расхождения по правилам проверки.",
     "rule_needs_review": "Часть проверок требует уточнения.",
     "open_findings": "Остались открытые замечания.",
     "unconfirmed_fields": "Не все поля подтверждены.",
@@ -259,6 +259,17 @@ def render_draft(card: dict, source: dict, evidence: dict[str, dict], events: li
     section("Данные чертежа")
     field_rows = []
     for field in card["fields"]:
+        if groups := field.get("thread_groups"):
+            for index, group in enumerate(groups, 1):
+                field_rows.append(
+                    [
+                        f"Резьба · {index}",
+                        field.get("raw_value") or "—",
+                        group["raw_text"] + " " + links([group["evidence_id"]]),
+                        group["value"] if group["confirmed"] else "Сверить по чертежу",
+                    ]
+                )
+            continue
         proposed = field.get("proposed") or {}
         accepted = field.get("accepted") if field["confirmed"] else {}
         raw = _measure(field["raw_value"], field.get("unit"))
@@ -317,7 +328,7 @@ def render_draft(card: dict, source: dict, evidence: dict[str, dict], events: li
 
     if source.get("rules") and source.get("ruleset"):
         profile = source["ruleset"]
-        section("Учебные проверки ЕСКД")
+        section("Проверки по ЕСКД")
         story.append(
             _p(
                 f"{profile['name']} · {profile['edition']} · {profile['id']}. "

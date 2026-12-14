@@ -42,7 +42,8 @@
 .run-rules { padding-top: 18px; gap: 14px; border-top: 1px solid var(--line); }
 .run-rules label { gap: 6px; font-size: 13px; font-weight: 500; }
 .run-rules input { font-size: 14px; font-weight: 400; }
-.report-warning .link { margin-top: 10px; font-size: 13px; }
+.rule-result .link { min-height: 32px; text-align: left; }
+.standard-link { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 680px) {
   .rule-aside, .rule-catalogue { padding: 16px; }
   .rule-row summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
@@ -50,4 +51,11 @@
   .rule-row summary > .badge { grid-row: 2; }
   .rule-details { margin-left: 0; padding: 14px; grid-template-columns: 1fr; gap: 4px; }
   .rule-details dd + dt { margin-top: 8px; }
+}
+@media print {
+  body:has(.review-workspace .rules-grid) .topbar, .review-workspace:has(.rules-grid) > :not(.rules-grid),
+  .rules-grid button, .rules-grid select, .rules-grid .run-rules, .rules-grid .history-links { display: none; }
+  .rules-grid { display: block; }
+  .rules-grid .rule-result { break-inside: avoid; }
+  .rules-grid .standard-link { color: inherit; text-decoration: none; }
 }

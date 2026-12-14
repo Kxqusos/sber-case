@@ -24,8 +24,7 @@ from app import (
     search,
     time_standards,
 )
-from app.db import DB, demo_seed, engine, origins, storage
-from app.demo import seed
+from app.db import DB, engine, origins, storage
 from app.http import (
     PROJECT,
     Access,
@@ -43,8 +42,6 @@ from app.pdf import MAX_BYTES
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     storage.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if demo_seed:
-        seed()
     yield
     engine.dispose()
 

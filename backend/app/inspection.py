@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from app import evidence, rules, vision
+from app import evidence, rules, thread_groups, vision
 from app.decisions import FIELDS, UNITS, ensure_fields, same, validate_value
 from app.http import utc
 
@@ -55,6 +55,15 @@ def link_surfaces(db, row, regions, surfaces):
 def discrepancy(field, reading):
     value = reading["value"]
     raw = field["raw_value"]
+    if groups := field.get("thread_groups"):
+        from app import stock
+
+        if not raw or any(stock.marking(raw) == stock.marking(g["value"]) for g in groups):
+            return None
+        return (
+            "value_mismatch",
+            "Сверьте обозначение из исходных данных с каждой группой отверстий.",
+        )
     if value is None:
         if reading.get("issue") == "partial_view":
             return (
@@ -64,7 +73,7 @@ def discrepancy(field, reading):
         if reading.get("issue") == "choose_callout":
             return (
                 "choose_callout",
-                "На чертеже несколько разных выносок. Выберите нужную и сверьте маркировку резьбы по оригиналу.",
+                "Не удалось разделить обозначения резьбы. В разделе «Сверка» откройте «Резьбовые отверстия» и проверьте размер, шаг и поле допуска у каждой стрелки.",
             )
         return (
             "insufficient_evidence",
@@ -125,7 +134,11 @@ def merge(db, row, regions, readings):
             raise ValueError
         seen.add(key)
         field = matches[0]
-        if field["confirmed"]:
+        if field["confirmed"] or (
+            key == "thread"
+            and field.get("thread_groups")
+            and (thread_groups.accepted_groups(field) or any(r.get("id") for r in regions))
+        ):
             continue
         value = reading["value"]
         if value is not None:
@@ -163,6 +176,7 @@ def merge(db, row, regions, readings):
         )
         if proposed["source"] == "model":
             proposed["model_version"] = reading["model_version"]
+        field.pop("thread_groups", None)
         field.update(proposed=proposed, reading_status=status)
         findings = [f for f in findings if f["field"] != key]
         issue = compare(field, reading, proposed_ids + alternate, row["version"] + 1)

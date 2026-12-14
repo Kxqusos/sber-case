@@ -18,7 +18,7 @@ def publish(data, filename, *, kind, suffix, prepare):
     from app.http import PROJECT, USER
 
     if not demo_mode:
-        raise InvalidDocument("Команда доступна только на учебном стенде.")
+        raise InvalidDocument("Команда доступна только в контуре импорта.")
     if not (
         0 < len(filename) <= 300
         and filename.isprintable()
@@ -87,9 +87,7 @@ def publish(data, filename, *, kind, suffix, prepare):
 
 
 def run_cli(importer, default_name):
-    parser = argparse.ArgumentParser(
-        description="Импортировать справочный документ учебного проекта."
-    )
+    parser = argparse.ArgumentParser(description="Импортировать справочный документ проекта.")
     parser.add_argument("file", help="Путь к документу или - для чтения из stdin")
     parser.add_argument("--filename", help="Отображаемое имя документа")
     args = parser.parse_args()

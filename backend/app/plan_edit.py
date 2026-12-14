@@ -4,7 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app import machining
 from app.http import Problem
@@ -18,6 +18,19 @@ NonEmpty = Annotated[
 ]
 
 
+def _trim_resolution(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Укажите основание выбора станка.")
+    return value.strip()
+
+
+MachineResolution = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f\x7f\x85\u2028\u2029]+$"),
+    AfterValidator(_trim_resolution),
+]
+
+
 class OperationEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: OperationId
@@ -26,6 +39,7 @@ class OperationEdit(BaseModel):
     surface: NonEmpty = Field(max_length=240)
     description: NonEmpty = Field(max_length=2000)
     machine_evidence_id: Identifier | None
+    machine_resolution: MachineResolution | None = None
     tools: list[Pick] = Field(default_factory=list, max_length=20)
     calculation: machining.MachiningInput | None = None
 
@@ -66,11 +80,38 @@ class Options:
         return base["machines"] if base else []
 
 
-def candidate(items, evidence_id):
-    return next(
-        (m for m in items if m["evidence_id"] == evidence_id and m["status"] == "candidate"),
-        None,
-    )
+def candidate(items, evidence_id, resolution=None):
+    """Rebuild the assignment from this register. A resolution cannot override a limit."""
+    item = next((m for m in items if m["evidence_id"] == evidence_id), None)
+    if not item:
+        return None
+    if item["status"] == "candidate" and resolution is None:
+        return item
+    if (
+        item["status"] == "conflict"
+        and item.get("model")
+        and item.get("eligibility") in {"candidate", "unknown"}
+        and isinstance(resolution, str)
+        and resolution.strip()
+    ):
+        return {**item, "resolution": resolution.strip()}
+    return None
+
+
+def _resolution(op, options, equipment_version_id):
+    """An old client may omit a saved justification only for the exact same selection."""
+    if "machine_resolution" in op.model_fields_set:
+        return op.machine_resolution
+    previous = options.previous.get(op.id)
+    if (
+        previous
+        and previous["kind"] == op.kind
+        and options.equipment_version_id == equipment_version_id
+        and (machine := previous.get("machine"))
+        and machine["evidence_id"] == op.machine_evidence_id
+    ):
+        return machine.get("resolution")
+    return None
 
 
 def snapshot(data: ProcessPlanEdit, options: Options):
@@ -83,17 +124,23 @@ def snapshot(data: ProcessPlanEdit, options: Options):
         seen.add(op.id)
         choices = options.choices(op.id, op.kind)
         selected = None
+        resolution = _resolution(op, options, data.equipment_version_id)
         if op.machine_evidence_id:
-            selected = candidate(choices, op.machine_evidence_id)
+            selected = candidate(choices, op.machine_evidence_id, resolution)
             if not selected or not data.equipment_version_id:
                 raise Problem(
                     422,
                     "invalid_selection",
-                    f"Операция {i * 5:03d}. Выберите станок из списка кандидатов текущей ведомости.",
+                    f"Операция {i * 5:03d}. Выберите подходящую строку текущей ведомости. "
+                    "Для спорной строки укажите основание по паспорту станка.",
                 )
+        elif resolution is not None:
+            raise Problem(422, "invalid_selection", "Укажите строку станка для обоснования выбора.")
         steps.append(
             {
-                **op.model_dump(exclude={"machine_evidence_id", "tools", "calculation"}),
+                **op.model_dump(
+                    exclude={"machine_evidence_id", "machine_resolution", "tools", "calculation"}
+                ),
                 "tools": [],
                 "number": f"{i * 5:03d}",
                 "machine": selected,
@@ -109,10 +156,23 @@ def calculate(kind: str, data: machining.MachiningInput) -> dict:
         raise Problem(422, "invalid_field", str(exc)) from exc
 
 
+def _machine_setup(machine):
+    if not machine:
+        return None
+    # Presentation and ranking can change without altering a physical setup.
+    return {
+        key: value
+        for key, value in machine.items()
+        if key not in {"reason", "recommended", "eligibility", "resolution"}
+    }
+
+
 def _same_setup(previous, step):
     # Older saved operations predate the optional list of cutting tools.
-    return previous.get("tools", []) == step["tools"] and all(
-        previous[k] == step[k] for k in ("kind", "surface", "title", "description", "machine")
+    return (
+        previous.get("tools", []) == step["tools"]
+        and _machine_setup(previous["machine"]) == _machine_setup(step["machine"])
+        and all(previous[k] == step[k] for k in ("kind", "surface", "title", "description"))
     )
 
 
@@ -292,7 +352,7 @@ def apply_saved(plan, saved, options: Options):
         assigned = None
         if machine := entry["machine"]:
             if same_source:
-                assigned = candidate(choices, machine["evidence_id"])
+                assigned = candidate(choices, machine["evidence_id"], machine.get("resolution"))
             if not assigned:
                 stale = True
         result.append(

@@ -4,8 +4,10 @@ import { createEvidence, fieldName, formatValue, type PdfAddress } from "@/lib/r
 import { DrawingViewer } from "./drawing-viewer";
 import { DrawingSuggestions, useDrawingSuggestions } from "./engineering-suggestions";
 import { message, useCommandKey } from "./requests";
+import { groupLabel } from "./thread-groups";
 import { Icon } from "./ui";
 import "@/styles/engineering.css";
+import "@/styles/group-check.css";
 
 type Plan = Schema["ProcessPlan"];
 type Step = Schema["ProcessOperation"];
@@ -24,8 +26,11 @@ type Result = Study["operations"][number]["transitions"][number];
 type Issue = Study["issues"][number];
 type Lines = Schema["MachiningLine"][];
 type Change<T> = (patch: Partial<T>) => void;
-type Props = { plan: Plan; card: Card; start?: string; save: (body: Request) => Promise<void>; cancel: () => void };
-type Location = { tab: string; row?: string };
+type Props = {
+  plan: Plan; card: Card; start?: string; row?: string; issue?: string;
+  save: (body: Request) => Promise<void>; cancel: () => void;
+};
+type Location = { tab: string; row?: string; issue?: string };
 
 const shapes: Record<Stock["shape"], string> = {
   round: "Круг", tube: "Труба", block: "Брусок", casting: "Отливка", forging: "Поковка",
@@ -73,7 +78,7 @@ const pages = (method: Method) => {
   return [];
 };
 const allowancePages = [59, 60, 61, 62, 84, 86, 87, 89, 90];
-const demoSource = "Учебный пример · условные данные";
+
 
 function Book({ id, numbers }: { id?: string | null; numbers: number[] }) {
   if (!id || !numbers.length) return null;
@@ -92,8 +97,8 @@ function Protocol({ lines, compact, children }: { lines: Lines; compact?: boolea
   return compact ? trace : <details><summary>Формулы и источники</summary>{trace}</details>;
 }
 
-function needsReview(inputs: Inputs) {
-  const example = (value?: string | null) => value?.trim().toLowerCase().startsWith("учебный пример");
+export function needsReview(inputs: Inputs) {
+  const example = (value?: string | null) => /^(?:условный )?учебный пример/i.test(value?.trim() ?? "");
   return example(inputs.blank?.source) || inputs.surfaces.some((s) => example(s.source)) ||
     inputs.operations.some((op) => op.transitions.some((t) =>
       example(t.manual_source) || example(t.allowance?.source) || example(t.mode?.source) || example(t.estimate?.source)));
@@ -110,8 +115,10 @@ function Issues({ study, jump }: { study: Study; jump?: (location: Location) => 
   return <ul className="eng-issues">{study.issues.map((item, index) => {
     const where = caption(item);
     const text = where ? where + " · " + item.message : item.message;
-    return <li key={index}>{jump ? <button type="button" onClick={() => jump(item.operation_id ?
-      { tab: item.operation_id, row: item.transition_id ?? undefined } : { tab: "geometry", row: item.surface_id ?? undefined })}>
+    return <li key={index}>{jump ? <button type="button" onClick={() => jump({
+      tab: item.operation_id ?? "geometry", issue: item.message,
+      row: (item.operation_id ? item.transition_id : item.surface_id) ?? undefined,
+    })}>
       {text}
     </button> : text}</li>;
   })}</ul>;
@@ -121,6 +128,9 @@ export function EngineeringSummary({ study, handbookId, compact, inEditor }: {
   study: Study; handbookId?: string | null; compact?: boolean; inEditor?: boolean;
 }) {
   const { blank, inputs, issues } = study;
+  if (needsReview(inputs)) return <p className="eng-warn">
+    В сохранённой версии есть условные значения. Замените их данными предприятия и укажите источники.
+  </p>;
   const stock = inputs.blank;
   const totals = inputs.operations.reduce((total, op) => total + op.transitions.length, 0);
   const trace = <>
@@ -143,14 +153,13 @@ export function EngineeringSummary({ study, handbookId, compact, inEditor }: {
     <div className={"eng-summary" + (compact ? " compact" : "")}>
       <div className="review-between">
         <strong>{stock ? shapes[stock.shape] : "Заготовка не задана"}{blank?.mass_kg && " · " + formatValue(blank.mass_kg) + " кг"}</strong>
-        {needsReview(inputs) && <span className="eng-warn">Учебный пример</span>}
       </div>
       {blank && stock && <div className="eng-facts">
         {dimensions[stock.shape].map((key) => <span key={key}>{axisName(key)} · {blank.dimensions[key] ? mm(blank.dimensions[key]) : "—"}</span>)}
         <span>Объём · {blank.volume_cm3 ? formatValue(blank.volume_cm3) + " см³" : "нет данных"}</span>
         {!blank.mass_kg && <span>Масса не рассчитана</span>}
       </div>}
-      <small>Поверхностей {inputs.surfaces.length} · Переходов {totals}{!!issues.length && " · Уточнить " + issues.length}</small>
+      <small>Поверхностей {inputs.surfaces.length} · Переходов {totals}{!!issues.length && " · Замечания перед фиксацией — " + issues.length}</small>
       {compact ? trace : <details><summary>Размеры, расчёты и проверка</summary>{trace}</details>}
     </div>
   );
@@ -192,6 +201,7 @@ function TransitionResult({ row, result, surface, compact, handbookId }: {
 export function TransitionList({ study, operationId, compact, handbookId }: {
   study: Study; operationId: string; compact?: boolean; handbookId?: string | null;
 }) {
+  if (needsReview(study.inputs)) return null;
   const op = study.inputs.operations.find((s) => s.id === operationId);
   const result = study.operations.find((s) => s.id === operationId);
   if (!op || !result) return null;
@@ -225,50 +235,8 @@ function surfaceFor(kind: Surface["kind"]): Surface {
     source: "", evidence_id: null };
 }
 
-function defaultMode(method: Method): Mode {
-  return {
-    diameter_mm: "", length_mm: "", approach_mm: "", overrun_mm: "", count: 1, speed_m_min: "", source: "",
-    ...(isThread(method) ? { starts: 1 } : {}),
-  };
-}
-
-// Separate study surfaces ensure that no synthetic size is attributed to the drawing.
-function sample(plan: Plan): Inputs {
-  const surfaces: Surface[] = [];
-  const operations = plan.operations.map((step, index): Operation => {
-    const op = { id: step.id, shop: "01", station: "02", code: String(index + 1).padStart(3, "0") };
-    const heatTreatment = step.kind === "finishing" && /азотир|покрыти|термообработ/i.test(step.title);
-    const method = heatTreatment ? "manual" : choices[step.kind]?.[0] ?? "manual";
-    if (method === "manual") return { ...op, transitions: [{
-      ...rowFor("manual"), setup: "А", title: step.title, manual_min: "1", manual_source: demoSource,
-    }] };
-    const turning = method === "turning";
-    const milling = method === "milling";
-    const grinding = method === "grinding";
-    const threaded = isThread(method);
-    const surface = surfaceFor(milling ? "plane" : turning || grinding ? "outer" : "inner");
-    const nominal = milling ? "100" : turning ? "46" : grinding ? "49.8" : threaded ? "12" : "10";
-    surfaces.push({ ...surface, name: methods[method] + " · " + step.number, nominal_mm: nominal,
-      axis: turning || milling ? surface.axis : "local", lower_mm: "-0.02", upper_mm: "0.02", source: demoSource });
-    const mode: Mode = {
-      ...defaultMode(method), diameter_mm: turning ? "50" : milling ? "20" : grinding ? "250" : nominal,
-      length_mm: method === "drilling" || threaded ? "18" : "96", approach_mm: "2", overrun_mm: "0",
-      speed_m_min: grinding ? "1800" : threaded ? "10" : "25", source: demoSource,
-      ...(milling ? { feed_mm_tooth: "0.08", teeth: 4 } : grinding ? { table_feed_mm_min: "500" } :
-        threaded ? { pitch_mm: "1.75", return_rpm: "200" } : { feed_mm_rev: "0.2" }),
-    };
-    const add = (title: string, z: string, limit: string, cut: Mode): Transition => ({
-      ...rowFor(method), setup: "А", title, surface_id: surface.id, mode: cut,
-      allowance: threaded ? null : { per_side_mm: z, lower_mm: limit === "0" ? "0" : "-" + limit,
-        upper_mm: limit, source: demoSource },
-    });
-    const transitions = turning ? [add("Черновое точение", "1.5", "0.2", mode),
-      add("Чистовое точение", "0.5", "0.1", { ...mode, diameter_mm: "47", feed_mm_rev: "0.1" })] :
-      [add(methods[method], milling ? "2" : grinding ? "0.1" : "5", method === "drilling" ? "0" : "0.1", mode)];
-    return { ...op, transitions };
-  });
-  return { blank: { shape: "round", material: "Сталь · условно", density_kg_m3: "7850",
-    diameter_mm: "50", length_mm: "102", source: demoSource }, surfaces, operations };
+function defaultMode(): Mode {
+  return { diameter_mm: "", length_mm: "", approach_mm: "", overrun_mm: "", count: 0, speed_m_min: "", source: "" };
 }
 
 function Field({ label, value, set, max, placeholder, type = "decimal" }: {
@@ -339,6 +307,11 @@ function DrawingField({ card, value, set }: { card: Card; value?: string | null;
   for (const field of card.fields) {
     const ids = new Set([...(field.accepted?.evidence_ids ?? []), ...(field.proposed?.evidence_ids ?? []), ...(field.evidence_ids ?? [])]);
     Array.from(ids).forEach((id, i) => options.set(id, fieldName(field.field) + (ids.size > 1 ? " · " + (i + 1) : "")));
+    field.thread_groups?.forEach((g, index) => {
+      const label = "Группа " + groupLabel(g, index);
+      options.set(g.evidence_id, label);
+      if (value && value === g.surface_evidence_id) options.set(value, label + " · поверхность");
+    });
   }
   if (value && !options.has(value)) options.set(value, "Выделенная область");
   return <div className="eng-source">
@@ -363,7 +336,7 @@ function StockFields({ value, set }: { value: Stock | null; set: (blank: Stock |
   return <div className="eng-fields">
     <div className="eng-grid">
       <label>Вид заготовки
-        <select value={value?.shape ?? ""} onChange={(e) => shape(e.target.value as Stock["shape"] | "")}>
+        <select data-eng="blank" value={value?.shape ?? ""} onChange={(e) => shape(e.target.value as Stock["shape"] | "")}>
           <option value="">Не задана</option>
           {Object.entries(shapes).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
         </select>
@@ -497,6 +470,25 @@ const toolKinds: Partial<Record<Method, Schema["CuttingToolKind"]>> = {
   tapping: "tap", reaming: "reamer", countersinking: "countersink", grinding: "wheel",
 };
 
+export function transitionTools(step: Step, row: Transition) {
+  return step.tools.filter((t) => row.method === "manual" || t.kind === toolKinds[row.method]);
+}
+
+export function transitionMachines(step: Step) {
+  const assigned = step.machine;
+  const ordinary = (row: Schema["MachineMatch"]) =>
+    row.status === "candidate" && (!row.eligibility || row.eligibility === "candidate");
+  if (!assigned) return step.machines.filter(ordinary);
+  const row = step.machines.find((m) => m.evidence_id === assigned.evidence_id);
+  if (!row) return [];
+  if (ordinary(assigned) && ordinary(row)) return [row];
+  // Only the operation's saved assignment carries the decision for a disputed row.
+  if (assigned.status === "conflict" && assigned.resolution?.trim() && assigned.model?.trim() &&
+      row.status === "conflict" && row.eligibility === assigned.eligibility &&
+      (row.eligibility === "candidate" || row.eligibility === "unknown")) return [assigned];
+  return [];
+}
+
 function acceptsSurface(method: Method, surface: Surface) {
   if (method === "turning") return surface.kind === "outer";
   if (["drilling", "boring", "reaming", "countersinking", "tapping"].includes(method)) return surface.kind === "inner";
@@ -533,9 +525,8 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
 }) {
   const surface = surfaces.find((s) => s.id === row.surface_id);
   const manual = row.method === "manual";
-  const tools = step.tools.filter((t) => manual || t.kind === toolKinds[row.method]);
-  const machines = step.machines.filter((m) => m.status === "candidate" &&
-    (!step.machine || m.evidence_id === step.machine.evidence_id));
+  const tools = transitionTools(step, row);
+  const machines = transitionMachines(step);
   const allowedSurfaces = surfaces.filter((s) => acceptsSurface(row.method, s));
   const options = [...(choices[step.kind] ?? []), "manual" as const];
   const allowance = row.allowance;
@@ -554,7 +545,7 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
           surface_id: surface && acceptsSurface(method, surface) ? surface.id : null,
           manual_min: null, manual_source: null });
       }}>{options.map((m) => <option key={m} value={m}>{methods[m]}</option>)}</select></label>
-      <label>Поверхность<select value={row.surface_id ?? ""} onChange={(e) => {
+      <label>Поверхность<select data-eng="surface" value={row.surface_id ?? ""} onChange={(e) => {
         if ((allowance || estimate) && !window.confirm("Сменить поверхность и очистить припуск и оценку?")) return;
         change({ surface_id: e.target.value || null, allowance: null, estimate: null });
       }}>
@@ -567,17 +558,20 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
     </button>}
     <Field label="Содержание перехода" type="text" value={row.title} set={(title) => change({ title })} />
     <div className="eng-grid">
-      <label>Оборудование<select value={row.machine_evidence_id ?? ""} onChange={(e) => change({ machine_evidence_id: e.target.value || null })}>
+      <label>Оборудование<select data-eng="machine" value={row.machine_evidence_id ?? ""} onChange={(e) => change({ machine_evidence_id: e.target.value || null })}>
         <option value="">Не выбрано</option>
         {machines.map((m) => <option key={m.evidence_id} value={m.evidence_id}>
-          {step.machine?.evidence_id === m.evidence_id ? "Назначено · " : ""}{m.model || m.machine} · л. {m.page}{m.row_number && ", стр. " + m.row_number}
+          {m.resolution ? "Сверено по паспорту · " : step.machine?.evidence_id === m.evidence_id ? "Назначено · " : ""}
+          {m.model || m.machine} · л. {m.page}{m.row_number && ", стр. " + m.row_number}
         </option>)}
       </select></label>
-      <label>Инструмент операции<select value={row.tool_row_id ?? ""} onChange={(e) => change({ tool_row_id: e.target.value || null })}>
+      <label>Инструмент операции<select data-eng="tool" value={row.tool_row_id ?? ""} onChange={(e) => change({ tool_row_id: e.target.value || null })}>
         <option value="">Не выбран</option>
         {tools.map((t) => <option key={t.row_id} value={t.row_id}>{t.raw_name} · стр. {t.row_number}</option>)}
       </select></label>
     </div>
+    {machines[0]?.resolution && <small>Основание выбора станка · {machines[0].resolution}</small>}
+    {!manual && !machines.length && <small>Проверьте ведомость и выберите станок в редакторе маршрута.</small>}
     {!manual && !tools.length && <small>Назначьте подходящий инструмент в редакторе маршрута у этой операции.</small>}
     {row.tool_row_id && <small>Повторный выбор той же позиции не увеличивает расход. Количество задаётся на операцию.</small>}
     {manual ? <div className="eng-grid">
@@ -585,22 +579,22 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
       <Source label="Источник времени" value={row.manual_source} set={(v) => change({ manual_source: v || null })} />
     </div> : <>
       {surface && <>
-        <label className="eng-toggle"><input type="checkbox" checked={!!allowance} disabled={!allowance && !limits(surface)} onChange={(e) =>
+        <label className="eng-toggle"><input data-eng="allowance" type="checkbox" checked={!!allowance} disabled={!allowance && !limits(surface)} onChange={(e) =>
           change({ allowance: e.target.checked ? { per_side_mm: "", lower_mm: "", upper_mm: "", source: "" } : null })} />Припуск до перехода</label>
         {!limits(surface) && <small className="eng-warn">Допуск не задан. Уточните отклонения у поверхности{allowance ? " или снимите припуск" : ""}.</small>}
         {allowance && limits(surface) && <AllowanceFields row={allowance} surface={surface} book={book}
           change={(patch) => change({ allowance: { ...allowance, ...patch } })} />}
         {allowance && isThread(row.method) && <small>Проверьте размер поверхности. Диаметр резьбы и отверстия под резьбу различаются.</small>}
       </>}
-      <label className="eng-toggle"><input type="checkbox" checked={!!mode} onChange={(e) => {
+      <label className="eng-toggle"><input data-eng="mode" type="checkbox" checked={!!mode} onChange={(e) => {
         if (estimate && !window.confirm("Перейти к расчёту по режимам и очистить укрупнённую оценку?")) return;
-        change({ mode: e.target.checked ? defaultMode(row.method) : null, estimate: null });
+        change({ mode: e.target.checked ? defaultMode() : null, estimate: null });
       }} />Режимы и основное время</label>
       {mode && <ModeFields row={mode} method={row.method} book={book}
         change={(patch) => change({ mode: { ...mode, ...patch } })} />}
       {!mode && estimates[row.method] && <>
         <label className="eng-toggle"><input type="checkbox" checked={!!estimate} disabled={!estimate && !!estimateError}
-          onChange={(e) => change({ estimate: e.target.checked ? { length_mm: "", count: 1, source: "" } : null })} />
+          onChange={(e) => change({ estimate: e.target.checked ? { length_mm: "", count: 0, source: "" } : null })} />
           Укрупнённая оценка
         </label>
         {estimateError && <small>{estimateError}</small>}
@@ -708,7 +702,7 @@ function Geometry({ card, inputs, update, active, jump, result, book }: {
     </div>}
     <div className="review-between eng-section">
       <h3>Поверхности · {surfaces.length}</h3>
-      <button className="link" type="button" disabled={surfaces.length >= 100} onClick={add}>
+      <button data-eng="add-surface" className="link" type="button" disabled={surfaces.length >= 100} onClick={add}>
         <Icon name="review-plus" />Добавить поверхность
       </button>
     </div>
@@ -774,7 +768,7 @@ function OperationFields({ step, op, inputs, set, jump, active, computed, book }
     </div>
     <div className="review-between eng-section">
       <h3>Переходы · {rows.length}</h3>
-      <button type="button" className="link" onClick={add} disabled={full}><Icon name="review-plus" />Добавить переход</button>
+      <button data-eng="add-transition" type="button" className="link" onClick={add} disabled={full}><Icon name="review-plus" />Добавить переход</button>
     </div>
     {step.calculation && <p className="eng-warn">После сохранения переходов их суммарное время заменит прежний расчёт операции.</p>}
     {full && <small>Предел — 40 переходов в операции и 240 во всём маршруте.</small>}
@@ -843,7 +837,36 @@ function EstimateReview({ result, plan, jump }: {
   </details>;
 }
 
-export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
+// A route issue identifies a row but has no control ID. Unknown messages still
+// open that exact row. Never insert document text or row IDs in CSS selectors.
+const issueControls: [RegExp, string][] = [
+  [/фрагмент чертежа/i, ".eng-source select"],
+  [/отклонени/i, 'input[aria-label^="Нижнее отклонение"]'],
+  [/время ручного/i, 'input[aria-label^="Время на деталь"]'],
+  [/фактический установ/i, 'input[aria-label="Установ"]'],
+  [/добавьте переходы|нужен переход/i, '[data-eng="add-transition"]'],
+  [/добавьте поверхность/i, '[data-eng="add-surface"]'],
+  [/выберите обрабатываемую поверхность/i, '[data-eng="surface"]'],
+  [/станок перехода/i, '[data-eng="machine"]'],
+  [/назначенного инструмента/i, '[data-eng="tool"]'],
+  [/припуск/i, '[data-eng="allowance"]'],
+  [/режим обработки/i, '[data-eng="mode"]'],
+  [/подачу/i, 'input[aria-label^="Подача"]'],
+  [/шаг резьбы/i, 'input[aria-label^="Шаг резьбы"]'],
+  [/диаметр режима/i, 'input[aria-label^="Диаметр"]'],
+  [/цех, участок/i, 'input[aria-label="Цех"]'],
+  [/плотность материала/i, 'input[aria-label^="Плотность"]'],
+  [/объём отливки/i, 'input[aria-label^="Объём"]'],
+  [/материал заготовки/i, 'input[aria-label="Материал"]'],
+  [/длин[ау] заготовки/i, 'input[aria-label^="Длина"]'],
+  [/диаметр отверстия заготовки/i, 'input[aria-label^="Отверстие"]'],
+  [/наружный диаметр заготовки/i, 'input[aria-label^="Диаметр"]'],
+  [/ширину заготовки/i, 'input[aria-label^="Ширина"]'],
+  [/высоту заготовки/i, 'input[aria-label^="Высота"]'],
+  [/форму заготовки|опишите заготовку/i, '[data-eng="blank"]'],
+];
+
+export function EngineeringEditor({ plan, card, start, row, issue, save, cancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pending = useRef<AbortController | null>(null);
@@ -851,6 +874,7 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
   const [inputs, setInputs] = useState(original);
   const [location, go] = useState<Location>(() => ({
     tab: start === "drawing" ? start : plan.operations.find((s) => s.id === start)?.id ?? "geometry",
+    row, issue,
   }));
   const [preview, setPreview] = useState<{ body: Request; result: Study }>();
   const [busy, setBusy] = useState<"calculating" | "saving">();
@@ -878,9 +902,25 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
-    node?.querySelector(".eng-menu [aria-current]")?.scrollIntoView({ block: "nearest" });
     return () => { pending.current?.abort(); node?.close(); };
   }, []);
+
+  useEffect(() => {
+    dialog.current?.querySelector(".eng-menu [aria-current]")?.scrollIntoView({ block: "nearest" });
+    const pane = content.current;
+    if (!pane) return;
+    const current = location.row
+      ? Array.from(pane.querySelectorAll<HTMLElement>("[data-row]")).find((el) => el.dataset.row === location.row)
+      : pane;
+    if (!current) return;
+    const hint = location.issue;
+    const selector = hint && issueControls.find(([pattern]) => pattern.test(hint))?.[1];
+    const target = selector ? current.querySelector<HTMLElement>(selector) : null;
+    if (target) {
+      target.focus({ preventScroll: true });
+      (target.closest("label") ?? target).scrollIntoView({ block: "center" });
+    } else if (current !== pane) current.scrollIntoView({ block: "start" });
+  }, [location]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -897,10 +937,6 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
   function jump(next: Location) {
     go(next);
     if (next.tab !== location.tab) content.current?.scrollTo(0, 0);
-    requestAnimationFrame(() => {
-      if (next.row) content.current?.querySelector('[data-row="' + next.row + '"]')?.scrollIntoView({ block: "start" });
-      dialog.current?.querySelector(".eng-menu [aria-current]")?.scrollIntoView({ block: "nearest" });
-    });
   }
 
   function update(patch: Partial<Inputs>) {
@@ -909,13 +945,6 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
     setPreview(undefined);
     setError("");
     setInputs({ ...inputs, ...patch });
-  }
-
-  function fill() {
-    if ((dirty || inputs.blank || inputs.surfaces.length || count) &&
-      !window.confirm("Заменить заготовку, поверхности и переходы всего маршрута учебными данными?")) return;
-    update(sample(plan));
-    jump({ tab: "geometry" });
   }
 
   function applySuggestions() {
@@ -975,8 +1004,10 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
     <dialog className="eng-editor panel" ref={dialog} aria-label="Заготовка и переходы"
       onCancel={(event) => { event.preventDefault(); discard(); }}>
       <header className="review-between">
-        <h2>Заготовка и переходы</h2>
-        {!fromDrawing && <button type="button" className="link" disabled={!!busy} onClick={fill}>Учебный пример</button>}
+        <div className="eng-task">
+          <h2>Заготовка и переходы</h2>
+          {location.issue && <p role="status">{location.issue}</p>}
+        </div>
         <button type="button" className="eng-icon" aria-label="Закрыть редактор переходов" disabled={busy === "saving"}
           onClick={discard}><Icon name="x" /></button>
       </header>
@@ -990,7 +1021,7 @@ export function EngineeringEditor({ plan, card, start, save, cancel }: Props) {
             {menu.map((item) => <option value={item.id} key={item.id}>{item.title} · {item.info}</option>)}
           </select>
           <fieldset disabled={busy === "saving"}>
-            {example && location.tab !== "check" && <p className="eng-warn">Учебные значения. Сверьте размеры, режимы и источники.</p>}
+            {example && location.tab !== "check" && <p className="eng-warn">В прежнем расчёте есть условные значения. Замените их данными предприятия.</p>}
             {fromDrawing && <DrawingSuggestions plan={plan} data={suggestions} methods={methods}
               manual={() => jump({ tab: "geometry" })} />}
             {location.tab === "geometry" && <Geometry card={card} inputs={inputs} update={update} jump={jump}

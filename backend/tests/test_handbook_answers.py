@@ -64,7 +64,7 @@ def test_method_answer_uses_the_cited_text_and_real_physical_page(monkeypatch, q
     assert reply["status"] == "grounded"
     assert reply["evidence_ids"] == ["right"]
     assert f"Страница DjVu 256 · «{sentence}»" in reply["text"]
-    assert "учебного пособия" in reply["text"]
+    assert "из пособия" in reply["text"]
 
 
 def test_separate_proofs_survive_ranking_and_duplicate_snippets(monkeypatch):

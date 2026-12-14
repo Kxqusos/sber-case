@@ -65,7 +65,7 @@ def sample(count=1):
             "basic_min": "1.45",
             "piece_min": "2.16",
             "setup_min": "10",
-            "example": True,
+            "example": False,
             "components": [
                 {
                     "rule": {
@@ -143,7 +143,7 @@ def sample(count=1):
         "operations": [],
         "time_summary": {
             "complete": True,
-            "example": True,
+            "example": False,
             "timed_count": count,
             "operation_count": count,
             "batch_size": 25,
@@ -205,7 +205,8 @@ def read(data):
             layer = page.get_textpage()
             content = " ".join(layer.get_text_bounded().split())
             assert f"Лист {i} из {len(document)}" in content
-            assert "Учебный проект" in content and "допуск" in content
+            assert "ТехКонтроль" in content and "допуск" in content
+            assert "Учебный проект" not in content
             pages.append(content)
             layer.close()
             page.close()
@@ -320,6 +321,15 @@ def test_one_long_operation_keeps_transition_order_and_ignores_legacy_operating_
     assert "Лишний режим" not in text
     assert "40. Установ Б" in text and "Учебный замер 39" in text
     assert text.index("Действие №19") < text.index("Действие №39")
+
+
+def test_archived_norm_is_not_published_as_a_working_time():
+    card, plan = sample()
+    plan["operations"][0]["timing"]["example"] = True
+    plan.pop("time_summary")
+    text = " ".join(read(render_route(card, plan)))
+    assert "Учебная таблица, с. 15" not in text
+    assert "2,16" not in text
 
 
 def test_partial_times_and_percentage_basis_are_explicit_in_draft():

@@ -55,3 +55,8 @@
   .inventory :is(td, th) { padding: 9px 8px; font-size: 12px; }
   .inventory td:first-child, .inventory td:last-child { width: 24%; font-size: 12px; }
 }
+.source-library { margin-top: 12px; padding: 14px 20px; }
+.source-library summary { color: var(--ink); font-weight: 600; }
+.source-library a, .source-library p { display: block; margin-top: 10px; }
+.source-library a { color: var(--primary); }
+.source-library a:hover { text-decoration: underline; }

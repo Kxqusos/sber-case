@@ -19,7 +19,7 @@ const tabs = [
   ["documents", "Документы"],
   ["stock", "Склад"],
   ["timing", "Нормативы времени"],
-  ["rules", "Правила"],
+  ["rules", "ГОСТ и правила"],
   ["search", "Поиск"],
 ] as const;
 type SourceTab = typeof tabs[number][0];
@@ -36,7 +36,7 @@ export default function Sources() {
   if (tab === "rules") return (
     <>
       <button className="back" onClick={back}><Icon name="sources-back" />Все источники</button>
-      <h1 className="rules-title">Правила проверки</h1>
+      <h1 className="rules-title">ГОСТ и правила проверки</h1>
       <RuleCatalogue back={back} />
     </>
   );
@@ -57,6 +57,20 @@ export default function Sources() {
         setHandbook(!file || file.kind === "handbook");
         setTab("search");
       }} />}
+      {tab === "documents" && <details className="panel source-library">
+        <summary>Открытые чертежи и стандарты</summary>
+        <p>Ссылки открываются отдельно. Эти документы служат для сверки и не участвуют в расчёте вашей детали.</p>
+        <a href="https://ela.kpi.ua/server/api/core/bitstreams/cdedcf78-0b21-4b87-a285-dd9aef27ab1d/content#page=83"
+          target="_blank" rel="noopener noreferrer">Корпус · резьбовые отверстия на разных разрезах, с. 83</a>
+        <a href="https://rirorzn.ru/upload/iblock/565/565dba9c5c28c1b70e5c4972e89e4593.pdf#page=29"
+          target="_blank" rel="noopener noreferrer">Корпуса и кронштейн · группы отверстий на фланцах, с. 29</a>
+        <a href="https://protect.gost.ru/gost/details/62de9da6-e1a7-4023-955e-7dd9777eaab6"
+          target="_blank" rel="noopener noreferrer">ГОСТ 2.307-2011 · размеры и предельные отклонения, пп. 5.54–5.55</a>
+        <a href="https://protect.gost.ru/gost/details/11e71aab-c940-4221-97e1-498eb2563f31"
+          target="_blank" rel="noopener noreferrer">ГОСТ 3.1118-82 · маршрутные карты</a>
+        <a href="https://protect.gost.ru/gost/details/c143b806-c7bf-4234-9f35-466cfb73594e"
+          target="_blank" rel="noopener noreferrer">ГОСТ 3.1103-2011 · основные надписи</a>
+      </details>}
       {tab === "stock" && <Inventory />}
       {tab === "timing" && <TimeStandards />}
       {tab === "search" && <DocumentSearch key={document?.id ?? String(handbook)} document={document}

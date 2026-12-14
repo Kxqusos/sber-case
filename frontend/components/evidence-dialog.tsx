@@ -52,7 +52,7 @@ function HandbookScan({ id, page, version, text }: {
           <p>{text}</p>
         </details>}
         <div className="review-between">
-          <small>Сверьте числа и формулы со сканом. Учебные примеры не заменяют нормы предприятия.</small>
+          <small>Сверьте числа и формулы со сканом. Для нормирования используйте утверждённые источники.</small>
           <a className="link" href={contentUrl(version)}>Скачать DjVu</a>
         </div>
       </div>

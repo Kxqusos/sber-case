@@ -68,6 +68,8 @@ def _generic_feature(key, reading):
 
 
 def _display(key, reading):
+    if groups := reading.get("thread_groups"):
+        return ", ".join(g["value"] or "без маркировки" for g in groups)
     raw = reading.get("value")
     if not raw:
         return "нужна сверка"
@@ -95,10 +97,10 @@ def machine_options(operation, fields, rows):
         and length.get("value")
     ):
         size = Decimal(length["value"])
-    machines = match_machines(rows, operation, size)
+    machines = match_machines(rows, operation, size, for_plan=True)
     if size is not None and not length["confirmed"]:
         for item in machines:
-            if item["status"] in {"candidate", "exceeds"}:
+            if item.get("eligibility", item["status"]) in {"candidate", "exceeds"}:
                 item["reason"] = "По распознанному размеру. " + item["reason"]
     return machines
 
@@ -108,7 +110,7 @@ def thread_text(ambiguous):
         return {
             "title": "Проверка резьбовых отверстий",
             "surface": "Выноски резьбы",
-            "description": "Выбрать одну выноску и уточнить обозначение.",
+            "description": "В «Сверке» проверьте размер, шаг и поле допуска у каждой выноски.",
         }
     return {
         "title": "Обработка резьбы",
@@ -237,10 +239,19 @@ def build_operations(kind, fields, rows):
             ("Уточнить наличие плоских участков, базы, габариты и доступ инструмента.",),
         )
     if thread := fields.get("thread"):
-        ambiguous = not thread.get("value") or len(thread["evidence_ids"]) != 1
+        groups = thread.get("thread_groups")
+        ambiguous = not groups and (not thread.get("value") or len(thread["evidence_ids"]) != 1)
         add(
             "threading",
-            **thread_text(ambiguous),
+            **(
+                thread_text(ambiguous)
+                if not groups
+                else {
+                    "title": "Обработка резьбы",
+                    "surface": f"Группы отверстий · {len(groups)}",
+                    "description": "Сверьте каждую выноску. В разделе «Переходы из чертежа» добавьте нужные группы и подберите инструмент по переходам.",
+                }
+            ),
             keys=("thread",),
             needs=("Проверить шаг, тип отверстия и применимость инструмента к материалу.",),
             screen=not ambiguous,

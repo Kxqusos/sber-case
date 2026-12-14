@@ -65,13 +65,14 @@ def _prepare(db, card, data):
     if (card["plan_edit"] or {}).get("finalization"):
         raise Problem(409, "invalid_stage", "Верните маршрут в работу перед изменением переходов.")
     get_source(db, card["project_id"], card["drawing_version_id"])
-    plan = process_plan._current_plan(db, card, data.equipment_version_id)
-    if plan["equipment_version_id"] != data.equipment_version_id:
+    plan, options = process_plan._assemble(db, card, data.equipment_version_id)
+    if options is None or plan["equipment_version_id"] != data.equipment_version_id:
         raise Problem(409, "version_conflict", "Выбранная ведомость изменилась.")
+    process_plan._hydrate(db, card, plan, options)
     # Reuse the validated, ordered operation snapshot. A transition cannot change
     # stock allocation or silently remove an existing machine or time study.
     snapshot = plan_edit.timing_snapshot(plan, card["plan_edit"])
-    result = engineering.study(db, card, plan, data.inputs)
+    result = engineering.study(db, card, plan, data.inputs, options)
     return snapshot, result
 
 
@@ -166,7 +167,7 @@ def finalize_route(project_id: str, card_id: str, db: Access, request: Request, 
             card,
             {"plan_edit": snapshot},
             "route_finalized",
-            event={"reason": f"Зафиксирована учебная карта {data.designation}."},
+            event={"reason": f"Зафиксирована маршрутная карта {data.designation}."},
         )
         return 200, detail(row), {"ETag": etag(row)}
 

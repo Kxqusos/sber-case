@@ -40,12 +40,37 @@ _show = machining._show
 _line = machining._line
 
 
+def _archived_inputs(step):
+    calc = step.get("calculation")
+    if calc:
+        inputs = calc["inputs"]
+        if any(
+            time_standards.archived_source(source)
+            for source in (
+                inputs["geometry_source"],
+                inputs["regime_source"],
+                inputs.get("machine_source"),
+                *(f["source"] for f in inputs["factors"]),
+            )
+        ):
+            return True
+    for move in (step.get("transition_basis") or {}).get("transitions", []):
+        if time_standards.archived_source(move.get("manual_source")) or any(
+            time_standards.archived_source((move.get(key) or {}).get("source"))
+            for key in ("allowance", "mode", "estimate")
+        ):
+            return True
+    return False
+
+
 def _resolve(step, items, records):
     """Bind each submitted ID to a traceable copy of a project-scoped record."""
 
     def reject(message):
         raise Problem(422, "invalid_field", f"Операция {step['number']}. {message}")
 
+    if _archived_inputs(step):
+        reject("Замените условные параметры расчёта данными предприятия и укажите источники.")
     seen = set()
     components = []
     kinds = set()
@@ -53,8 +78,12 @@ def _resolve(step, items, records):
     for item in items:
         row = None
         if item.standard_id:
+            if item.standard_id.startswith("demo-"):
+                reject(
+                    "Замените архивную запись нормативом из справочника или введите свои данные."
+                )
             row = records.get(item.standard_id)
-            if not row or row["kind"] not in (None, step["kind"]):
+            if not row or row["example"] or row["kind"] not in (None, step["kind"]):
                 reject("Выберите норматив для этого вида работ.")
             rule = row["rule"]
             key = row["series_id"]
@@ -217,20 +246,10 @@ def _evaluate(step, data, size):
                 "мин",
             ),
         ]
-    example = any(c["example"] for c in components)
-    if calc:
-        inputs = calc["inputs"]
-        sources = [
-            inputs["geometry_source"],
-            inputs["regime_source"],
-            inputs.get("machine_source"),
-            *(f["source"] for f in inputs["factors"]),
-        ]
-        example |= any((s or "").startswith("Учебный пример") for s in sources)
     data.update(
         profile="timing-1",
         from_calculation=bool(calc or transitions),
-        example=example,
+        example=False,
         lines=lines,
         basic_min=_show(basic),
         auxiliary_min=_show(auxiliary),
@@ -250,10 +269,23 @@ def _total(operations, size):
         for step in operations:
             if not (data := step.get("timing")):
                 continue
+            # Leave archived inputs and results intact but never count them as real work.
+            if (
+                data.get("example")
+                or _archived_inputs(step)
+                or any(
+                    c["example"]
+                    or (c.get("standard_id") or "").startswith("demo-")
+                    or time_standards.archived_source(c["rule"].get("source"))
+                    for c in data["components"]
+                )
+            ):
+                data["example"] = True
+                example = True
+                continue
             item_piece, item_setup = _evaluate(step, data, size)
             piece += item_piece
             setup += item_setup
-            example |= data["example"]
             count += 1
         totals = _values(piece, setup, size)
         if not count:

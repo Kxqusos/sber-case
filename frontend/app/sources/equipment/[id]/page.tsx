@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { EvidenceDialog } from "@/components/evidence-dialog";
+import { MachineChoice } from "@/components/machine-choice";
 import { useRequest } from "@/components/requests";
 import { Failure, Icon } from "@/components/ui";
 import { contentUrl, json, projectPath, type Schema } from "@/lib/api";
@@ -88,14 +89,15 @@ function Comparison({ rows, source }: { rows: Machine[]; source: Review["source"
           {rows.length === 2 ? "Обе исходные записи сохранены." : "Все исходные записи сохранены."}</p>
       </section>
       <aside className="panel equipment-action">
-        <h2>Нужно уточнение</h2>
+        <h2>Выбор для операции</h2>
         <div>
           <Icon name="triangle-alert" />
           <div><strong>{title}</strong>
-            <p>Запросите паспорта конкретных станков у участка. Не выбирайте значение автоматически.</p>
+            <p>Сравните ограничения с размерами детали. Подтвердите выбранную строку по паспорту станка и укажите основание в редакторе.</p>
           </div>
         </div>
-        <p>Статус останется открытым до подтверждения специалистом.</p>
+        <MachineChoice rows={rows} register={source.id} />
+        <small>Выбор действует в одной операции. Оригинал ведомости не изменится.</small>
         <Link href="/sources" className="equipment-back"><Icon name="arrow-left1" />К источникам</Link>
       </aside>
       {visible && <EvidenceDialog id={visible} close={() => show(undefined)} />}

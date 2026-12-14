@@ -18,10 +18,29 @@ editable = test_plan_edit.editable
 def request_for(plan):
     rows = []
     for step in plan["operations"]:
-        codes = ["auxiliary", "service", "rest", "setup", "finish"]
-        if not step.get("calculation"):
-            codes.insert(0, "basic-" + step["kind"])
-        items = [{"standard_id": "demo-" + code, "quantity": 1} for code in codes]
+        values = [
+            ("auxiliary", "0.5", "min"),
+            ("service", "5", "percent"),
+            ("rest", "3", "percent"),
+            ("setup", "8", "min"),
+            ("finish", "2", "min"),
+        ]
+        if not step.get("calculation") and not step.get("transition_basis"):
+            basic = {"turning": "1.5", "drilling": "1.2"}.get(step["kind"], "1")
+            values.insert(0, ("basic", basic, "min"))
+        items = [
+            {
+                "manual": {
+                    "category": category,
+                    "value": value,
+                    "unit": unit,
+                    "label": "Норма " + category,
+                    "source": "Протокол измерений № 1",
+                },
+                "quantity": 1,
+            }
+            for category, value, unit in values
+        ]
         rows.append({"id": step["id"], "items": items})
     return {
         "version": plan["version"],
@@ -53,7 +72,7 @@ def test_preview_then_materialize_automatic_plan_once(client, ready, monkeypatch
     assert preview.status_code == 200, preview.text
     assert "no-store" in preview.headers["cache-control"]
     result = preview.json()
-    assert result["time_summary"]["complete"] and result["time_summary"]["example"]
+    assert result["time_summary"]["complete"] and not result["time_summary"]["example"]
     assert client.get(ready).json() == before.json()
     assert len(client.get(ready + "/history").json()["items"]) == 1
     headers = key(before.headers["etag"])
@@ -232,7 +251,7 @@ def test_changed_register_or_lost_assignment_cannot_replace_a_saved_route(
     assert "time_summary" not in client.get(url, params=params).json()
     headers = key(saved.headers["etag"])
     assert client.put(url + "/timing", headers=headers, json=data | params).status_code == 409
-    monkeypatch.setattr(plan_edit, "candidate", lambda *args: None)
+    monkeypatch.setattr(plan_edit, "candidate", lambda *args, **kwargs: None)
     stale = client.get(url).json()
     assert "timing" not in stale["operations"][1] and stale["time_summary"]["timed_count"] == 2
     assert (

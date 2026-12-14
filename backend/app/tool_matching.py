@@ -27,7 +27,7 @@ _TERMS = (
 )
 
 
-def compatible(need, tool, move):
+def compatible(need, tool, move, fields):
     """Also check the target diameter when reusing an existing operation assignment."""
     if need.kind != tool["kind"]:
         return False
@@ -38,6 +38,10 @@ def compatible(need, tool, move):
             need.diameter_mm
         )
     if need.kind == "tap":
+        if not need.searchable or not operation_tools.same_thread(
+            fields, tool.get("drawing_evidence_id"), need.drawing_evidence_id
+        ):
+            return False
         pitch = (move or {}).get("mode") or {}
         step = stock.attributes(tool["raw_name"]).get("pitch")
         if step and pitch.get("pitch_mm") and Decimal(pitch["pitch_mm"]) != Decimal(step):
@@ -45,12 +49,18 @@ def compatible(need, tool, move):
     return True
 
 
-def _index(db, card, plan, fields, kinds, quantity, unit):
+def _index(db, card, plan, fields, requirements, quantity, unit):
     """Parse each relevant row once, even when the route has hundreds of transitions."""
     grouped = defaultdict(list)
+    kinds = {need.kind for need in requirements if need.searchable}
     if not kinds:
         return grouped
-    thread = operation_tools.confirmed_thread(fields)
+    taps = defaultdict(list)
+    for anchor in dict.fromkeys(
+        n.drawing_evidence_id for n in requirements if n.searchable and n.kind == "tap"
+    ):
+        if thread := operation_tools.confirmed_thread(fields, anchor):
+            taps[stock.marking(thread["value"])["diameter"]].append(thread)
     snapshot = {"id": plan["catalog_snapshot_id"], "as_of": plan["as_of"]}
     requests = {k: operation_tools.ToolInput(kind=k, unit=unit, quantity=quantity) for k in kinds}
     prefixes = {stock.normalize(prefix): kind for kind in kinds for prefix in cutting.NAMES[kind]}
@@ -70,9 +80,11 @@ def _index(db, card, plan, fields, kinds, quantity, unit):
     for row in rows:
         label = row["normalized"].replace("Ё", "Е")
         kind = next(k for prefix, k in prefixes.items() if label.startswith(prefix))
-        tool = operation_tools.match_row(row, requests[kind], snapshot, thread)
-        if tool:
-            grouped[kind].append(tool)
+        targets = taps.get(row["attributes"].get("diameter"), ()) if kind == "tap" else (None,)
+        for thread in targets:
+            tool = operation_tools.match_row(row, requests[kind], snapshot, thread)
+            if tool:
+                grouped[kind, tool["drawing_evidence_id"]].append(tool)
     return grouped
 
 
@@ -85,7 +97,7 @@ def _caution(need, tool):
     )
 
 
-def _rank(need, rows, used, assigned, move):
+def _rank(need, rows, used, assigned, move, fields):
     # The same row can be used in several transitions of one operation. Demand on
     # every other operation is still counted against the very same warehouse row.
     terms = {term for key, term in _TERMS if key in need.query.casefold()}
@@ -97,11 +109,14 @@ def _rank(need, rows, used, assigned, move):
             and Decimal(need.diameter_mm) != Decimal(row["diameter_mm"])
         ):
             continue
-        if need.kind == "tap" and not compatible(need, row, move):
+        if need.kind == "tap" and not compatible(need, old or row, move, fields):
             continue
         if not old and len(assigned) >= 20:
             continue
         tool = old or row
+        if old and need.kind == "tap":
+            # The stock allocation is shared, but this candidate refers to its own callout.
+            tool = {**old, "drawing_evidence_id": need.drawing_evidence_id}
         if need.fit and tool_needs.reamer_fits(tool["raw_name"]) != {need.fit}:
             tool = {
                 **tool,
@@ -144,10 +159,12 @@ def _rank(need, rows, used, assigned, move):
         yield rank, tool
 
 
-def _suggest(need, rows, used, assigned, move):
+def _suggest(need, rows, used, assigned, move, fields):
     if not need.searchable:
         return need.status or "clarify", need.reason, [], None
-    best = nsmallest(LIMIT, _rank(need, rows, used, assigned, move), key=lambda entry: entry[0])
+    best = nsmallest(
+        LIMIT, _rank(need, rows, used, assigned, move, fields), key=lambda entry: entry[0]
+    )
     options = [r for _, r in best]
     good = [r for r in options if r["status"] == "candidate"]
     if not good:
@@ -200,15 +217,7 @@ def preview(db, card, plan, fields, requirements, quantity, unit):
     for tools in assigned.values():
         for key, row in tools.items():
             used[key] += int(row["quantity"])
-    index = _index(
-        db,
-        card,
-        plan,
-        fields,
-        {n.kind for n in requirements if n.searchable},
-        quantity,
-        unit,
-    )
+    index = _index(db, card, plan, fields, requirements, quantity, unit)
     running = used.copy()
     selected = {op: set(rows) for op, rows in assigned.items()}
     items = []
@@ -217,7 +226,7 @@ def preview(db, card, plan, fields, requirements, quantity, unit):
         step = operations[op]
         move = moves.get(need.transition_id)
         status, reason, candidates, row_id = _suggest(
-            need, index[need.kind], used, assigned[op], move
+            need, index[need.kind, need.drawing_evidence_id], used, assigned[op], move, fields
         )
         if row_id and row_id not in selected[op]:
             total = running[row_id] + int(quantity)

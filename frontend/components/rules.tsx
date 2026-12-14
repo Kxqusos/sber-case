@@ -13,12 +13,13 @@ type CardProps = {
   card: Card;
   busy: boolean;
   run: (body: Schema["CheckRequest"]) => Promise<boolean>;
+  review?: (field?: string) => void;
 };
 
 const statusLabels = {
-  approved: ["Утверждено", "succeeded"], training: ["Учебное", "review"],
+  approved: ["Утверждено", "succeeded"], training: ["Не утверждено", "review"],
   unavailable: ["Недоступно", ""], passed: ["Проверено", "succeeded"],
-  failed: ["Расхождение", "failed"], needs_review: ["Уточнить", "review"],
+  failed: ["Расхождение", "failed"], needs_review: ["Нужна сверка", "review"],
 };
 
 function RuleBadge({ status }: { status: Rule["status"] | Schema["CheckState"] }) {
@@ -26,13 +27,29 @@ function RuleBadge({ status }: { status: Rule["status"] | Schema["CheckState"] }
   return <span className={`badge ${tone}`}>{label}</span>;
 }
 
-function Reference({ rule }: { rule: Rule }) {
-  return <strong>{rule.edition}　·　{rule.clause}</strong>;
+function officialSource(rule: Rule) {
+  const url = rule.source_url;
+  return url && /^https:\/\/protect\.gost\.ru\/gost\/details\/[0-9a-f-]+$/i.test(url) ? url : null;
 }
 
-function RuleDetails({ rule }: { rule: Rule }) {
+function Reference({ rule, link }: { rule: Rule; link?: boolean }) {
+  const url = link && officialSource(rule);
+  return <strong>{url ? (
+    <a className="standard-link" href={url} target="_blank" rel="noopener noreferrer"
+      aria-label={`Открыть ${rule.edition} в каталоге Росстандарта в новой вкладке`}>{rule.edition}</a>
+  ) : rule.edition}　·　{rule.clause}</strong>;
+}
+
+function RuleDetails({ rule, link }: { rule: Rule; link?: boolean }) {
+  const url = link && officialSource(rule);
   return (
     <dl className="rule-details">
+      {url && <>
+        <dt>Источник</dt>
+        <dd><a className="standard-link" href={url} target="_blank" rel="noopener noreferrer">
+          {rule.edition} в каталоге Росстандарта
+        </a></dd>
+      </>}
       <dt>Когда применяется</dt><dd>{rule.applies_to}</dd>
       <dt>Исключения</dt><dd>{rule.exceptions.join(" · ") || "Не указаны"}</dd>
       <dt>Статус</dt><dd><RuleBadge status={rule.status} />{rule.required ? "Обязательное правило" : "Справочное правило"}</dd>
@@ -46,8 +63,9 @@ function Scope({ profile }: { profile: Ruleset }) {
       {profile.rules.some((rule) => rule.status !== "approved") && (
         <div className="rule-note">
           <Icon name="info" />
-          <div><strong>Только для учебного примера</strong>
-            <p>Применимость редакций и исключений должна подтвердить служба стандартизации предприятия.</p>
+          <div><strong>Профиль не утверждён для выпуска</strong>
+            <p>Службе стандартизации предприятия нужно подтвердить редакции правил и исключения.
+              Повторная сверка полей это ограничение не снимет.</p>
           </div>
         </div>
       )}
@@ -83,7 +101,7 @@ export function RuleCatalogue({ back }: { back: () => void }) {
         </select>}
         <div className="review-between">
           <h2>{profile.name}　/　{profile.edition}</h2>
-          {profile.rules.some((item) => item.status === "training") && <span className="badge review">Учебный профиль</span>}
+          {profile.rules.some((item) => item.status === "training") && <span className="badge review">Предварительная проверка</span>}
         </div>
         {!profile.rules.length && <p className="notice">Правила ещё не опубликованы.</p>}
         {profile.rules.map((rule) => (
@@ -94,7 +112,7 @@ export function RuleCatalogue({ back }: { back: () => void }) {
               {rule.status !== "training" && <RuleBadge status={rule.status} />}
               <Icon name="chevron-down1" />
             </summary>
-            <RuleDetails rule={rule} />
+            <RuleDetails rule={rule} link />
           </details>
         ))}
         {(value.next_cursor || cursors.length > 0) && (
@@ -135,19 +153,30 @@ function RunAction({ card, busy, run }: CardProps) {
   );
 }
 
-function RuleResult({ result, rule, show }: {
+function RuleResult({ result, rule, show, card, review }: Pick<CardProps, "card" | "review"> & {
   result: Schema["RuleResult"]; rule?: Rule; show: (id: string) => void;
 }) {
+  const field = card.fields.find((item) => item.field === result.field);
+  const group = field?.thread_groups?.find((item) => result.evidence_ids.includes(item.evidence_id));
+  const target = group ? "thread:" + group.evidence_id : result.field;
+  const execution = result.field === "execution";
+  const actionable = result.status !== "passed" && (field || execution);
   return (
     <article className="rule-result">
       <div className="review-between">
         <h3>{fieldName(result.field)}</h3>
         <RuleBadge status={result.status} />
       </div>
-      {rule && <Reference rule={rule} />}
+      {rule && <Reference rule={rule} link />}
       <p>{result.message}</p>
-      {!!result.evidence_ids.length && (
+      {!actionable && result.status !== "passed" && !field && review &&
+        <button type="button" className="link" onClick={() => review()}>Открыть чертёж для сверки</button>}
+      {(result.evidence_ids.length > 0 || (actionable && review)) && (
         <div className="history-links">
+          {actionable && review && <button type="button" className="link" onClick={() => review(target)}>
+            <Icon name="review-scan-search" />
+            {execution ? "Сверить исполнение и рисунок" : `Сверить «${fieldName(result.field)}»`}
+          </button>}
           {result.evidence_ids.map((id, i) => <button className="link" key={id} onClick={() => show(id)}>
             <Icon name="crosshair1" />Источник {i + 1}
           </button>)}
@@ -162,9 +191,12 @@ function RuleResult({ result, rule, show }: {
   );
 }
 
-function Results({ check, profile, show }: { check: CheckRun; profile: Ruleset; show: (id: string) => void }) {
+function Results({ check, profile, show, card, review }: Pick<CardProps, "card" | "review"> & {
+  check: CheckRun; profile: Ruleset; show: (id: string) => void;
+}) {
   const [filter, setFilter] = useState("");
-  const results = check.results.filter((item) => item.rule_code);
+  // Release authority is a property of the profile, not a missing value in the drawing.
+  const results = check.results.filter((item) => item.rule_code && item.rule_code !== "release_authorization");
   const states: Schema["CheckState"][] = ["failed", "needs_review", "unavailable", "passed"];
   const ordered = states.flatMap((status) => results.filter((item) => item.status === status));
   return (
@@ -181,7 +213,7 @@ function Results({ check, profile, show }: { check: CheckRun; profile: Ruleset; 
       </div>
       {ordered.filter((item) => !filter || item.status === filter).map((result) =>
         <RuleResult key={JSON.stringify([result.rule_code, result.field, result.evidence_ids])} result={result}
-          show={show} rule={profile.rules.find((rule) => rule.code === result.rule_code)} />)}
+          card={card} review={review} show={show} rule={profile.rules.find((rule) => rule.code === result.rule_code)} />)}
     </>
   );
 }
@@ -208,20 +240,23 @@ export function CardRules(props: CardProps) {
       <section className="panel rule-catalogue">
         <div className="review-between">
           <h2>Результаты сверки</h2>
-          {value?.current && profile && <span className="badge review">Учебная проверка</span>}
+          {value?.current && profile?.rules.some((item) => item.status !== "approved") &&
+            <span className="badge review">Предварительная проверка</span>}
         </div>
         {error ? <Failure error={error} retry={retry} /> :
           !value || pending ? <p className="notice" role="status">{pending ? "Дождитесь завершения задания…" : "Загружаем сверку…"}</p> :
           !check ? <p className="notice">{card.stage === "draft" ?
             "Откройте ручной режим или начните распознавание на вкладке «Сверка»." : "Для этого паспорта пока нет результатов сверки."}</p> :
           !value.current ? <p className="notice">Данные изменились. Выполните новую сверку.</p> :
-          !profile || !check.results.some((item) => item.rule_code) ?
+          !profile || !check.results.some((item) => item.rule_code && item.rule_code !== "release_authorization") ?
             <p className="notice">В предыдущей сверке профиль правил не применялся. Повторите сверку.</p> :
-            <Results key={check.id} check={check} profile={profile} show={setEvidence} />}
+            <Results key={check.id} check={check} profile={profile} show={setEvidence} card={card} review={props.review} />}
+        {!error && value && !pending && !check && props.review &&
+          <button type="button" className="link" onClick={() => props.review?.()}>Открыть чертёж для сверки</button>}
       </section>
       <aside className="panel rule-aside">
         <h2>{profile?.name ?? "Профиль проверки"}</h2>
-        {profile ? <Scope profile={profile} /> : <p>Учебная сверка по отдельным пунктам не подтверждает соответствие изделия ГОСТ.</p>}
+        {profile ? <Scope profile={profile} /> : <p>Проверка по отдельным пунктам не подтверждает соответствие изделия ГОСТ.</p>}
         <RunAction {...props} />
       </aside>
       {evidence && <EvidenceDialog id={evidence} close={() => setEvidence(undefined)} />}

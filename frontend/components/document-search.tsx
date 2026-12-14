@@ -47,7 +47,7 @@ function IndexStatus() {
               <dt>Фрагменты</dt><dd>{value.chunks}</dd>
               <dt>Векторы WeMM</dt><dd>{value.vectors}</dd>
             </dl>
-            {!value.documents ? <p>В проекте пока нет документов для поиска. Учебные образцы из начального реестра в индекс не входят.</p> :
+            {!value.documents ? <p>В проекте пока нет документов для поиска.</p> :
               value.failed > 0 ? <p className="index-warning">Не удалось проиндексировать документы · {value.failed}</p> :
               value.indexed < value.documents && <p>Индексация продолжается. Часть источников пока недоступна.</p>}
             {!!value.documents && (!vectors ? <p>Семантический поиск пока недоступен. Используйте поиск по тексту.</p> :
@@ -302,14 +302,14 @@ export function DocumentSearch({ card, document, initialScope = "project", initi
       <aside className="query-side">
         {handbook ? <section className="panel query-guide">
           <h2>Вопросы по методике</h2>
-          <p>Поиск только по учебному пособию. Размеры детали и остатки на складе проверяйте в документах проекта.</p>
+          <p>Поиск только по пособию. Размеры детали и остатки на складе проверяйте в документах проекта.</p>
           <div className="query-examples">
             {examples.map((question) => <button key={question} type="button"
               onClick={() => { clear(); setSection(undefined); setQuery(question); input.current?.focus(); }}>{question}</button>)}
           </div>
           <div className="rule-note"><Icon name="info" />
             <div><strong>Сверяйте формулы со сканом</strong>
-              <p>В распознанном тексте возможны ошибки. Учебные примеры не заменяют утверждённые нормы предприятия.</p>
+              <p>В распознанном тексте возможны ошибки. Сверяйте значения с нормативами предприятия.</p>
             </div>
           </div>
         </section> : <section className="panel query-guide">

@@ -141,7 +141,46 @@ def equipment_conflicts(rows) -> list[dict]:
     return [item for group in sorted(groups, key=lambda group: _order(group[0])) for item in group]
 
 
-def match_machines(rows, operation, length_mm: Decimal | None = None) -> list[dict]:
+def _review_conflict(group, operation, length_mm):
+    """Keep the original disagreement and independently assess each physical record."""
+    for item in group:
+        if not _matches(item, operation):
+            status, reason = "incompatible", "Назначение станка не соответствует операции."
+        else:
+            status, reason = _screen(item, operation, length_mm)
+        item["eligibility"] = status
+        if status in {"candidate", "unknown"} and item["model"]:
+            reason += " Пределы для этой модели различаются. Для выбора укажите основание по паспорту станка."
+        item["reason"] = reason
+    eligible = [r for r in group if r["eligibility"] == "candidate"]
+    if len(group) > 1 and len(eligible) == 1 and all(r["eligibility"] != "unknown" for r in group):
+        (only,) = eligible
+        only["recommended"] = True
+        only["reason"] = "Из спорных строк модели только эта проходит отбор. " + only["reason"]
+
+
+def _recommend(matches, operation):
+    """Do not resolve equal fits by table order, document ID or stock quantity."""
+    candidates = [m for m in matches if m["status"] == "candidate"]
+    if not candidates:
+        return
+    reason = "Единственная подходящая строка без расхождений."
+    if len(candidates) > 1 and operation == "turning":
+        limit = min(Decimal(m["max_length_mm"]) for m in candidates)
+        candidates = [m for m in candidates if Decimal(m["max_length_mm"]) == limit]
+        reason = "Наименьший достаточный предел длины среди строк без расхождений."
+    elif len(candidates) > 1 and operation == "milling":
+        candidates = [m for m in candidates if not _matches(m, "turning")]
+        reason = "Единственная профильная фрезерная строка без расхождений."
+    if len(candidates) == 1:
+        (best,) = candidates
+        best["recommended"] = True
+        best["reason"] = f"{reason} {best['reason']}"
+
+
+def match_machines(
+    rows, operation, length_mm: Decimal | None = None, *, for_plan=False
+) -> list[dict]:
     """A candidate is a document match only. The engineer still has to verify the setup."""
     if operation == "casting":
         matches = []
@@ -164,7 +203,10 @@ def match_machines(rows, operation, length_mm: Decimal | None = None) -> list[di
         relevant = [item for item in items if _matches(item, operation)]
         if conflict:
             if relevant:
-                conflicts.append(_conflicts(items))
+                group = _conflicts(items)
+                if for_plan:
+                    _review_conflict(group, operation, length_mm)
+                conflicts.append(group)
             continue
         for item in relevant:
             status, reason = _screen(item, operation, length_mm)
@@ -180,6 +222,8 @@ def match_machines(rows, operation, length_mm: Decimal | None = None) -> list[di
             secondary = _matches(item, "turning")
         return priority[item["status"]], secondary, _order(item)
 
+    if for_plan:
+        _recommend(matches, operation)
     matches.sort(key=rank)
     conflicts.sort(key=lambda group: _order(group[0]))
     return [item for group in conflicts for item in group] + matches

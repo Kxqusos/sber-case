@@ -28,6 +28,8 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   const [tab, setTab] = useState<Tab>(initial.card.stage === "draft" ? "review" : "plan");
   const sections = useRef<HTMLElement>(null);
   const [focus, setFocus] = useState<string>();
+  const [more, setMore] = useState(false);
+  const [tapRequest, setTapRequest] = useState(false);
   const [bookQuery, setBookQuery] = useState<{ query: string; ref?: Schema["MethodReference"] }>();
   const [edit, setEdit] = useState(false);
   const [sending, setSending] = useState(false);
@@ -104,12 +106,27 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
   }, [job, pending, refresh, retry]);
 
   function open(next: Tab, editing = false) {
+    setMore(false);
+    setTapRequest(false);
     setTab(next);
     setBookQuery(undefined);
     setFocus(undefined);
     setEdit(editing);
     setSelection(undefined);
     setManual(false);
+  }
+
+  function review(field?: string) {
+    if (field === "execution") return open("details", allow("edit"));
+    if (field === "tap" || field?.startsWith("tap:")) {
+      open("tools");
+      setTapRequest(true);
+      setFocus(field.slice(4) || undefined);
+      return;
+    }
+    open("review");
+    setFocus(field);
+    sections.current?.scrollIntoView({ block: "nearest" });
   }
 
   async function submit(command: ReviewCommand, area?: PdfAddress, version = current): Promise<boolean> {
@@ -187,8 +204,8 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
     { id: "review", text: "Сверка", icon: "review-scan-search" },
     { id: "tools", text: "Инструмент", icon: "review-wrench" },
     { id: "report", text: "Лист сверки", icon: "review-file-text" },
-    { id: "rules", text: "Правила", icon: "clipboard-check1" },
     { id: "search", text: "Поиск", icon: "search" },
+    { id: "rules", text: "Правила", icon: "clipboard-check1" },
     { id: "history", text: "История", icon: "history" },
     { id: "details", text: "Параметры", icon: "pencil" },
   ] as const;
@@ -222,7 +239,7 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         </div>
         <div className="review-subheader">
           <nav ref={sections} aria-label="Разделы проверки">
-            {tabs.map(({ id, text, icon }) => (
+            {tabs.filter(({ id }, index) => index < 5 || more || tab === id).map(({ id, text, icon }) => (
               <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => open(id)}
                 disabled={sending || (id === "tools" && (card.stage === "draft" || card.stage === "processing"))}>
                 <Icon name={id === "tools" && tab === "tools" ? "active-review-wrench" :
@@ -231,6 +248,10 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
               </button>
             ))}
           </nav>
+          <button type="button" className="more-sections" aria-expanded={more}
+            onClick={() => setMore(!more)} title="Правила, история и параметры детали">
+            {more ? "Свернуть" : "Ещё"}<Icon name="chevron-down1" />
+          </button>
         </div>
       </header>
       {error && <div className="review-error" role="alert">
@@ -238,12 +259,15 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         <button className="link" onClick={reload}>{stale ? "Загрузить актуальную версию" : "Обновить статус"}</button>
       </div>}
       {tab === "review" && card.plan_edit?.operations.some((op) => op.machine || op.tools?.length || op.calculation || op.timing) &&
-        <p className="plan-change-note">При смене выноски резьбы назначения снимаются с резьбовых операций.
-          При других изменениях данных чертежа или повторном распознавании снимаются назначения, расчёты и нормы времени всего маршрута.
-          Порядок операций сохранится, прежняя версия останется в истории.</p>}
-      {tab === "review" && <ReviewSheet card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
+        <details className="plan-change-note"><summary>Что изменится в маршруте при исправлении данных?</summary>
+          Подтверждение распознанной группы сохраняет другие выноски. Исправление исходных размеров или повторный
+          анализ может снять назначения и расчёты. Предыдущая версия останется в истории.</details>}
+      {tab === "review" && <ReviewSheet key={focus ?? "auto"} card={card} initialField={focus} busy={busy} manual={manual} setManual={setManual}
         page={page} setPage={setPage} selection={selection} setSelection={setSelection}
-        extract={extract} editCard={() => open("details", true)} tools={() => open("tools")}
+        extract={extract} editCard={() => open("details", true)} tools={(id) => {
+          open("tools"); setTapRequest(true); setFocus(id);
+        }}
+        decideMany={(items) => submit({ path: "decisions", body: { items } })}
         decide={(item, region) => submit({ path: "decisions", body: { items: [item] } }, region)} />}
       {(tab === "plan" || tab === "tools") && (pending ? <section className="panel notice" role="status">
         <Tile icon="scan-search" />
@@ -252,18 +276,18 @@ export function ReviewWorkspace({ initial, renderDetails }: Props) {
         <button className="link" onClick={() => open("review")}>Открыть чертёж</button>
       </section> :
         <ProcessPlan key={tab + ":" + card.id + ":" + card.version} card={card} reload={reload} save={savePlan} saveTimes={saveTimes}
-          commitRoute={commitRoute}
+          commitRoute={commitRoute} initialTapRequest={tapRequest} onParameters={() => open("details", true)}
           handbook={(query, ref) => {
             open("search");
             setBookQuery({ query, ref });
             sections.current?.scrollIntoView({ block: "start" });
           }}
-          tapPanel={tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload}
-            onBack={() => { open("review"); setFocus("thread"); }} onReport={() => open("report")} />}
-          review={(field) => { open("review"); setFocus(field); }} tools={() => open("tools")} />)}
+          tapPanel={tab === "tools" && <ToolPanel card={card} etag={etag} reload={reload} initialEvidenceId={focus}
+            onBack={(id) => review(id ? "thread:" + id : "thread")} onReport={() => open("report")} />}
+          review={review} tools={() => open("tools")} />)}
       {tab === "report" && <ReportPanel card={card} etag={etag} reload={reload}
-        onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}
-      {tab === "rules" && <CardRules card={card} busy={busy}
+        review={review} onBack={() => open("review")} onHistory={() => open("history")} onChecks={() => open("rules")} />}
+      {tab === "rules" && <CardRules card={card} busy={busy} review={review}
         run={(body) => submit({ path: "checks", body })} />}
       {tab === "search" && <DocumentSearch key={card.input_version + "/" + (bookQuery?.query ?? "")} card={card}
         initialScope={bookQuery ? "handbook" : "project"} initialQuery={bookQuery?.query} reference={bookQuery?.ref} />}

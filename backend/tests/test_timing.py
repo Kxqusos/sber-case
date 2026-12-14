@@ -45,7 +45,7 @@ def preview(client, card, data):
     return res.json()
 
 
-def test_study_bundle_and_partial_totals(client, ready):
+def test_entered_values_and_partial_totals(client, ready):
     data = prepare(client, ready, manual("turning"), manual("drilling"))
     result = preview(client, ready, data)
     first, second = [op["timing"] for op in result["operations"]]
@@ -55,7 +55,7 @@ def test_study_bundle_and_partial_totals(client, ready):
     assert first["batch_min"] == "64" and first["unit_min"] == "2.56"
     assert second["piece_min"] == "1.836" and second["batch_min"] == "55.9"
     summary = result["time_summary"]
-    assert summary["example"] and summary["complete"] and summary["batch_min"] == "119.9"
+    assert not summary["example"] and summary["complete"] and summary["batch_min"] == "119.9"
     assert summary["batch_hours"] == "1.998333"
     data["operations"][1]["items"] = []
     summary = preview(client, ready, data)["time_summary"]
@@ -156,6 +156,8 @@ def test_descriptive_copy_does_not_change_operation_time(api):
         custom("service_rest", "1"),
         custom("setup_total", "9"),
         custom("rest", "101", "percent"),
+        custom("auxiliary", "0.5")
+        | {"manual": custom("auxiliary", "0.5")["manual"] | {"source": "Протокол измерений № 1"}},
         ref("demo-auxiliary"),
         ref("missing"),
         ref("book-drilling-setup-table-50"),
@@ -180,4 +182,45 @@ def test_incomplete_or_forged_input_never_written(client, ready):
             ready + "/process-plan/timing", headers=key(before.headers["etag"]), json=body
         )
         assert r.status_code == 422
+    assert client.get(ready).json() == before.json()
+
+
+@pytest.mark.parametrize("old_input", ["demo-id", "manual-marker", "stored-flag"])
+def test_removed_standards_do_not_enter_new_totals_or_rewrite_history(client, ready, old_input):
+    from copy import deepcopy
+
+    from app import timing
+
+    data = prepare(client, ready, manual("turning"), manual("drilling"))
+    plan = preview(client, ready, data)
+    old = plan["operations"][1]["timing"]
+    if old_input == "demo-id":
+        old["components"][0]["standard_id"] = "demo-basic-drilling"
+    elif old_input == "manual-marker":
+        old["components"][0]["rule"]["source"] = "Учебный пример М-02"
+    else:
+        old["example"] = True
+    copy = deepcopy(old)
+    timing.refresh(plan, 30)
+    assert old == copy | {"example": True}
+    summary = plan["time_summary"]
+    assert summary["timed_count"] == 1 and not summary["complete"] and summary["example"]
+    assert summary["batch_min"] == "74.8"
+    plan["operations"] = [plan["operations"][1]]
+    timing.refresh(plan, 30)
+    assert "time_summary" not in plan
+    assert old["components"] == copy["components"]
+
+
+def test_replacing_a_required_value_with_a_removed_standard_is_rejected(client, ready):
+    data = prepare(client, ready, manual("turning"))
+    data["operations"][0]["items"][0] = ref("demo-basic-turning")
+    before = client.get(ready)
+    for endpoint in ("preview", "save"):
+        url = ready + "/process-plan/timing"
+        if endpoint == "preview":
+            response = client.post(url + "/preview", json=data)
+        else:
+            response = client.put(url, headers=key(before.headers["etag"]), json=data)
+        assert response.status_code == 422
     assert client.get(ready).json() == before.json()

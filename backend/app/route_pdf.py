@@ -323,6 +323,8 @@ def _operation(step, inputs, computed, surfaces, batch, sources):
     number = step["number"]
     title = _join(inputs.get("code"), step["title"])
     values = step.get("timing") or {}
+    if values.get("example"):
+        values = {}
     transitions = inputs.get("transitions", [])
     results = _by_id(computed.get("transitions", []))
     equipment = {}
@@ -392,6 +394,7 @@ def _operation(step, inputs, computed, surfaces, batch, sources):
                 f"лист {item['page']}",
                 f"табл. {item['table']}" if item.get("table") else None,
                 f"строка {item['row_number']}" if item.get("row_number") else None,
+                f"Основание выбора · {item['resolution']}" if item.get("resolution") else None,
                 item["evidence_id"],
             ),
         )
@@ -553,7 +556,7 @@ def _content(card, plan):
                         ("batch_hours", "всего", " ч"),
                     ],
                 ),
-                "Учебные значения" if summary.get("example") else None,
+                "Заменить условные нормы" if summary.get("example") else None,
             ),
             True,
         )
@@ -632,7 +635,7 @@ def _header(canvas, card, plan, page, total, annex, continuation):
     canvas.drawRightString(
         (LEFT + WIDTH) * mm,
         (HEIGHT - 12) * mm,
-        f"Учебный проект   /   {state}   /   {kind}   /   Лист {page} из {total}",
+        f"ТехКонтроль   /   {state}   /   {kind}   /   Лист {page} из {total}",
     )
     _box(
         canvas,
@@ -802,7 +805,7 @@ def _header(canvas, card, plan, page, total, annex, continuation):
 def _footer(canvas, plan, annex):
     final = plan.get("finalization") or {}
     summary = plan.get("time_summary") or {}
-    status = "Учебные значения" if summary.get("example") else "Учебный проект"
+    status = "Заменить условные нормы" if summary.get("example") else "ТехКонтроль"
     if summary:
         status += f"  ·  Учтено {summary['timed_count']} из {summary['operation_count']}"
         if summary.get("batch_min"):
@@ -818,7 +821,7 @@ def _footer(canvas, plan, annex):
     canvas.setFont(REG, 8)
     canvas.setFillColor(HexColor(INK))
     height = 8 * mm
-    canvas.drawString(LEFT * mm, height, "Учебный проект. Производственный допуск отсутствует.")
+    canvas.drawString(LEFT * mm, height, "Производственный допуск отсутствует.")
     caption = (
         "Основания расчёта · Идентификаторы источников проекта"
         if annex
@@ -833,7 +836,7 @@ def render_route(card: dict, plan: dict) -> bytes:
     route, notes = _content(card, plan)
     buf = BytesIO()
     canvas = Canvas(buf, pagesize=landscape(A4), pageCompression=1, invariant=1, lang="ru-RU")
-    canvas.setTitle("Маршрутная карта · Учебный проект")
+    canvas.setTitle("Маршрутная карта · ТехКонтроль")
     canvas.setAuthor("ТехКонтроль")
     canvas.setCreator("ТехКонтроль")
     total = len(route) + len(notes)

@@ -3,26 +3,24 @@ import { json, projectPath, type Schema } from "@/lib/api";
 import { formatValue } from "@/lib/review";
 import { message, useRequest } from "./requests";
 import { Icon } from "./ui";
+import { empty, fromStandard, issue, names, present, service, setup, type Row } from "./timing-inputs";
+import { TimingSuggestions, type ConditionForm } from "./timing-suggestions";
 import "@/styles/timing.css";
 
 type Plan = Schema["ProcessPlan"];
 type Step = Schema["ProcessOperation"];
 type Rule = Schema["TimeRule"];
-type Category = Rule["category"];
 type Standard = Schema["TimeStandard"];
 type Timing = Schema["OperationTiming"];
 type Summary = Schema["TimeSummary"];
 type Body = Schema["TimingRequest"];
 type Preview = Schema["TimingPreview"];
-type Row = Rule & { quantity: string; standard?: string; version?: number; example?: boolean; page?: number | null };
-type Props = { plan: Plan; start?: string; save: (body: Body) => Promise<void>; cancel: () => void };
-
-const names: Record<Category, string> = {
-  basic: "Основное", auxiliary: "Вспомогательное", service: "Обслуживание", rest: "Отдых",
-  service_rest: "Обслуживание и отдых", setup: "Подготовка", finish: "Завершение", setup_total: "Подготовка и завершение",
+type Props = {
+  plan: Plan; start?: string; save: (body: Body) => Promise<void>; cancel: () => void;
+  engineering?: (id?: string, row?: string, issue?: string) => void;
+  editOperation?: (id?: string) => void;
 };
-const service: Category[] = ["service_rest", "service", "rest"];
-const setup: Category[] = ["setup_total", "setup", "finish"];
+
 const formulaPages = [101, 102, 103, 104];
 const minutes = (value: string | null) => value === null ? "—" : formatValue(value) + " мин";
 const decimal = (n: string) => n.trim().replace(",", ".");
@@ -31,7 +29,8 @@ const bookSetup = (page?: number | null) => page === 215 || page === 216;
 const repeatable = (r: Row) => r.unit === "min" && !single(r) && !bookSetup(r.page);
 
 function standards(signal: AbortSignal) {
-  return json<Schema["TimeStandardList"]>(projectPath + "/time-standards", { signal });
+  return json<Schema["TimeStandardList"]>(projectPath + "/time-standards", { signal })
+    .then((list) => ({ ...list, items: list.items.filter((s) => !s.example && !s.id.startsWith("demo-")) }));
 }
 
 function PageLink({ page, id }: { page: number; id?: string | null }) {
@@ -58,7 +57,7 @@ export function TimingSummary({ summary, compact }: { summary: Summary; compact?
       <div className="review-between">
         <strong>{summary.complete ? "Весь маршрут" : "По учтённым операциям"} · {summary.timed_count} из {summary.operation_count}</strong>
         {summary.batch_hours && <b>{formatValue(summary.batch_hours)} ч</b>}
-        {summary.example && <span className="timing-warning">Учебные значения</span>}
+        {summary.example && <span className="timing-warning">Условные нормы исключены. Замените их данными предприятия.</span>}
       </div>
       {summary.timed_count > 0 && <Totals values={summary} />}
       {summary.batch_size === null && <small>{compact ? "Размер партии не задан." :
@@ -70,6 +69,9 @@ export function TimingSummary({ summary, compact }: { summary: Summary; compact?
 export function TimingResult({ result, handbookId, compact }: {
   result: Timing; handbookId?: string | null; compact?: boolean;
 }) {
+  if (result.example) return <p className="timing-warning">
+    Сохранённая норма содержит условные данные. Укажите проверенное время и источник.
+  </p>;
   const trace = <div className="timing-trace">
     {result.from_calculation && <p>Основное · {minutes(result.basic_min)} · Из расчёта режимов</p>}
     {result.components.map((item, index) => <p key={index}>
@@ -90,44 +92,24 @@ export function TimingResult({ result, handbookId, compact }: {
   </div>;
   return (
     <div className={"timing-result" + (compact ? " compact" : "")}>
-      {result.example && <span className="timing-warning">Учебные значения</span>}
       <Totals values={result} />
       {compact ? trace : <details><summary>Формулы и источники времени</summary>{trace}</details>}
     </div>
   );
 }
 
-function empty(category: Category): Row {
-  return { category, label: names[category], source: "", value: "", unit: "min", quantity: "1" };
-}
-
-function fromStandard(s: Standard): Row {
-  return { ...s.rule, quantity: "1", standard: s.id, version: s.version, page: s.page, example: s.example };
-}
-
 function initialRows(step: Step, clear = false) {
   const timing = clear ? null : step.timing;
-  const rows: Row[] = (timing?.components ?? []).map((c) => ({
-    ...c.rule, standard: c.standard_id ?? undefined, version: c.version ?? undefined, quantity: String(c.quantity),
-    example: c.example, page: c.page,
-  }));
+  const rows: Row[] = (timing?.components ?? []).map((c) => {
+    // Removed defaults cannot be resubmitted or turned into a manual norm.
+    if (c.example || c.standard_id?.startsWith("demo-") || /^(?:условный )?учебный пример/i.test(c.rule.source.trim())) {
+      return { ...empty(c.rule.category), example: true };
+    }
+    return { ...c.rule, standard: c.standard_id ?? undefined, version: c.version ?? undefined,
+      quantity: String(c.quantity), page: c.page };
+  });
   if (rows.length) return rows;
   return [...(step.calculation || step.transition_basis ? [] : [empty("basic")]), empty("auxiliary"), empty("service_rest"), empty("setup_total")];
-}
-
-function present(row: Row) {
-  return !!(row.standard || row.value.trim() || row.source.trim() || row.label !== names[row.category] || row.quantity !== "1");
-}
-
-function issue(row: Row) {
-  const value = decimal(row.value);
-  if (!row.label.trim()) return "Укажите название действия.";
-  if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/.test(value)) return "Введите время или процент с точностью до 6 знаков.";
-  if (row.category === "basic" && Number(value) === 0) return "Основное время должно быть больше нуля.";
-  if (row.unit === "percent" && Number(value) > 100) return "Процент не должен превышать 100.";
-  if (row.source.trim().length < 3) return "Укажите источник, в том числе для нулевого значения.";
-  if (!/^[1-9]\d{0,4}$/.test(row.quantity) || Number(row.quantity) > 10000) return "Количество от 1 до 10 000.";
-  return "";
 }
 
 function item(row: Row): Schema["TimingItem"] {
@@ -172,7 +154,7 @@ function TimeRow({ row, index, step, rows, catalogue, tried, change }: {
   const split = family[0] !== category;
 
   function replace(next: Row) {
-    change(rows.map((other, i) => index === i ? next : other));
+    change(rows.map((other, i) => index === i ? { ...next, example: undefined, suggested: undefined } : other));
   }
 
   function switchGroup() {
@@ -205,7 +187,7 @@ function TimeRow({ row, index, step, rows, catalogue, tried, change }: {
       </div>
       {locked ? <button className="timing-rule" type="button" title={row.source} onClick={() =>
         show(panel === "options" ? undefined : "options")}>
-        {row.label}{row.example ? " · Пример" : " · ред. " + row.version}
+        {row.label} · {row.page ? "с. " + row.page : "ред. " + row.version}
       </button> : <input className="timing-source" aria-label={name + ", источник"} maxLength={240}
         placeholder="Источник" aria-invalid={!!problem && row.source.trim().length < 3}
         value={row.source} onChange={(e) => replace({ ...row, source: e.target.value })} />}
@@ -277,7 +259,7 @@ function Choices({ items, selected, select, id }: {
       {matches.map((s) => <div key={s.id}>
         <button type="button" title={s.rule.source} disabled={selected === s.id}
           onClick={() => select(s)}>
-          <span>{s.rule.label} · {s.example ? "Учебный пример" : "ред. " + s.version}</span>
+          <span>{s.rule.label} · ред. {s.version}</span>
           <b>{formatValue(s.rule.value)} {s.rule.unit === "percent" ? "%" : "мин"}</b>
         </button>
         {s.page && <PageLink id={id} page={s.page} />}
@@ -286,7 +268,7 @@ function Choices({ items, selected, select, id }: {
   </>;
 }
 
-export function TimingEditor({ plan, start, save, cancel }: Props) {
+export function TimingEditor({ plan, start, save, cancel, engineering, editOperation }: Props) {
   const steps = plan.operations;
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -295,6 +277,7 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
   const [selected, select] = useState(Math.max(0, steps.findIndex((op) => op.id === start)));
   const [original] = useState(() => steps.map((step) => initialRows(step)));
   const [drafts, setDrafts] = useState(original);
+  const [conditions, setConditions] = useState(new Map<string, ConditionForm>());
   const [preview, setPreview] = useState<{ body: Body; result: Preview }>();
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState<"calculating" | "saving">();
@@ -302,7 +285,8 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
   const changed = drafts.map((draft, i) => draft !== original[i] && JSON.stringify(draft) !== JSON.stringify(original[i]));
   const dirty = changed.some(Boolean);
   const entered = drafts.map((rows) => rows.some(present));
-  const incomplete = drafts.map((rows, i) => entered[i] && rows.some((row) => issue(row)));
+  const incomplete = drafts.map((rows, i) => entered[i] && (rows.some((row) => issue(row)) ||
+    !!(steps[i].transition_basis && !steps[i].transition_time_min)));
   const summary = preview?.result.time_summary ?? (dirty ? null : plan.time_summary);
   const step = steps[selected];
   const rows = drafts[selected];
@@ -310,7 +294,7 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
 
   function resultAt(index: number) {
     if (preview) return preview.result.operations[index].timing;
-    return changed[index] ? null : steps[index]?.timing;
+    return changed[index] || steps[index]?.timing?.example ? null : steps[index]?.timing;
   }
 
   useEffect(() => {
@@ -327,9 +311,30 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  function discard() {
-    if (busy === "saving") return;
-    if (!dirty || window.confirm("Закрыть без сохранения изменений времени?")) cancel();
+  function leave(next?: () => void) {
+    if (busy === "saving" || (dirty && !window.confirm("Закрыть без сохранения изменений времени?"))) return;
+    pending.current?.abort();
+    cancel();
+    next?.();
+  }
+
+  function discard() { leave(); }
+
+  function focusRow(index: number) {
+    const row = content.current?.querySelectorAll<HTMLElement>(".timing-row")[index];
+    if (!row) return;
+    const field = rows[index];
+    const control = field.standard ? ".timing-rule" :
+      !field.value.trim() ? ".timing-amount input" : field.source.trim().length < 3 ? ".timing-source" : ".timing-amount input";
+    row.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "center" });
+  }
+
+  function openRegimes() {
+    if (!step.transition_basis && editOperation) return leave(() => editOperation(step.id));
+    const problem = plan.route_check.issues.find((item) => item.operation_id === step.id && item.transition_id &&
+      /время ручного|режим обработки|подачу|шаг резьбы/i.test(item.message));
+    if (engineering) leave(() => engineering(step.id, problem?.transition_id ?? undefined, problem?.message));
   }
 
   function update(next: Row[][]) {
@@ -349,40 +354,19 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
     content.current?.scrollTo(0, 0);
   }
 
-  function fillExample() {
-    if (!catalogue.value) return;
-    if (entered.some(Boolean) && !window.confirm("Заменить введённые нормы всего маршрута учебными значениями? Расчёты режимов сохранятся.")) return;
-    const entries = new Map(catalogue.value.items.map((s) => [s.id, s]));
-    const next: Row[][] = [];
-    for (const op of steps) {
-      const keys = ["auxiliary", "service", "rest", "setup", "finish"];
-      if (op.transition_basis && !op.transition_time_min) {
-        next.push(initialRows(op, true));
-        continue;
-      }
-      if (!op.calculation && !op.transition_basis) keys.unshift("basic-" + op.kind);
-      const group: Row[] = [];
-      for (const key of keys) {
-        const standard = entries.get("demo-" + key);
-        if (!standard?.example) {
-          setError("Пример для этого маршрута недоступен. Заполните значения вручную.");
-          return;
-        }
-        group.push(fromStandard(standard));
-      }
-      next.push(group);
-    }
-    setTried(false);
-    update(next);
-    activate(selected);
-  }
-
   async function calculate() {
     setTried(true);
     const first = incomplete.indexOf(true);
     if (first >= 0) {
       activate(first);
-      setError("Операция " + steps[first].number + " заполнена частично. Дополните её или снимите норму.");
+      const missing = drafts[first].findIndex((r) => issue(r));
+      if (missing >= 0) {
+        const row = drafts[first][missing];
+        setError("Операция " + steps[first].number + " · " + names[row.category] + ". " + issue(row));
+        if (first === selected) focusRow(missing);
+      } else {
+        setError("Операция " + steps[first].number + ". Укажите время переходов, затем рассчитайте норму.");
+      }
       return;
     }
     const body: Body = {
@@ -433,14 +417,12 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
       onCancel={(event) => { event.preventDefault(); discard(); }}>
       <header className="review-between">
         <h2>Нормирование</h2>
-        <button type="button" className="link" disabled={!catalogue.value || !!busy} onClick={fillExample}>Учебный пример</button>
         <button type="button" className="timing-close" aria-label="Закрыть нормирование" disabled={busy === "saving"}
           onClick={discard}><Icon name="x" /></button>
       </header>
       {summary ? <TimingSummary summary={summary} /> :
         <div className="review-between timing-progress">
           <span>Заполнено · {entered.filter((yes, i) => yes && !incomplete[i]).length} из {steps.length}</span>
-          {drafts.some((d) => d.some((r) => r.example)) && <span className="timing-warning">Учебные значения</span>}
           <span>{plan.batch_size ? "Партия · " + plan.batch_size + " шт." : "Размер партии не задан · «Изменить параметры»"}</span>
         </div>}
       <div className="timing-body">
@@ -474,15 +456,16 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
               {entered[selected] && <button className="editor-danger" type="button"
                 onClick={() => change(initialRows(step, true))}>Снять норму</button>}
             </div>
+            <TimingSuggestions plan={plan} step={step} rows={rows} change={change}
+              fields={conditions.get(step.id) ?? {}} updateFields={(v) => setConditions((prev) => new Map(prev).set(step.id, v))}
+              book={book} busy={!!busy} focusRow={focusRow}
+              regimes={(step.transition_basis ? engineering : (step.kind === "turning" || step.kind === "drilling") && editOperation)
+                ? openRegimes : undefined} />
+            {rows.some((r) => r.example) && <p className="timing-warning">
+              Заполните пустые строки по данным предприятия или снимите прежнюю норму. Предыдущая версия останется в истории.
+            </p>}
             {result && <TimingResult result={result} handbookId={book} />}
             <div className="timing-group">На деталь</div>
-            {step.transition_basis && <div className="timing-calculated">
-              {step.transition_time_min ? <><b>Основное · {minutes(step.transition_time_min)}</b> По переходам</> :
-                <span className="timing-warning">Задайте время всех переходов перед нормированием этой операции.</span>}
-            </div>}
-            {!step.transition_basis && step.calculation && <div className="timing-calculated">
-              <b>Основное · {minutes(step.calculation.time_min)}</b> Из расчёта режимов
-            </div>}
             {rows.map((row, i) => (
               <div key={row.category + i}>
                 {setup.includes(row.category) && !setup.includes(rows[i - 1]?.category) &&
@@ -497,7 +480,7 @@ export function TimingEditor({ plan, start, save, cancel }: Props) {
       </div>
       <footer>
         {error && <p className="timing-error" role="alert">{error}</p>}
-        <small role="status">{!plan.edited && "Сохранение зафиксирует маршрут. "}
+        <small role="status">{!plan.edited && "Сохранение создаст черновик маршрута. "}
           {dirty && (preview ? "Результат не сохранён." : "Изменения не рассчитаны.")}</small>
         <button type="button" className="link" disabled={busy === "saving"} onClick={discard}>{dirty ? "Отмена" : "Закрыть"}</button>
         {preview ? <button className="button" type="button" disabled={!dirty || !!busy} onClick={submit}>
