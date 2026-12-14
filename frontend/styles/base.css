@@ -57,7 +57,7 @@ input:hover, select:hover { border-color: #9cabb2; }
 input:focus, select:focus { border-color: var(--primary); }
 button, a, input, select { transition: background-color 120ms, border-color 120ms; }
 
-.topbar, .brand, .topbar nav, .topbar nav a, .profile, .project, .profile summary,
+.topbar, .brand, .topbar nav, .topbar nav a, .profile, .profile summary,
 .back, .button, .link, .page-title, .badge, .notice { display: flex; align-items: center; }
 .topbar {
   min-height: 56px;
@@ -74,11 +74,9 @@ button, a, input, select { transition: background-color 120ms, border-color 120m
 .topbar nav a { height: 40px; padding: 0 15px; color: #b8ccd0; gap: 8px; border-radius: 8px; }
 .topbar nav a[aria-current], .topbar nav a:hover { background: #28454e; color: white; }
 .profile { margin-left: auto; }
-.profile, .project, .profile summary { gap: 16px; }
-.project { color: #b8ccd0; font-size: 13px; padding-right: 16px; border-right: 1px solid #48616a; height: 22px; }
 .avatar { background: #dcf3e9; border-radius: 50%; color: #075846; font-size: 13px; font-weight: 600; }
 .profile details { position: relative; }
-.profile summary { list-style: none; }
+.profile summary { list-style: none; gap: 16px; }
 .profile summary::-webkit-details-marker { display: none; }
 .profile details[open] summary > img { transform: rotate(180deg); }
 .profile-details {
@@ -132,7 +130,7 @@ main { max-width: 1720px; margin: auto; padding: 0 var(--gutter) 40px; }
 .notice { padding: 48px 16px; gap: 16px; flex-direction: column; justify-content: center; text-align: center; }
 [role="alert"] { color: var(--danger); }
 @media (max-width: 940px) {
-  .project, .username { display: none; }
+  .username { display: none; }
 }
 @media (max-width: 680px) {
   .topbar { gap: 6px; padding-inline: 12px; }

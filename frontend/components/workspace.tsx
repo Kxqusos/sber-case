@@ -76,7 +76,6 @@ function ProjectWorkspace({ value, logout, children }: {
           </Link>
         </nav>
         <div className="profile">
-          <span className="project"><Icon name="shield-check" />{value.project.name}</span>
           <details onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={(event) => {
