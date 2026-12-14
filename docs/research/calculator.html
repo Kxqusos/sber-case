@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+  <link rel="icon" href="data:,">
+  <title>ТехКонтроль · Экономика сверки</title>
+  <style>
+    :root { --ink:#172631; --muted:#526a77; --line:#d7e2e5; --green:#05725f; --soft:#f4f7f8; --loss:#975006; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#eef2f4; color:var(--ink); font:15px/1.45 "Golos Text",Arial,sans-serif; font-variant-numeric:tabular-nums; }
+    header { background:#122b34; color:white; }
+    main, header div { width:min(1170px,94%); margin:auto; }
+    header div, .line, .actions, .title { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    header div { min-height:58px; }
+    header strong { font-size:21px; }
+    header span { color:#b8ccd0; font-size:13px; text-align:right; }
+    main { padding:24px 0 34px; }
+    h1,h2,h3,p { margin:0; }
+    h1 { font-size:clamp(23px,3vw,30px); line-height:1.2; }
+    h2 { font-size:18px; }
+    h3 { font-size:15px; }
+    :where(p, small) { color:var(--muted); }
+    p { margin-top:7px; }
+    small, .note { font-size:13px; line-height:1.45; }
+    .layout { display:grid; grid-template-columns:minmax(325px, .82fr) minmax(0, 1.45fr); gap:18px; margin-top:19px; align-items:start; }
+    section { padding:20px; background:white; border:1px solid var(--line); border-radius:14px; min-width:0; }
+    .title, .actions { flex-wrap:wrap; }
+    a,summary,button { color:var(--green); font:inherit; font-weight:600; cursor:pointer; }
+    summary { width:fit-content; }
+    a { text-decoration-thickness:1px; text-underline-offset:3px; }
+    button,input { border:1px solid #bdcdd2; padding:8px 10px; border-radius:7px; background:white; }
+    button { font-size:14px; }
+    button:hover { background:#e6f4f0; }
+    button.primary { background:var(--green); color:white; border-color:var(--green); }
+    button.primary:hover { background:#065d50; }
+    :focus-visible { outline:3px solid #21aa88; outline-offset:3px; }
+    input { font:inherit; font-weight:500; text-align:right; color:var(--ink); width:100%; min-width:0; }
+    input:invalid { border-color:#ae3a27; }
+    #open { margin-top:10px; }
+    .fields { display:grid; gap:10px; margin:16px 0; }
+    label { display:grid; grid-template-columns:1fr minmax(84px,30%); align-items:center; gap:14px; min-width:0; }
+    .buttons { display:flex; gap:10px; flex-wrap:wrap; }
+    .muted { color:var(--muted); }
+    .sub { font-size:13px; border-top:1px solid var(--line); padding-top:14px; margin-top:15px; }
+    .sub summary { font-size:14px; }
+    .sub p + p { margin-top:10px; }
+    #result { margin-top:15px; }
+    .headline { display:grid; grid-template-columns:1.2fr 1fr .93fr; gap:12px; padding:16px; border-radius:10px; background:#e3f6ed; }
+    .headline.loss { background:#fff3dd; }
+    .headline p { font-size:13px; margin-top:0; }
+    .headline strong { display:block; font-size:clamp(22px,2.4vw,30px); letter-spacing:-.03em; overflow-wrap:anywhere; margin-top:4px; line-height:1.25; }
+    #net, .gain { color:var(--green); }
+    .loss #net, .deficit { color:var(--loss); }
+    #reading { font-size:14px; margin:11px 0 18px; }
+    table { text-align:left; border-collapse:collapse; width:100%; font-size:14px; }
+    td,th { padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+    th { font-weight:500; color:var(--muted); }
+    tr > :not(:first-child) { text-align:right; }
+    td:last-child, th:last-child { padding-right:0; }
+    td:first-child, th:first-child { padding-left:0; }
+    tr.active { color:var(--ink); font-weight:600; background:var(--soft); }
+    tr:last-child td { border-bottom:none; }
+    .threshold { margin-bottom:18px; padding:14px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+    .threshold p { font-size:14px; }
+    .threshold b { color:var(--ink); }
+    .timeline { margin:16px 0 10px; }
+    #chart { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:5px; height:108px; margin:8px 0; }
+    .column { text-align:center; font-size:12px; color:var(--muted); }
+    .plot { height:88px; position:relative; }
+    .bar, .axis { position:absolute; left:0; width:100%; }
+    .axis { height:1px; background:#607380; }
+    .bar { background:var(--green); border-radius:2px; }
+    .negative { background:#bf834d; }
+    .initial { background:#93a5ae; }
+    .scroll { overflow-x:auto; }
+    .sub table { margin-top:8px; font-size:13px; }
+    #invalid { border-left:3px solid var(--loss); background:#fff3dd; color:var(--loss); padding:14px; }
+    #importMsg { overflow-wrap:anywhere; }
+    .foot { margin-top:14px; font-size:13px; }
+    [hidden] { display:none !important; }
+    @media(max-width:850px) {
+      .layout { grid-template-columns:1fr; }
+      main { padding-top:18px; }
+      section { padding:16px; }
+      input { font-size:16px; }
+    }
+    @media(max-width:500px) {
+      .headline { grid-template-columns:1fr 1fr; }
+      .headline div:first-child { grid-column:1/-1; }
+      .headline strong { font-size:23px; }
+      .headline div:first-child strong { font-size:28px; }
+      label { font-size:14px; }
+      td,th { padding:6px 5px; font-size:13px; }
+      .line { flex-wrap:wrap; gap:6px; }
+      .scroll table { min-width:380px; }
+      #sensitivity { min-width:0; }
+      .buttons { gap:6px; }
+    }
+    @media print {
+      @page { size:A4 landscape; margin:8mm; }
+      body, header { background:white; color:black; font-size:12px; }
+      header div { min-height:32px; }
+      header span { color:var(--muted); }
+      main,header div { width:100%; }
+      main { padding:10px 0; }
+      .layout { grid-template-columns:35% minmax(0,1fr); gap:14px; margin-top:12px; }
+      section { padding:12px; }
+      .fields { gap:7px; margin:8px 0; }
+      .headline { padding:10px; }
+      .headline strong { font-size:21px; }
+      .title button,.buttons,.sub summary, #open,.foot a { display:none; }
+      input { padding:4px; font-size:12px; }
+      .timeline, #reading, .threshold, .sub { margin:7px 0; padding:5px 0; }
+      th,td { padding:3px; }
+      #chart,.headline { print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+      h1 { font-size:23px; }
+      h2 { font-size:16px; }
+      section { padding:10px; }
+      #result,.foot { margin-top:7px; }
+      .threshold p,#reading,.note,.foot,.headline p { font-size:12px; }
+      #chart { margin:4px 0; height:84px; }
+      .plot { height:64px; }
+      details:not([open]),.foot { display:none; }
+      details[open] { break-inside:avoid; }
+    }
+  </style>
+</head>
+<body>
+<header><div><strong>ТехКонтроль</strong><span>Экономика пилота · 12 месяцев</span></div></header>
+<main>
+  <div class="title">
+    <h1>Окупится ли сверка чертежей?</h1>
+    <button id="print" type="button">Печать расчёта</button>
+  </div>
+  <p>Одна задача — сверка одного исполнения до проверенного листа. Все исходные числа условные. Предприятие их не подтверждало.</p>
+  <div class="layout">
+    <section>
+      <div class="line"><h2>Исходные данные</h2><button id="reset" type="button">Сбросить</button></div>
+      <form id="values" autocomplete="off">
+        <div class="fields">
+          <label>Подходящие листы в месяц<input id="volume" type="number" min="0" max="100000" required value="120"></label>
+          <label>Вручную, мин на лист<input id="manual" type="number" min="0" max="10000" step="any" required value="45"></label>
+          <label>С сервисом, мин на лист<input id="assisted" type="number" min="0" max="10000" step="any" required value="30"></label>
+          <label>Стоимость оплачиваемого часа, ₽<input id="rate" type="number" min="0" max="100000" step="any" required value="1500"></label>
+          <label>Доля часов, сокращающих выплаты, %<input id="share" type="number" min="0" max="100" step="any" required value="60"></label>
+          <label>Внедрение, ₽<input id="investment" type="number" min="0" max="100000000000" step="any" required value="120000"></label>
+          <label>Срок внедрения, мес.<input id="delay" type="number" min="0" max="12" required value="2"></label>
+          <label>Расходы после запуска, ₽/мес.<input id="cost" type="number" min="0" max="10000000000" step="any" required value="12000"></label>
+        </div>
+      </form>
+      <div class="buttons">
+        <button id="fixed" type="button">Без сокращения выплат</button>
+        <button id="example" type="button">Пример 45 → 30 мин</button>
+      </div>
+      <p class="note">В долю включайте только реально сокращаемые выплаты, например сверхурочные или подряд. Если фонд оплаты фиксирован, задайте 0%.</p>
+      <div class="sub">
+        <h3>Парный замер AT-25</h3>
+        <p>Подставьте средние времена из <a href="../case/time-study.html" target="_blank" rel="noopener">таймера</a>. Файл обрабатывается в этой вкладке.</p>
+        <button id="open" type="button">Загрузить CSV из таймера</button>
+        <input id="csv" type="file" accept=".csv,text/csv" aria-label="CSV из таймера AT-25" hidden>
+        <p id="importMsg" role="status">Замеры не загружены.</p>
+      </div>
+    </section>
+    <section>
+      <div class="line"><h2>Первый год с начала проекта</h2><small id="period"></small></div>
+      <p id="invalid" role="alert" hidden>Проверьте выделенные поля. Количество листов и срок внедрения задаются целыми числами.</p>
+      <div id="result">
+        <div class="headline" id="headline" aria-live="polite">
+          <div><p>Денежный баланс</p><strong id="net"></strong></div>
+          <div><p>Выигрыш на сверке</p><strong id="hours"></strong></div>
+          <div><p>Окупаемость</p><strong id="payback"></strong></div>
+        </div>
+        <p id="reading"></p>
+        <div class="threshold">
+          <h3>Что нужно для покрытия затрат за год</h3>
+          <p id="target"></p>
+        </div>
+        <h3>Чувствительность к выигрышу времени</h3>
+        <table id="sensitivity">
+          <thead><tr><th>На лист</th><th>За год</th><th>Баланс</th><th>Окупаемость</th></tr></thead>
+          <tbody id="cases"></tbody>
+        </table>
+        <div class="timeline">
+          <div class="line"><h3>Накопленный баланс по месяцам</h3><small id="zero"></small></div>
+          <div id="chart" aria-hidden="true"></div>
+          <p class="note">Серый — внедрение, охра — дефицит, зелёный — положительный баланс. Линия отмечает ноль.</p>
+        </div>
+        <details class="sub">
+          <summary>Показать расчёт по месяцам</summary>
+          <div class="scroll"><table>
+            <thead><tr><th>Месяц</th><th>Часы</th><th>Снижение выплат, ₽</th><th>Затраты, ₽</th><th>Баланс, ₽</th></tr></thead>
+            <tbody id="cash"></tbody>
+          </table></div>
+          <p>Разовые затраты списаны в начале проекта, включая работу до запуска. Текущие расходы начинаются со следующего месяца после внедрения. В расчёте нет дисконтирования и налогов.</p>
+        </details>
+        <details class="sub">
+          <summary>Как считать результат</summary>
+          <p>Часы за месяц равны числу листов, умноженному на разницу минут и делённому на 60. Положительное число означает высвобождённые часы, отрицательное — дополнительную работу.</p>
+          <p>Баланс месяца после запуска равен выигрышу в часах × ставку × долю сокращаемых выплат за вычетом расходов на эксплуатацию. При замедлении работы предполагается та же доля дополнительных оплачиваемых часов. Простая окупаемость рассчитана с начала проекта при сохранении ежемесячных условий.</p>
+          <p>Критические ошибки, стоимость брака, нормы станочного времени и доход от новых заказов в рубли не пересчитываются. Часы относятся только к сверке. Сопровождение уже включено в затраты.</p>
+        </details>
+      </div>
+    </section>
+  </div>
+  <p class="foot">Сценарий применим только при сопоставимом качестве проверки. Цифры не сохраняются после перезагрузки. <a href="value.md">Методика и ограничения</a></p>
+  <noscript>Для расчёта нужен JavaScript. Страница работает без подключения к сети.</noscript>
+</main>
+<script>
+  "use strict";
+  const el = (id) => document.getElementById(id);
+  const fields = el("values");
+  const number = (value, precision = 2) => value.toLocaleString("ru-RU", {maximumFractionDigits:precision});
+  const signed = (amount) => (amount > 0 ? "+" : "") + number(amount);
+  const rubles = (amount) => signed(amount) + " ₽";
+  const ceil = (value) => Math.ceil(value - 1e-10);
+  const time = (minutes) => {
+    const total = ceil(minutes * 60);
+    return number(Math.floor(total / 60)) + " мин" + (total % 60 ? " " + total % 60 + " с" : "");
+  };
+
+  function model(p, delta) {
+    const months = 12 - p.delay;
+    const hours = p.volume * delta / 60;
+    const gross = hours * p.rate * p.share / 100;
+    const monthly = gross - p.cost;
+    const balance = months * monthly - p.investment;
+    const payback = monthly > 0 ? p.delay + p.investment / monthly : null;
+    return {delta, months, hours, gross, monthly, balance, payback};
+  }
+
+  function tableRow(id, values, active = false) {
+    const row = el(id).insertRow();
+    if (active) row.className = "active";
+    for (const value of values) row.insertCell().textContent = value;
+    return row;
+  }
+
+  function spendingPeriod(m) {
+    if (m.payback === null) return "Нет";
+    if (m.payback > 1200) return "> 100 лет";
+    return number(m.payback) + " мес.";
+  }
+
+  function threshold(p, m) {
+    if (!p.investment && !p.cost) return "Затраты не заданы. Покрывать расходы не требуется.";
+    if (!m.months) return "Все 12 месяцев занимает внедрение. В этом году нет работы с сервисом.";
+    if (!p.share || !p.rate) return "При нулевой доле или ставке выплаты не снижаются. Высвобождённое время можно использовать для других задач.";
+    const hurdle = (p.cost + p.investment / m.months) * 6000 / p.rate / p.share;
+    const volume = m.delta > 0 ? "<b>" + number(ceil(hurdle / m.delta)) + " листов/мес.</b> при текущей разнице" : "При текущей разнице минут рост объёма не покроет затраты";
+    const speed = p.volume ? "<b>" + time(hurdle / p.volume) + "</b> выигрыша на лист при текущем объёме" : "При нулевом объёме выигрыш не влияет на баланс";
+    const outside = p.volume && hurdle / p.volume > p.manual;
+    return volume + (m.delta > 0 && p.volume ? " или " : ". ") + speed + "." + (outside ? " Требуемый выигрыш превышает всё время ручной проверки." : "");
+  }
+
+  function timeline(p, m) {
+    const values = [];
+    let balance = 0;
+    el("cash").replaceChildren();
+    for (let month = 1; month <= 12; month++) {
+      const live = month > p.delay;
+      const gross = live ? m.gross : 0;
+      const cost = (month === 1 ? p.investment : 0) + (live ? p.cost : 0);
+      balance += gross - cost;
+      values.push(balance);
+      tableRow("cash", [month,number(live ? m.hours : 0),number(gross),number(cost),number(balance)]);
+    }
+    const peak = Math.max(0, ...values), floor = Math.min(0, ...values);
+    const span = peak - floor || 1;
+    const zero = peak / span * 100;
+    el("zero").textContent = "За 12 мес. " + rubles(m.balance);
+    const plot = el("chart");
+    plot.replaceChildren();
+    values.forEach((value,i) => {
+      const node = document.createElement("div");
+      node.className = "column";
+      node.title = "Месяц " + (i + 1) + " · " + rubles(value);
+      const area = document.createElement("div");
+      area.className = "plot";
+      const bar = document.createElement("div");
+      bar.className = "bar" + (i < p.delay ? " initial" : value < 0 ? " negative" : "");
+      bar.style.top = (zero - Math.max(value,0) / span * 100) + "%";
+      bar.style.height = Math.abs(value) / span * 100 + "%";
+      const axis = document.createElement("div");
+      axis.className = "axis";
+      axis.style.top = zero + "%";
+      area.append(bar,axis);
+      node.append(area,String(i + 1));
+      plot.append(node);
+    });
+  }
+
+  function update() {
+    const ok = fields.checkValidity();
+    el("result").hidden = !ok;
+    el("invalid").hidden = ok;
+    el("print").disabled = !ok;
+    if (!ok) {
+      el("period").textContent = "";
+      return;
+    }
+    const p = Object.fromEntries([...fields.querySelectorAll("input")].map(input => [input.id,input.valueAsNumber]));
+    const delta = p.manual - p.assisted;
+    const m = model(p,delta);
+    el("period").textContent = "Месяцев работы сервиса — " + m.months;
+    el("headline").classList.toggle("loss",m.balance < 0);
+    el("net").textContent = rubles(m.balance);
+    el("hours").textContent = number(m.months * m.hours) + " ч";
+    el("payback").textContent = spendingPeriod(m);
+    const change = m.gross < 0 ? "рост выплат" : "сокращение выплат";
+    el("reading").textContent = "После запуска за месяц " + change + " на " + number(Math.abs(m.gross)) + " ₽ при расходах " + number(p.cost) + " ₽. Месячный баланс " + rubles(m.monthly) + ". Затраты за первый год с учётом внедрения — " + number(m.months * p.cost + p.investment) + " ₽.";
+    el("target").innerHTML = threshold(p,m);
+    el("cases").replaceChildren();
+    for (const d of new Set([delta - 10,delta,Math.min(p.manual,delta + 10)])) {
+      const test = model(p,d);
+      const row = tableRow("cases",[number(d) + " мин",number(test.months * test.hours) + " ч",rubles(test.balance),spendingPeriod(test)],d === delta);
+      row.cells[2].className = test.balance < 0 ? "deficit" : "gain";
+    }
+    timeline(p,m);
+  }
+
+  function parseStudy(source) {
+    const [header,...lines] = source.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
+    if (header !== "№;Деталь;Участник;Режим;Время, с;Критические;Исправления;Пропуски;Ложные тревоги" || !lines.length) throw Error("Выберите непустой CSV из таймера AT-25.");
+    const pairs = new Map();
+    for (const line of lines) {
+      const row = line.split(";");
+      const [id,part,person,mode,duration,...counts] = row;
+      if (row.length !== 9 || !/^\d+$/.test(id) || !part || !person || !["Вручную","С сервисом"].includes(mode) ||
+          !/^\d+(?:[.,]\d+)?$/.test(duration) || counts.some(n => !/^\d+$/.test(n) || !Number.isSafeInteger(Number(n)))) throw Error("Проверьте строки исходного CSV.");
+      const seconds = Number(duration.replace(",","."));
+      if (!(seconds > 0 && seconds <= 600000)) throw Error("Проверьте длительность замера.");
+      const key = JSON.stringify([part, person]);
+      const pair = pairs.get(key) || {};
+      if (pair[mode]) throw Error("Обнаружен повторный проход в одном режиме.");
+      pair[mode] = {seconds,critical:Number(counts[0])};
+      pairs.set(key,pair);
+    }
+    let a = 0, b = 0;
+    for (const pair of pairs.values()) {
+      if (!pair["Вручную"] || !pair["С сервисом"]) throw Error("Есть незавершённые пары. Сохраните оба прохода для каждого участника и каждой детали.");
+      if (pair["С сервисом"].critical > pair["Вручную"].critical) throw Error("Выросло число критических ошибок. Оценивать выгоду по этим парам рано.");
+      a += pair["Вручную"].seconds;
+      b += pair["С сервисом"].seconds;
+    }
+    return {a:a / pairs.size / 60, b:b / pairs.size / 60, count:pairs.size};
+  }
+
+  let loadId = 0;
+  function notice(text = "Замеры не загружены.", warn = false) {
+    el("importMsg").textContent = text;
+    el("importMsg").classList.toggle("deficit",warn);
+  }
+  function forget() {
+    loadId++;
+    el("csv").value = "";
+    notice();
+  }
+  fields.oninput = (event) => {
+    if (["manual","assisted"].includes(event.target.id)) forget();
+    update();
+  };
+  fields.onsubmit = (event) => event.preventDefault();
+  el("fixed").onclick = () => { el("share").value = 0; update(); };
+  el("example").onclick = () => { el("manual").value = 45; el("assisted").value = 30; forget(); update(); };
+  el("reset").onclick = () => { fields.reset(); forget(); update(); };
+  el("print").onclick = () => window.print();
+  el("open").onclick = () => el("csv").click();
+  el("csv").onchange = async (event) => {
+    const file = event.target.files[0];
+    const current = ++loadId;
+    if (!file) return;
+    try {
+      if (file.size > 256000) throw Error("Для проверки нужен CSV до 256 КБ.");
+      const study = parseStudy(await file.text());
+      if (current !== loadId) return;
+      el("manual").value = Number(study.a.toFixed(6));
+      el("assisted").value = Number(study.b.toFixed(6));
+      notice("Полных пар — " + study.count + ". Подставлены средние времена. Остальные параметры остаются допущениями.");
+      update();
+    } catch (error) {
+      if (current === loadId) {
+        notice(error.message + " Данные не применены, показан предыдущий сценарий.",true);
+        el("csv").value = "";
+      }
+    }
+  };
+  update();
+</script>
+</body>
+</html>

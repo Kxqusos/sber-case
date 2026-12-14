@@ -135,6 +135,9 @@ uv run scripts/smoke.py
 
 ## Документация
 
+- [Исследование, сценарий защиты и обоснование ценности](docs/research/README.md)
+- [Калькулятор экономики пилота](docs/research/calculator.html) и [замер времени](docs/case/time-study.html)
+
 - [OpenAPI 3.1](openapi.yaml) и [правила обмена с примерами](docs/spec/api.md)
 - [Техническое задание](docs/spec/README.md) и [версия для печати](docs/spec/tech-control-spec.pdf)
 - [Макеты и сценарий показа в Figma](docs/spec/design.md)
