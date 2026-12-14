@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ТехКонтроль — API инженерной сверки
-  version: 1.12.0
+  version: 1.13.0
   description: |-
     Контракт MVP для сверки документов и выпуска внутреннего листа. Все пути относятся к /api/v1.
     Действующая внутренняя сессия обязательна, кроме входа в учебный проект. Права проверяются для каждого проекта, документа и источника.
@@ -4453,7 +4453,9 @@ components:
       properties:
         shape: {type: string, enum: [round, tube, block, casting, forging]}
         material: {type: string, minLength: 1, maxLength: 100, pattern: '^(?=.*\S)[^\x00-\x1f]+$'}
-        density_kg_m3: {$ref: '#/components/schemas/MachiningPositive'}
+        density_kg_m3:
+          description: При неизвестной плотности передайте null. Масса заготовки останется неопределённой.
+          anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]
         source: {$ref: '#/components/schemas/MachiningSource'}
         diameter_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
         bore_mm: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
@@ -4473,11 +4475,14 @@ components:
         kind: {type: string, enum: [outer, inner, plane]}
         axis: {type: string, enum: [diameter, bore, length, width, height, local]}
         nominal_mm: {$ref: '#/components/schemas/MachiningPositive'}
-        lower_mm: {$ref: '#/components/schemas/EngineeringDeviation'}
-        upper_mm: {$ref: '#/components/schemas/EngineeringDeviation'}
+        lower_mm: {anyOf: [{$ref: '#/components/schemas/EngineeringDeviation'}, {type: 'null'}]}
+        upper_mm: {anyOf: [{$ref: '#/components/schemas/EngineeringDeviation'}, {type: 'null'}]}
         source: {$ref: '#/components/schemas/MachiningSource'}
         evidence_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
       allOf:
+        - if: {properties: {lower_mm: {type: 'null'}}}
+          then: {properties: {upper_mm: {type: 'null'}}}
+          else: {properties: {upper_mm: {type: string}}}
         - if: {properties: {kind: {const: outer}}}
           then: {properties: {axis: {enum: [diameter, local]}}}
         - if: {properties: {kind: {const: inner}}}
@@ -4534,6 +4539,25 @@ components:
         table_feed_mm_min: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
         source: {$ref: '#/components/schemas/MachiningSource'}
 
+    SurfaceEstimateInput:
+      type: object
+      additionalProperties: false
+      description: Укрупнённая оценка для группы одинаковых поверхностей. Диаметр берётся с привязанной поверхности. Не включается в нормирование.
+      required: [length_mm, count, source]
+      properties:
+        length_mm: {$ref: '#/components/schemas/MachiningPositive'}
+        count: {type: integer, minimum: 1, maximum: 10000}
+        source: {$ref: '#/components/schemas/MachiningSource'}
+
+    SurfaceEstimate:
+      type: object
+      additionalProperties: false
+      required: [time_min, page, line]
+      properties:
+        time_min: {type: string}
+        page: {type: integer, enum: [146, 147]}
+        line: {$ref: '#/components/schemas/MachiningLine'}
+
     TransitionInput:
       type: object
       additionalProperties: false
@@ -4549,8 +4573,17 @@ components:
         tool_row_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         allowance: {anyOf: [{$ref: '#/components/schemas/AllowanceInput'}, {type: 'null'}]}
         mode: {anyOf: [{$ref: '#/components/schemas/CutInput'}, {type: 'null'}]}
+        estimate: {anyOf: [{$ref: '#/components/schemas/SurfaceEstimateInput'}, {type: 'null'}]}
         manual_min: {anyOf: [{$ref: '#/components/schemas/MachiningPositive'}, {type: 'null'}]}
         manual_source: {anyOf: [{$ref: '#/components/schemas/MachiningSource'}, {type: 'null'}]}
+      allOf:
+        - if: {required: [estimate], properties: {estimate: {type: object}}}
+          then:
+            required: [surface_id]
+            properties:
+              surface_id: {type: string}
+              mode: {type: 'null'}
+              method: {enum: [turning, drilling, tapping, thread_turning, boring, reaming]}
       if: {properties: {method: {const: manual}}}
       then: {properties: {mode: {type: 'null'}, allowance: {type: 'null'}}}
       else: {properties: {manual_min: {type: 'null'}, manual_source: {type: 'null'}}}
@@ -4614,9 +4647,9 @@ components:
       required: [id, initial_mm, final_mm, total_per_side_mm, lines]
       properties:
         id: {$ref: '#/components/schemas/EngineeringKey'}
-        initial_mm: {type: string}
+        initial_mm: {type: [string, 'null']}
         final_mm: {type: string}
-        total_per_side_mm: {type: string}
+        total_per_side_mm: {type: [string, 'null']}
         lines: {type: array, items: {$ref: '#/components/schemas/MachiningLine'}}
 
     AllowanceResult:
@@ -4651,6 +4684,7 @@ components:
         id: {$ref: '#/components/schemas/EngineeringKey'}
         allowance: {anyOf: [{$ref: '#/components/schemas/AllowanceResult'}, {type: 'null'}]}
         mode: {anyOf: [{$ref: '#/components/schemas/CutResult'}, {type: 'null'}]}
+        estimate: {anyOf: [{$ref: '#/components/schemas/SurfaceEstimate'}, {type: 'null'}]}
         time_min: {type: [string, 'null']}
         machine: {anyOf: [{$ref: '#/components/schemas/MachineMatch'}, {type: 'null'}]}
         tool: {anyOf: [{$ref: '#/components/schemas/OperationTool'}, {type: 'null'}]}

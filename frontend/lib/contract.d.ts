@@ -1797,7 +1797,8 @@ export interface components {
             /** @enum {string} */
             shape: "round" | "tube" | "block" | "casting" | "forging";
             material: string;
-            density_kg_m3: components["schemas"]["MachiningPositive"];
+            /** @description При неизвестной плотности передайте null. Масса заготовки останется неопределённой. */
+            density_kg_m3: components["schemas"]["MachiningPositive"] | null;
             source: components["schemas"]["MachiningSource"];
             diameter_mm?: components["schemas"]["MachiningPositive"] | null;
             bore_mm?: components["schemas"]["MachiningPositive"] | null;
@@ -1815,11 +1816,11 @@ export interface components {
             /** @enum {string} */
             axis: "diameter" | "bore" | "length" | "width" | "height" | "local";
             nominal_mm: components["schemas"]["MachiningPositive"];
-            lower_mm: components["schemas"]["EngineeringDeviation"];
-            upper_mm: components["schemas"]["EngineeringDeviation"];
+            lower_mm: components["schemas"]["EngineeringDeviation"] | null;
+            upper_mm: components["schemas"]["EngineeringDeviation"] | null;
             source: components["schemas"]["MachiningSource"];
             evidence_id?: components["schemas"]["Id"] | null;
-        } & (unknown & unknown & unknown);
+        } & (unknown & unknown & unknown & unknown);
         /** @description Исходные составляющие минимального припуска на сторону в мкм. Для поверхностей вращения применяют rotation или centres, для плоскости — plane. */
         AllowanceBasis: {
             rz_um: components["schemas"]["MachiningDecimal"];
@@ -1855,6 +1856,18 @@ export interface components {
             table_feed_mm_min?: components["schemas"]["MachiningPositive"] | null;
             source: components["schemas"]["MachiningSource"];
         };
+        /** @description Укрупнённая оценка для группы одинаковых поверхностей. Диаметр берётся с привязанной поверхности. Не включается в нормирование. */
+        SurfaceEstimateInput: {
+            length_mm: components["schemas"]["MachiningPositive"];
+            count: number;
+            source: components["schemas"]["MachiningSource"];
+        };
+        SurfaceEstimate: {
+            time_min: string;
+            /** @enum {integer} */
+            page: 146 | 147;
+            line: components["schemas"]["MachiningLine"];
+        };
         /** @description Код перехода уникален в маршруте. Ресурсы проверяются по доступным станкам операции и закреплённым строкам склада. Для manual используйте время в минутах с основанием. Незавершённый переход можно сохранить для уточнения. */
         TransitionInput: {
             id: components["schemas"]["EngineeringKey"];
@@ -1867,9 +1880,10 @@ export interface components {
             tool_row_id?: components["schemas"]["Id"] | null;
             allowance?: components["schemas"]["AllowanceInput"] | null;
             mode?: components["schemas"]["CutInput"] | null;
+            estimate?: components["schemas"]["SurfaceEstimateInput"] | null;
             manual_min?: components["schemas"]["MachiningPositive"] | null;
             manual_source?: components["schemas"]["MachiningSource"] | null;
-        };
+        } & unknown;
         /** @description Идентификатор существующей операции, цех, участок, код и переходы по порядку. В черновике допускаются незаполненные реквизиты. */
         RoutingOperationInput: {
             id: components["schemas"]["Id"];
@@ -1906,9 +1920,9 @@ export interface components {
         /** @description Начальный и конечный размеры поверхности, суммарный припуск на сторону в мм. */
         SurfaceResult: {
             id: components["schemas"]["EngineeringKey"];
-            initial_mm: string;
+            initial_mm: string | null;
             final_mm: string;
-            total_per_side_mm: string;
+            total_per_side_mm: string | null;
             lines: components["schemas"]["MachiningLine"][];
         };
         /** @description Номинальные размеры до и после перехода в мм, предельные припуски в мм на сторону. */
@@ -1931,6 +1945,7 @@ export interface components {
             id: components["schemas"]["EngineeringKey"];
             allowance: components["schemas"]["AllowanceResult"] | null;
             mode: components["schemas"]["CutResult"] | null;
+            estimate?: components["schemas"]["SurfaceEstimate"] | null;
             time_min: string | null;
             machine: components["schemas"]["MachineMatch"] | null;
             tool: components["schemas"]["OperationTool"] | null;

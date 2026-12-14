@@ -245,6 +245,28 @@ def _transition(step, tr, result, surface, index, sources):
         )
     if mode := result.get("mode"):
         lines += _rows("О", (262,), [_mode(mode)])
+    elif estimate := result.get("estimate"):
+        line = estimate["line"]
+        lines += _rows(
+            "О",
+            (262,),
+            [
+                _join(
+                    "Укрупнённая оценка",
+                    line["label"],
+                    f"{_number(estimate['time_min'])} мин",
+                    "В нормы не входит",
+                )
+            ],
+        )
+        sources(
+            marker,
+            _join(
+                f"Горбацевич и Шкред, 2007, прил. 1, с. {estimate['page']}",
+                f"{line['formula']} = {line['substitution']} = {_number(line['value'])} мин",
+                (tr.get("estimate") or {}).get("source"),
+            ),
+        )
     if (machine := result.get("machine")) and machine != step.get("machine"):
         lines += _rows("О", (262,), ["Оборудование перехода · " + _machine(machine)])
     if tool := result.get("tool"):
@@ -480,13 +502,18 @@ def _content(card, plan):
                 blank.get("material"),
                 _dimensions(stock),
                 _values(stock, [("mass_kg", "масса", " кг"), ("volume_cm3", "объём", " см³")]),
-                _values(blank, [("density_kg_m3", "плотность", " кг/м³")]),
+                _values(blank, [("density_kg_m3", "плотность", " кг/м³")]) or "Плотность не задана",
                 blank.get("source"),
             ),
         )
     elif material := _field(card, "material"):
         sources("Материал детали", material)
     for key, s in surfaces.items():
+        # Older drafts used zero for an unknown allowance and repeated the
+        # finished size as the initial size. A real calculated allowance is positive.
+        size = sizes.get(key, {})
+        if size.get("total_per_side_mm") == "0":
+            size = {}
         sources(
             "Поверхность",
             _join(
@@ -499,8 +526,9 @@ def _content(card, plan):
                         ("upper_mm", "верхнее", " мм"),
                     ],
                 ),
+                "Отклонения не заданы" if s.get("lower_mm") is None else None,
                 _values(
-                    sizes.get(key, {}),
+                    size,
                     [
                         ("initial_mm", "исходный", " мм"),
                         ("total_per_side_mm", "Z на сторону", " мм"),

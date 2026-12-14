@@ -431,6 +431,73 @@ def test_new_stock_tool_types_can_be_pinned_to_operations(client, draft):
         assert save(client, card, step).status_code == 200
 
 
+def test_draft_estimate_uses_the_linked_surface_and_stays_out_of_production_times(client, route):
+    card, url, data, _ = route
+    inputs = data["inputs"]
+    inputs["blank"]["density_kg_m3"] = None
+    face = inputs["surfaces"][0]
+    face.update(lower_mm=None, upper_mm=None, nominal_mm="53.25")
+    op = inputs["operations"][0]
+    op["transitions"] = op["transitions"][:1]
+    move = op["transitions"][0]
+    move.update(
+        allowance=None,
+        mode=None,
+        estimate={"length_mm": "23.5", "count": 2, "source": "Контрольный эскиз, с. 2"},
+    )
+    saved = commit(client, card, data)
+    work = client.get(url).json()
+    assert work["engineering"] == saved["plan_edit"]["engineering"]
+    assert not work["route_check"]["complete"]
+    assert work["engineering"]["blank"]["mass_kg"] is None
+    assert work["engineering"]["surfaces"][0]["initial_mm"] is None
+    row = work["engineering"]["operations"][0]
+    assert row["basic_min"] is None and row["transitions"][0]["time_min"] is None
+    assert row["transitions"][0]["estimate"]["time_min"] == "0.425468"
+
+
+def test_lathe_boring_reference_not_offered_for_a_milling_centre(client, ready):
+    step = manual("milling")
+    saved = save(client, ready, step).json()
+    payload = {
+        "version": saved["version"],
+        "equipment_version_id": None,
+        "inputs": {
+            "surfaces": [
+                {
+                    "id": "bore",
+                    "name": "Посадка",
+                    "kind": "inner",
+                    "axis": "local",
+                    "nominal_mm": "21",
+                    "lower_mm": None,
+                    "upper_mm": None,
+                    "source": "Сечение А",
+                }
+            ],
+            "operations": [
+                {
+                    "id": step["id"],
+                    "shop": "",
+                    "station": "",
+                    "code": "",
+                    "transitions": [
+                        {
+                            "id": "a",
+                            "method": "boring",
+                            "title": "Расточить",
+                            "surface_id": "bore",
+                            "setup": "А",
+                            "estimate": {"length_mm": "8", "count": 1, "source": "Эскиз 7"},
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    assert client.post(ready + "/process-plan/engineering/preview", json=payload).status_code == 422
+
+
 def test_educational_route_is_locked_until_explicitly_reopened(client, route):
     card, url, data, _ = route
     commit(client, card, data)

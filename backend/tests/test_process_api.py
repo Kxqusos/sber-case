@@ -71,6 +71,42 @@ def test_unknown_drawing_and_private_access(client, draft):
     assert client.get(url).status_code == 404
 
 
+@pytest.mark.parametrize(
+    "field,value,raw,confirmed",
+    [
+        ("length", "367", "", True),
+        ("length", "367", "367", False),
+        ("material", "БрАЖ9", "", False),
+        ("diameter", "62H7", "", False),
+        ("diameter", "62h7", "Ø62H7", False),
+        ("thread", "M8-6H", "M8-6g", False),
+        ("coating", "Хтв.50", "Покрытие не требуется.", False),
+        ("nitriding", "Азотировать поверхность.", "Другая запись", False),
+    ],
+)
+def test_unknown_drawing_rejects_empty_or_irrelevant_marks(
+    client, draft, field, value, raw, confirmed
+):
+    from app.db import engine
+    from app.evidence import EvidenceInput, insert
+
+    root, card, drawing = draft
+    with engine.begin() as db:
+        region = EvidenceInput(address={"type": "pdf", "page": 1, "bbox": [0.2, 0.3, 0.06, 0.02]})
+        ref = insert(db, root.rsplit("/", 1)[-1], drawing, region, raw)
+        source = {"value": value, "evidence_ids": [ref["id"]]}
+        if field == "length":
+            source["unit"] = "mm"
+        reading = {
+            "field": field,
+            "confirmed": confirmed,
+            "accepted" if confirmed else "proposed": source,
+        }
+        set_readings(db, drawing, "unknown", [reading])
+    plan = client.get(card + "/process-plan").json()
+    assert not plan["operations"] and plan["part_kind"] == "unknown"
+
+
 def test_legacy_card_uses_pdf_layout_without_modifying_the_saved_version(
     client, draft, monkeypatch
 ):

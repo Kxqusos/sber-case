@@ -1,11 +1,13 @@
 """Evidence-bound suggestions and equipment screening for editable process plans."""
 
+import re
 from decimal import Decimal
 from typing import Literal
 
+from app import annotations, stock
 from app.machines import match_machines
 
-PROFILE = "route-study-4"
+PROFILE = "route-study-5"
 OperationKind = Literal[
     "preparation",
     "turning",
@@ -31,6 +33,38 @@ LABELS = {
     "allowed_defects": "Условия для остальных поверхностей",
 }
 UNITS = {"mm": "мм", "kg": "кг", "%": "%"}
+GENERIC_LABELS = {"diameter": "Диаметр с полем допуска", "coating": "Покрытие"}
+
+
+def _generic_feature(key, reading):
+    """Without a part profile, use only explicit, interpretable marks with references."""
+    links = reading.get("evidence_ids")
+    if not links:
+        return False
+    value = (reading.get("value") or "").strip()
+    if key == "thread":
+        return bool(stock.marking(value)) if value else len(links) > 1
+    if not value:
+        return False
+    if key == "diameter":
+        return annotations.has_fit(value.lstrip("Ø⌀"))
+    if key == "material":
+        return bool(re.fullmatch(r"(?=.*\d)[\w-]{1,80}", value))
+    if key in {"mass", "contact_patch"}:
+        return (
+            reading.get("unit") == ("kg" if key == "mass" else "%")
+            and bool(re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]+)?", value))
+            and Decimal(value) > 0
+            and (key != "contact_patch" or Decimal(value) <= 100)
+        )
+    if key == "coating":
+        return not re.search(
+            r"\b(?:нет|без покрытия|не наносить|не требуется)\b|^[-–—]$", value, re.IGNORECASE
+        )
+    if key in {"casting_accuracy", "nitriding", "prohibited_defects", "allowed_defects"}:
+        return annotations._clause_type(value) == key
+    # A name, a length or an unsupported end type alone cannot indicate a process.
+    return False
 
 
 def _display(key, reading):
@@ -86,8 +120,11 @@ def thread_text(ambiguous):
 def build_operations(kind, fields, rows):
     """Emit only steps with a local source. Preserve separate checks for exceptions."""
     operations = []
-    if kind not in {"shaft", "housing"}:
+    if kind not in {"shaft", "housing", "unknown"}:
         return operations
+    generic = kind == "unknown"
+    if generic:
+        fields = {k: v for k, v in fields.items() if _generic_feature(k, v)}
 
     def add(operation, title, surface, description, keys, needs=(), *, screen=True):
         present = [k for k in keys if k in fields]
@@ -101,7 +138,8 @@ def build_operations(kind, fields, rows):
             ids.update(dict.fromkeys(reading["evidence_ids"]))
             scope = reading.get("scope")
             suffix = f" ({scope})" if scope and key != "contact_patch" else ""
-            reasons.append(f"{LABELS[key]} — {_display(key, reading)}{suffix}")
+            label = GENERIC_LABELS.get(key, LABELS[key]) if generic else LABELS[key]
+            reasons.append(f"{label} — {_display(key, reading)}{suffix}")
         machines = machine_options(operation, fields, rows) if screen else []
         if (
             rows
@@ -131,11 +169,11 @@ def build_operations(kind, fields, rows):
             }
         )
 
-    if kind == "housing" and fields.get("casting_accuracy", {}).get("value"):
+    if (kind == "housing" or generic) and fields.get("casting_accuracy", {}).get("value"):
         add(
             "casting",
             "Подбор отливки",
-            "Заготовка корпуса",
+            "Заготовка" if generic else "Заготовка корпуса",
             "Сверить материал и точность отливки с возможностями литейного участка.",
             ("material", "casting_accuracy", "mass"),
             (
@@ -177,7 +215,19 @@ def build_operations(kind, fields, rows):
                 ("Уточнить профиль, способ обработки и специальную оснастку.",),
                 screen=False,
             )
-    elif any(fields.get(k, {}).get("value") for k in ("prohibited_defects", "allowed_defects")):
+    elif generic and fields.get("diameter"):
+        add(
+            "turning",
+            "Выбор способа обработки диаметра",
+            "Поверхность по размерной надписи",
+            "Проверить, к какой поверхности относится диаметр. Рассмотреть точение или растачивание после сверки вида.",
+            ("diameter",),
+            ("Уточнить геометрию, базирование и требуемую точность до выбора станка.",),
+            screen=False,
+        )
+    elif kind == "housing" and any(
+        fields.get(k, {}).get("value") for k in ("prohibited_defects", "allowed_defects")
+    ):
         add(
             "milling",
             "Обработка поверхностей корпуса",
@@ -209,14 +259,16 @@ def build_operations(kind, fields, rows):
     if coating and coating.casefold().strip() not in {"нет", "без покрытия", "-", "—", "–"}:
         add(
             "finishing",
-            "Покрытие поверхности Л",
-            "Поверхность Л",
-            "Сверить обозначение покрытия со строкой выбранного исполнения.",
+            "Проверка покрытия" if generic else "Покрытие поверхности Л",
+            "Участок по обозначению покрытия" if generic else "Поверхность Л",
+            "Сверить обозначение покрытия и границы участка с чертежом."
+            if generic
+            else "Сверить обозначение покрытия со строкой выбранного исполнения.",
             ("coating",),
             ("Уточнить подготовку поверхности и положение операции в маршруте.",),
             screen=False,
         )
-    if kind == "housing":
+    if kind == "housing" or generic:
         for key, title, surface in (
             ("prohibited_defects", "Контроль запрещённых дефектов", "Зоны с запретом дефектов"),
             (
@@ -233,7 +285,7 @@ def build_operations(kind, fields, rows):
                 (key,),
                 ("Подтвердить границы действия требования на чертеже.",),
             )
-    else:
+    if kind == "shaft" or generic:
         add(
             "inspection",
             "Контроль прилегания",

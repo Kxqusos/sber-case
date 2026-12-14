@@ -10,6 +10,38 @@ _GRADE = re.compile(r"(?=.*\d)[\w-]+")
 _METAL = {"сталь", "чугун", "сплав"}
 _THREAD = re.compile(r"[MМ]\d+(?:[.,]\d+)?(?:[×хxХX]\d+(?:[.,]\d+)?)?[-−–]\d{1,2}[HНG]")
 _HOLES = re.compile(r"\d+отв(?:ерсти[яйе])?\.?$", re.IGNORECASE)
+_FIT = re.compile(
+    r"(?P<size>(?:[1-9]\d{0,5}|0)(?:[.,]\d{1,6})?)"
+    r"(?:[a-hjkmnprstuvxyzA-HJKMNPRSTUVXYZНн]|js|JS|cd|CD|ef|EF|fg|FG|z[abc]|Z[ABC])(?:[1-9]|1[0-8])"
+)
+
+
+def has_fit(label: str) -> bool:
+    """A complete tolerance designation. Preserve case, which distinguishes H7 from h7."""
+    fit = _FIT.fullmatch(label)
+    return bool(fit and fit["size"].strip("0.,"))
+
+
+def isolated_diameter(words: list[Span]) -> Span | None:
+    """Use a unique, isolated dimension with a fit. Ignore a diameter embedded in a note."""
+    candidates = []
+    marks = [word for word in words if word.text.startswith(("Ø", "⌀")) and has_fit(word.text[1:])]
+    if len(marks) > 128:
+        return None
+    for word in marks:
+        if any(
+            neighbor != word
+            and neighbor.rotation == word.rotation
+            and abs(neighbor.cy - word.cy) < word.h * 0.6
+            and neighbor.x < word.right + word.h
+            and neighbor.right > word.x - word.h
+            for neighbor in words
+        ):
+            continue
+        candidates.append(word)
+        if len(candidates) > 1:
+            return None
+    return combine(candidates, padding=0.25) if candidates else None
 
 
 def _lines(words: list[Span], height: float):
@@ -96,6 +128,8 @@ def _clause_type(text: str) -> str | None:
             return "prohibited_defects"
         if re.search(r"допуска|разреш", text):
             return "allowed_defects"
+    if re.match(r"\d+[.)]\s*покрытие\b", text):
+        return "coating"
     return None
 
 

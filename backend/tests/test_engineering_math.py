@@ -55,6 +55,7 @@ MANUAL = {
 }
 OP = {"id": "auto-turning", "shop": "01", "station": "02", "code": "01", "transitions": [STEP]}
 STUDY = {"blank": BLANK, "surfaces": [SURFACE], "operations": [OP]}
+ESTIMATE = {"length_mm": "12.5", "count": 2, "source": "Эскиз, учебная длина"}
 
 
 def study(*steps, surface=SURFACE, blank=BLANK):
@@ -280,6 +281,137 @@ def test_missing_dimensions_and_missing_allowance_are_reported():
     assert not result["complete"] and result["blank"]["mass_kg"] is None
     assert any(issue["transition_id"] == "t1" for issue in result["issues"])
     assert result["operations"][0]["basic_min"] == "0.5"
+
+
+def test_unknown_limits_and_density_remain_unknown_in_the_draft():
+    surface = SURFACE | {"lower_mm": None, "upper_mm": None}
+    blank = BLANK | {"diameter_mm": "50", "density_kg_m3": None}
+    result = study(STEP | {"allowance": None}, surface=surface, blank=blank)
+    assert not result["complete"]
+    assert result["blank"]["volume_cm3"] == "196.349541"
+    assert result["blank"]["mass_kg"] is None
+    assert any("плотност" in issue["message"].lower() for issue in result["issues"])
+    assert any(i["surface_id"] == "s1" and "отклонен" in i["message"] for i in result["issues"])
+    (row,) = result["surfaces"]
+    assert row["final_mm"] == "46"
+    assert row["initial_mm"] is row["total_per_side_mm"] is None
+    assert not row["lines"]
+    with pytest.raises(ValueError):
+        study(STEP, surface=surface, blank=blank)
+    for field in ("lower_mm", "upper_mm"):
+        with pytest.raises(ValidationError):
+            em.SurfaceInput(**(SURFACE | {field: None}))
+        with pytest.raises(ValidationError):
+            em.SurfaceInput(**{k: v for k, v in SURFACE.items() if k != field})
+    for density in ("0", "-1", ""):
+        with pytest.raises(ValidationError):
+            em.BlankInput(**(blank | {"density_kg_m3": density}))
+
+
+def test_incomplete_chain_does_not_skip_a_missing_allowance():
+    gap = STEP | {"id": "missing", "allowance": None}
+    result = study(STEP, gap, STEP | {"id": "last"})
+    first, middle, last = result["operations"][0]["transitions"]
+    assert last["allowance"]["before_mm"] == "47"
+    assert first["allowance"] is middle["allowance"] is None
+    assert result["blank"]["dimensions"]["diameter_mm"] is None
+    assert result["blank"]["mass_kg"] is None
+    assert result["surfaces"][0]["initial_mm"] is None
+    assert result["surfaces"][0]["total_per_side_mm"] is None
+    assert not result["surfaces"][0]["lines"]
+
+
+@pytest.mark.parametrize(
+    "method,kind,diameter,coefficient,page,minutes",
+    [
+        ("turning", "outer", "40", "0,17", 146, "0.17"),
+        ("drilling", "inner", "10", "0,52", 146, "0.13"),
+        ("boring", "inner", "20", "0,18", 146, "0.09"),
+        ("reaming", "inner", "20", "0,86", 146, "0.43"),
+        ("tapping", "inner", "10", "0,4", 147, "0.1"),
+        ("tapping", "inner", "24", "0,4", 147, "0.24"),
+        ("thread_turning", "outer", "32", "19", 147, "15.2"),
+        ("thread_turning", "outer", "120", "19", 147, "57"),
+    ],
+)
+def test_reference_estimate_is_for_all_surfaces_but_never_supplies_basic_time(
+    method, kind, diameter, coefficient, page, minutes
+):
+    surface = SURFACE | {
+        "kind": kind,
+        "axis": "local",
+        "nominal_mm": diameter,
+        "lower_mm": None,
+        "upper_mm": None,
+    }
+    step = STEP | {"method": method, "mode": None, "allowance": None, "estimate": ESTIMATE}
+    result = study(step, MANUAL, surface=surface)
+    assert not result["complete"]
+    assert any(
+        "режим" in i["message"] and i["transition_id"] == step["id"] for i in result["issues"]
+    )
+    op = result["operations"][0]
+    row, manual = op["transitions"]
+    assert op["basic_min"] is row["time_min"] is row["mode"] is None
+    assert manual["time_min"] == "1.25"
+    est = row["estimate"]
+    assert est["time_min"] == est["line"]["value"] == minutes
+    assert est["page"] == page and est["line"]["unit"] == "мин"
+    assert est["line"]["substitution"].startswith(f"{coefficient} × {diameter} × 12,5 × 2")
+    assert result["surfaces"][0]["initial_mm"] is result["surfaces"][0]["total_per_side_mm"] is None
+    saved = result["inputs"]["operations"][0]
+    assert saved["transitions"][0]["estimate"] == ESTIMATE
+    with pytest.raises(ValueError):
+        em.duration(saved)
+
+
+@pytest.mark.parametrize(
+    "method,kind,d",
+    [
+        ("tapping", "inner", "9.999999"),
+        ("tapping", "inner", "24.000001"),
+        ("thread_turning", "outer", "31.99"),
+        ("thread_turning", "outer", "120.01"),
+        ("turning", "plane", "25"),
+        ("drilling", "outer", "25"),
+        ("reaming", "outer", "20"),
+        ("boring", "outer", "20"),
+        ("tapping", "outer", "12"),
+        ("thread_turning", "inner", "48"),
+    ],
+)
+def test_estimate_rejects_wrong_diameter_or_surface(method, kind, d):
+    step = STEP | {"method": method, "mode": None, "allowance": None, "estimate": ESTIMATE}
+    with pytest.raises(ValueError):
+        study(step, surface=SURFACE | {"kind": kind, "axis": "local", "nominal_mm": d})
+
+
+def test_estimate_needs_a_source_and_excludes_explicit_mode_and_unsupported_methods():
+    data = STEP | {"mode": None, "allowance": None, "estimate": ESTIMATE}
+    for change in (
+        {"surface_id": None},
+        {"mode": STEP["mode"]},
+        *({"method": m} for m in ("manual", "milling", "countersinking", "grinding")),
+        *(
+            {"estimate": ESTIMATE | {name: v}}
+            for name, v in (
+                ("length_mm", "0"),
+                ("count", 0),
+                ("count", 10001),
+                ("count", True),
+                ("source", "  "),
+            )
+        ),
+    ):
+        with pytest.raises(ValidationError):
+            em.TransitionInput(**(data | change))
+
+
+def test_preserve_legacy_transition_basis_when_no_estimate_is_used():
+    result = study(STEP | {"estimate": None})
+    stored = result["inputs"]["operations"][0]
+    assert "estimate" not in stored["transitions"][0]
+    assert em.duration(stored) == Decimal("0.5")
 
 
 @pytest.mark.parametrize(

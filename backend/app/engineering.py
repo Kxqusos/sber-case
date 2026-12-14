@@ -59,6 +59,8 @@ def _resource(step, move, result, surface, issues):
 
     if move.method != "manual" and move.method not in METHODS.get(step["kind"], set()):
         reject("Способ обработки не соответствует виду операции.")
+    if move.estimate and move.method == "boring" and step["kind"] != "turning":
+        reject("Коэффициент растачивания на с. 146 применим только к токарному станку.")
     if move.machine_evidence_id:
         machine = plan_edit.candidate(step["machines"], move.machine_evidence_id)
         if not machine:

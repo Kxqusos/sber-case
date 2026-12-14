@@ -17,6 +17,7 @@ type Transition = Operation["transitions"][number];
 type Method = Transition["method"];
 type Allowance = NonNullable<Transition["allowance"]>;
 type Mode = NonNullable<Transition["mode"]>;
+type Estimate = NonNullable<Transition["estimate"]>;
 type Study = Schema["EngineeringStudy"];
 type Result = Study["operations"][number]["transitions"][number];
 type Issue = Study["issues"][number];
@@ -46,6 +47,11 @@ const methods: Record<Method, string> = {
   thread_turning: "Резьба резцом", boring: "Растачивание", reaming: "Развёртывание",
   countersinking: "Зенкерование", grinding: "Шлифование", manual: "Ручной переход",
 };
+const estimates: Partial<Record<Method, string>> = {
+  turning: "Черновое точение, один проход", drilling: "Сверление",
+  tapping: "Нарезание метчиком, Ø10–24 мм", thread_turning: "Нарезание резьбы на валу, Ø32–120 мм",
+  boring: "Растачивание на токарном станке", reaming: "Чистовое развёртывание",
+};
 const choices: Partial<Record<Step["kind"], Method[]>> = {
   turning: ["turning", "boring", "drilling", "reaming", "countersinking", "thread_turning"],
   milling: ["milling", "drilling", "boring", "reaming", "countersinking", "tapping"],
@@ -55,7 +61,8 @@ const choices: Partial<Record<Step["kind"], Method[]>> = {
 const isThread = (method: Method) => method === "tapping" || method === "thread_turning";
 const newId = () => crypto.randomUUID();
 const mm = (value: string) => formatValue(value, "mm");
-const minutes = (value?: string | null) => value ? formatValue(value) + " мин" : "Нет времени";
+const minutes = (value?: string | null) => value ? formatValue(value) + " мин" : "Время не задано";
+const transitionTime = (result?: Result) => result?.estimate ? "Оценка ≈ " + minutes(result.estimate.time_min) : minutes(result?.time_min);
 const axisName = (key: string) => axes[key.slice(0, -3) as Surface["axis"]];
 const scan = (id: string) => projectPath + "/evidence/" + encodeURIComponent(id) + "/image";
 const pages = (method: Method) => {
@@ -88,7 +95,7 @@ function needsReview(inputs: Inputs) {
   const example = (value?: string | null) => value?.trim().toLowerCase().startsWith("учебный пример");
   return example(inputs.blank?.source) || inputs.surfaces.some((s) => example(s.source)) ||
     inputs.operations.some((op) => op.transitions.some((t) =>
-      example(t.manual_source) || example(t.allowance?.source) || example(t.mode?.source)));
+      example(t.manual_source) || example(t.allowance?.source) || example(t.mode?.source) || example(t.estimate?.source)));
 }
 
 function Issues({ study, jump }: { study: Study; jump?: (location: Location) => void }) {
@@ -116,15 +123,16 @@ export function EngineeringSummary({ study, handbookId, compact, inEditor }: {
   const stock = inputs.blank;
   const totals = inputs.operations.reduce((total, op) => total + op.transitions.length, 0);
   const trace = <>
-    {stock && <p>{stock.material} · {formatValue(stock.density_kg_m3)} кг/м³ · {stock.source}</p>}
+    {stock && <p>{stock.material} · {stock.density_kg_m3 ? formatValue(stock.density_kg_m3) + " кг/м³" : "Плотность не задана"} · {stock.source}</p>}
     {blank && <Protocol compact lines={blank.lines} />}
     {inputs.surfaces.map((s) => {
       const result = study.surfaces.find((row) => row.id === s.id);
       return <div key={s.id} className="eng-surface-result">
-        <b>{s.name}</b> · {axes[s.axis]} · {result && formatValue(result.initial_mm) + " → "}{mm(s.nominal_mm)}
-        {" "}({formatValue(s.lower_mm)} … {formatValue(s.upper_mm)}){result && " · Z на сторону " + mm(result.total_per_side_mm)}
+        <b>{s.name}</b> · {axes[s.axis]} · {result?.initial_mm != null && limits(s) ? formatValue(result.initial_mm) + " → " : ""}{mm(s.nominal_mm)}
+        {limits(s) ? " (" + formatValue(s.lower_mm) + " … " + formatValue(s.upper_mm) + ")" : " · Допуск не задан"}
+        {result?.total_per_side_mm != null && limits(s) && " · Z на сторону " + mm(result.total_per_side_mm)}
         <p>{s.source}{s.evidence_id && <> · <a target="_blank" rel="noopener noreferrer" href={scan(s.evidence_id)}>Чертёж</a></>}</p>
-        {result && <Protocol compact lines={result.lines} />}
+        {result && limits(s) && <Protocol compact lines={result.lines} />}
       </div>;
     })}
     {inputs.surfaces.length > 0 && <Book id={handbookId} numbers={allowancePages} />}
@@ -138,7 +146,8 @@ export function EngineeringSummary({ study, handbookId, compact, inEditor }: {
       </div>
       {blank && stock && <div className="eng-facts">
         {dimensions[stock.shape].map((key) => <span key={key}>{axisName(key)} · {blank.dimensions[key] ? mm(blank.dimensions[key]) : "—"}</span>)}
-        {blank.volume_cm3 && <span>Объём · {formatValue(blank.volume_cm3)} см³</span>}
+        <span>Объём · {blank.volume_cm3 ? formatValue(blank.volume_cm3) + " см³" : "нет данных"}</span>
+        {!blank.mass_kg && <span>Масса не рассчитана</span>}
       </div>}
       <small>Поверхностей {inputs.surfaces.length} · Переходов {totals}{!!issues.length && " · Уточнить " + issues.length}</small>
       {compact ? trace : <details><summary>Размеры, расчёты и проверка</summary>{trace}</details>}
@@ -149,7 +158,7 @@ export function EngineeringSummary({ study, handbookId, compact, inEditor }: {
 function TransitionResult({ row, result, surface, compact, handbookId }: {
   row: Transition; result: Result; surface?: Surface; compact?: boolean; handbookId?: string | null;
 }) {
-  const { machine, tool, allowance, mode } = result;
+  const { machine, tool, allowance, mode, estimate } = result;
   return (
     <div className="eng-transition-result">
       <div className="eng-facts">
@@ -162,6 +171,13 @@ function TransitionResult({ row, result, surface, compact, handbookId }: {
         {allowance && <span>{formatValue(allowance.before_mm)} → {mm(allowance.after_mm)} · Z на сторону {formatValue(allowance.minimum_mm)}…{mm(allowance.maximum_mm)}</span>}
         {mode && <span>{formatValue(mode.rpm)} об/мин · {formatValue(mode.speed_m_min)} м/мин · {formatValue(mode.feed_mm_min)} мм/мин</span>}
       </div>
+      {estimate && <div className="eng-estimate">
+        <b>Укрупнённая оценка · {estimates[row.method]}</b>
+        <p>{estimate.line.formula} · {estimate.line.substitution} ≈ <strong>{minutes(estimate.time_min)}</strong></p>
+        <span>{row.estimate?.source} · В нормы Тшт и Тпз не входит.</span>
+        {handbookId ? <Book id={handbookId} numbers={[estimate.page]} /> :
+          <small>Горбацевич и Шкред · 2007 · с. {estimate.page}</small>}
+      </div>}
       {(allowance || mode || row.manual_source) && <Protocol compact={compact} lines={[...(allowance?.lines ?? []), ...(mode?.lines ?? [])]}>
         {row.allowance && <p>Припуск · {row.allowance.source}</p>}
         {row.mode && <p>Режим · {row.mode.source}</p>}
@@ -188,7 +204,7 @@ export function TransitionList({ study, operationId, compact, handbookId }: {
         const computed = result.transitions.find((r) => r.id === row.id);
         return <div key={row.id} className="eng-item">
           <div className="review-between">
-            <b>{i + 1}. Установ {row.setup} · {row.title}</b><span>{minutes(computed?.time_min)}</span>
+            <b>{i + 1}. Установ {row.setup} · {row.title}</b><span>{transitionTime(computed)}</span>
           </div>
           {computed && <TransitionResult row={row} result={computed} compact={compact} handbookId={handbookId}
             surface={study.inputs.surfaces.find((s) => s.id === row.surface_id)} />}
@@ -200,11 +216,11 @@ export function TransitionList({ study, operationId, compact, handbookId }: {
 
 function rowFor(method: Method): Transition {
   return { id: newId(), title: "", method, setup: "", surface_id: null, machine_evidence_id: null,
-    tool_row_id: null, allowance: null, mode: null, manual_min: null, manual_source: null };
+    tool_row_id: null, allowance: null, mode: null, estimate: null, manual_min: null, manual_source: null };
 }
 
 function surfaceFor(kind: Surface["kind"]): Surface {
-  return { id: newId(), name: "", kind, axis: directions[kind][0], nominal_mm: "", lower_mm: "", upper_mm: "",
+  return { id: newId(), name: "", kind, axis: directions[kind][0], nominal_mm: "", lower_mm: null, upper_mm: null,
     source: "", evidence_id: null };
 }
 
@@ -341,7 +357,7 @@ function StockFields({ value, set }: { value: Stock | null; set: (blank: Stock |
   function shape(next: Stock["shape"] | "") {
     if (value && !window.confirm("Сменить вид заготовки и очистить её размеры?")) return;
     set(next ? { shape: next, material: value?.material ?? "", source: value?.source ?? "",
-      density_kg_m3: value?.density_kg_m3 ?? "" } : null);
+      density_kg_m3: value?.density_kg_m3 ?? null } : null);
   }
   return <div className="eng-fields">
     <div className="eng-grid">
@@ -353,7 +369,8 @@ function StockFields({ value, set }: { value: Stock | null; set: (blank: Stock |
       </label>
       {value && <>
         <Field label="Материал" type="text" max={100} value={value.material} set={(material) => set({ ...value, material })} />
-        <Field label="Плотность, кг/м³" value={value.density_kg_m3} set={(density_kg_m3) => set({ ...value, density_kg_m3 })} />
+        <Field label="Плотность, кг/м³" value={value.density_kg_m3} placeholder="Не задана"
+          set={(v) => set({ ...value, density_kg_m3: v || null })} />
       </>}
     </div>
     {value && <>
@@ -384,9 +401,12 @@ function SurfaceFields({ row, card, change, used }: {
     </div>
     <div className="eng-grid">
       <Field label="Готовый размер, мм" value={row.nominal_mm} set={(nominal_mm) => change({ nominal_mm })} />
-      <Field label="Нижнее отклонение, мм" value={row.lower_mm} set={(lower_mm) => change({ lower_mm })} />
-      <Field label="Верхнее отклонение, мм" value={row.upper_mm} set={(upper_mm) => change({ upper_mm })} />
+      <Field label="Нижнее отклонение, мм" value={row.lower_mm} placeholder="Не задано" set={(v) => change({ lower_mm: v || null })} />
+      <Field label="Верхнее отклонение, мм" value={row.upper_mm} placeholder="Не задано" set={(v) => change({ upper_mm: v || null })} />
     </div>
+    {!limits(row) && <small className="eng-warn">{row.lower_mm == null && row.upper_mm == null ?
+      "Допуск не задан. Для расчёта припуска нужны оба отклонения." :
+      "Проверьте оба отклонения или оставьте оба поля пустыми."}</small>}
     {row.axis === "local" && <small>Местный размер не влияет на габариты заготовки.</small>}
     {used && <small>Чтобы сменить вид поверхности или удалить её, сначала снимите привязку в переходах.</small>}
     <Source label="Источник размера" value={row.source} set={(source) => change({ source })} />
@@ -482,6 +502,31 @@ function acceptsSurface(method: Method, surface: Surface) {
   return true;
 }
 
+function estimateIssue(method: Method, surface?: Surface) {
+  if (!surface) return "Для оценки выберите поверхность с диаметром.";
+  if (!estimates[method] || !acceptsSurface(method, surface)) return "Проверьте вид обработки и поверхность.";
+  const d = Number(surface.nominal_mm);
+  if (method === "thread_turning" && (surface.kind !== "outer" || d < 32 || d > 120)) {
+    return "Оценка доступна для наружной резьбы на валу Ø32–120 мм.";
+  }
+  if (method === "tapping" && (d < 10 || d > 24)) return "Для метчика допустим диаметр резьбы 10–24 мм.";
+  return "";
+}
+
+function EstimateFields({ value, method, surface, change }: {
+  value: Estimate; method: Method; surface: Surface; change: Change<Estimate>;
+}) {
+  return <div className="eng-fields">
+    <small>{estimates[method]} · Ø{mm(surface.nominal_mm)}. Справочное время в нормы не входит.</small>
+    <div className="eng-grid">
+      <Field label="Длина обработки, мм" value={value.length_mm} set={(length_mm) => change({ length_mm })} />
+      <Field label="Одинаковых поверхностей" type="numeric" max={5} value={value.count || ""}
+        set={(v) => change({ count: Number(v) })} />
+    </div>
+    <Source label="Источник длины и количества" value={value.source} set={(source) => change({ source })} />
+  </div>;
+}
+
 function TransitionFields({ step, row, surfaces, change, book, geometry }: {
   step: Step; row: Transition; surfaces: Surface[]; change: Change<Transition>; book?: string | null; geometry: () => void;
 }) {
@@ -494,20 +539,23 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
   const options = [...(choices[step.kind] ?? []), "manual" as const];
   const allowance = row.allowance;
   const mode = row.mode;
+  const estimate = row.estimate;
+  const estimateError = row.method === "boring" && step.kind !== "turning" ?
+    "Для растачивания справочная оценка применима только к токарному станку." : estimateIssue(row.method, surface);
   return <div className="eng-fields">
     <div className="eng-grid">
       <Field label="Установ" max={60} type="text" placeholder="Например, А" value={row.setup} set={(setup) => change({ setup })} />
       <label>Метод<select value={row.method} onChange={(e) => {
-        if ((mode || allowance || row.manual_min || row.tool_row_id) &&
-          !window.confirm("Сменить метод и очистить режим, припуск, время и выбор инструмента?")) return;
+        if ((mode || allowance || estimate || row.manual_min || row.tool_row_id) &&
+          !window.confirm("Сменить метод и очистить режим, припуск, оценку, время и выбор инструмента?")) return;
         const method = e.target.value as Method;
-        change({ method, mode: null, allowance: null, tool_row_id: null,
+        change({ method, mode: null, estimate: null, allowance: null, tool_row_id: null,
           surface_id: surface && acceptsSurface(method, surface) ? surface.id : null,
           manual_min: null, manual_source: null });
       }}>{options.map((m) => <option key={m} value={m}>{methods[m]}</option>)}</select></label>
       <label>Поверхность<select value={row.surface_id ?? ""} onChange={(e) => {
-        if (allowance && !window.confirm("Сменить поверхность и очистить припуск?")) return;
-        change({ surface_id: e.target.value || null, allowance: null });
+        if ((allowance || estimate) && !window.confirm("Сменить поверхность и очистить припуск и оценку?")) return;
+        change({ surface_id: e.target.value || null, allowance: null, estimate: null });
       }}>
         <option value="">Не выбрана</option>
         {allowedSurfaces.map((s, i) => <option key={s.id} value={s.id}>{s.name || "Поверхность " + (i + 1)} · {mm(s.nominal_mm)}</option>)}
@@ -536,16 +584,28 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
       <Source label="Источник времени" value={row.manual_source} set={(v) => change({ manual_source: v || null })} />
     </div> : <>
       {surface && <>
-        <label className="eng-toggle"><input type="checkbox" checked={!!allowance} onChange={(e) =>
+        <label className="eng-toggle"><input type="checkbox" checked={!!allowance} disabled={!allowance && !limits(surface)} onChange={(e) =>
           change({ allowance: e.target.checked ? { per_side_mm: "", lower_mm: "", upper_mm: "", source: "" } : null })} />Припуск до перехода</label>
-        {allowance && <AllowanceFields row={allowance} surface={surface} book={book}
+        {!limits(surface) && <small className="eng-warn">Допуск не задан. Уточните отклонения у поверхности{allowance ? " или снимите припуск" : ""}.</small>}
+        {allowance && limits(surface) && <AllowanceFields row={allowance} surface={surface} book={book}
           change={(patch) => change({ allowance: { ...allowance, ...patch } })} />}
         {allowance && isThread(row.method) && <small>Проверьте размер поверхности. Диаметр резьбы и отверстия под резьбу различаются.</small>}
       </>}
-      <label className="eng-toggle"><input type="checkbox" checked={!!mode} onChange={(e) =>
-        change({ mode: e.target.checked ? defaultMode(row.method) : null })} />Режимы и основное время</label>
+      <label className="eng-toggle"><input type="checkbox" checked={!!mode} onChange={(e) => {
+        if (estimate && !window.confirm("Перейти к расчёту по режимам и очистить укрупнённую оценку?")) return;
+        change({ mode: e.target.checked ? defaultMode(row.method) : null, estimate: null });
+      }} />Режимы и основное время</label>
       {mode && <ModeFields row={mode} method={row.method} book={book}
         change={(patch) => change({ mode: { ...mode, ...patch } })} />}
+      {!mode && estimates[row.method] && <>
+        <label className="eng-toggle"><input type="checkbox" checked={!!estimate} disabled={!estimate && !!estimateError}
+          onChange={(e) => change({ estimate: e.target.checked ? { length_mm: "", count: 1, source: "" } : null })} />
+          Укрупнённая оценка
+        </label>
+        {estimateError && <small>{estimateError}</small>}
+        {estimate && surface && !estimateError && <EstimateFields value={estimate} method={row.method} surface={surface}
+          change={(patch) => change({ estimate: { ...estimate, ...patch } })} />}
+      </>}
     </>}
   </div>;
 }
@@ -553,9 +613,10 @@ function TransitionFields({ step, row, surfaces, change, book, geometry }: {
 const signed = (v: string) => /^-?(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/.test(v);
 const measure = (v?: string | null, zero = false) => !!v && !v.startsWith("-") && signed(v) && (zero || Number(v) > 0);
 const cited = (source?: string | null) => !!source && source.trim().length >= 3;
-const limits = (r: Surface | Allowance) => signed(r.lower_mm) && signed(r.upper_mm) && Number(r.lower_mm) <= Number(r.upper_mm);
+const limits = (r: Surface | Allowance) => r.lower_mm != null && r.upper_mm != null &&
+  signed(r.lower_mm) && signed(r.upper_mm) && Number(r.lower_mm) <= Number(r.upper_mm);
 
-function invalidTransition(t: Transition) {
+function invalidTransition(t: Transition, surface?: Surface) {
   if (!t.title.trim() || !t.setup.trim()) return "Заполните установ и содержание перехода.";
   if (t.method === "manual") {
     if ((t.manual_min || t.manual_source) && (!measure(t.manual_min) || !cited(t.manual_source))) {
@@ -565,12 +626,20 @@ function invalidTransition(t: Transition) {
   }
   const a = t.allowance;
   if (a) {
+    if (!surface || !limits(surface)) return "Задайте отклонения поверхности или снимите припуск.";
     if (!limits(a) || !cited(a.source)) return "Проверьте оба отклонения до перехода и источник припуска.";
     const b = a.analytic;
     if (b && ![b.rz_um, b.defect_um, b.deviation_um, b.setup_um].every((v) => measure(v, true))) {
       return "Заполните все составляющие припуска в мкм. При отсутствии укажите 0.";
     }
     if (!b && !measure(a.per_side_mm)) return "Укажите положительный припуск на сторону.";
+  }
+  if (t.estimate) {
+    const invalid = estimateIssue(t.method, surface);
+    if (invalid) return invalid;
+    if (!measure(t.estimate.length_mm) || t.estimate.count < 1 || t.estimate.count > 10000 || !cited(t.estimate.source)) {
+      return "Для оценки укажите положительную длину, количество от 1 до 10 000 и источник.";
+    }
   }
   const m = t.mode;
   if (!m) return "";
@@ -591,8 +660,11 @@ function invalidTransition(t: Transition) {
 function problem(inputs: Inputs, steps: Step[]) {
   const { blank, surfaces, operations } = inputs;
   if (blank) {
-    if (!blank.material.trim() || !measure(blank.density_kg_m3) || !cited(blank.source)) {
-      return { tab: "geometry", text: "Заполните материал, плотность и источник заготовки." };
+    if (!blank.material.trim() || !cited(blank.source)) {
+      return { tab: "geometry", text: "Укажите материал и источник заготовки." };
+    }
+    if (blank.density_kg_m3 != null && !measure(blank.density_kg_m3)) {
+      return { tab: "geometry", text: "Укажите плотность больше нуля или оставьте поле пустым." };
     }
     if (dimensions[blank.shape].some((key) => blank[key] != null && !measure(blank[key])) ||
         (blank.volume_cm3 != null && !measure(blank.volume_cm3))) {
@@ -600,13 +672,16 @@ function problem(inputs: Inputs, steps: Step[]) {
     }
   }
   for (const [i, s] of surfaces.entries()) {
-    if (!s.name.trim() || !cited(s.source) || !measure(s.nominal_mm) || !limits(s) || Number(s.nominal_mm) + Number(s.lower_mm) <= 0) {
-      return { tab: "geometry", row: s.id, text: "Поверхность " + (i + 1) + ". Проверьте название, размер, оба отклонения и источник." };
+    if (!s.name.trim() || !cited(s.source) || !measure(s.nominal_mm)) {
+      return { tab: "geometry", row: s.id, text: "Поверхность " + (i + 1) + ". Проверьте название, размер и источник." };
+    }
+    if ((s.lower_mm != null || s.upper_mm != null) && (!limits(s) || Number(s.nominal_mm) + Number(s.lower_mm) <= 0)) {
+      return { tab: "geometry", row: s.id, text: "Поверхность " + (i + 1) + ". Проверьте оба отклонения или очистите оба поля." };
     }
   }
   for (const [i, op] of operations.entries()) {
     for (const [j, t] of op.transitions.entries()) {
-      const error = invalidTransition(t);
+      const error = invalidTransition(t, surfaces.find((s) => s.id === t.surface_id));
       if (error) return { tab: op.id, row: t.id, text: "Операция " + steps[i].number + " · переход " + (j + 1) + ". " + error };
     }
   }
@@ -645,7 +720,8 @@ function Geometry({ card, inputs, update, active, jump, result, book }: {
           <button type="button" className="eng-open" aria-expanded={open}
             onClick={() => jump({ tab: "geometry", row: open ? undefined : s.id })}>
             <b>{i + 1}. {s.name || "Новая поверхность"}</b>
-            <span>{computed && formatValue(computed.initial_mm) + " → "}{s.nominal_mm ? mm(s.nominal_mm) : kinds[s.kind]}</span>
+            <span>{computed?.initial_mm != null && limits(s) && formatValue(computed.initial_mm) + " → "}
+              {s.nominal_mm ? mm(s.nominal_mm) : kinds[s.kind]}{!limits(s) && " · Допуск не задан"}</span>
             <Icon name="chevron-down1" />
           </button>
           <button type="button" className="eng-icon" disabled={used.has(s.id)} title="Удалить поверхность"
@@ -657,7 +733,7 @@ function Geometry({ card, inputs, update, active, jump, result, book }: {
         {open && <>
           <SurfaceFields card={card} row={s} used={used.has(s.id)}
             change={(patch) => update({ surfaces: surfaces.map((v) => v.id === s.id ? { ...s, ...patch } : v) })} />
-          {computed && <div className="eng-preview">
+          {computed?.total_per_side_mm != null && limits(s) && <div className="eng-preview">
             <b>Суммарный припуск на сторону · {mm(computed.total_per_side_mm)}</b>
             <Protocol lines={computed.lines}><Book id={book} numbers={allowancePages} /></Protocol>
           </div>}
@@ -710,7 +786,7 @@ function OperationFields({ step, op, inputs, set, jump, active, computed, book }
           <button type="button" className="eng-open" aria-expanded={open}
             onClick={() => jump({ tab: op.id, row: open ? undefined : t.id })}>
             <b>{i + 1}. {t.setup && t.setup + " · "}{t.title || methods[t.method]}</b>
-            <span>{result ? minutes(result.time_min) : surface?.name || "—"}</span><Icon name="chevron-down1" />
+            <span>{result ? transitionTime(result) : surface?.name || "—"}</span><Icon name="chevron-down1" />
           </button>
           {[-1, 1].map((n) => <button type="button" className={"eng-icon" + (n < 0 ? " up" : "")} key={n}
             disabled={!rows[i + n]} aria-label={"Переместить переход " + (i + 1) + (n < 0 ? " вверх" : " вниз")}

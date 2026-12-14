@@ -323,6 +323,15 @@ def _literal(page: int, key: str, span: Span) -> dict:
     }
 
 
+def thread_mark(text: str) -> str | None:
+    """Keep the internal thread marking separate from an adjacent hole count."""
+    holes = r"[1-9][0-9]*\s*отв(?:ерсти[яйе])?\.?"
+    match = re.fullmatch(rf"({holes}\s*)?([МM]\S+?)(\s+{holes})?", text, re.IGNORECASE)
+    if match and not (match[1] and match[3]) and stock.marking(match[2]):
+        return match[2]
+    return None
+
+
 def _text_mark(page: int, span: Span, key: str) -> dict:
     """Only parse complete, geometrically identified marks. Keep the original arrow and text."""
     result = {
@@ -347,10 +356,8 @@ def _text_mark(page: int, span: Span, key: str) -> dict:
         value = quote
     elif key == "thread":
         # A hole count may be above or below the mark. It is not a request for tools.
-        holes = r"[1-9][0-9]*\s*отв(?:ерсти[яйе])?\.?"
-        mark = re.fullmatch(rf"({holes}\s*)?([МM]\S+?)(\s+{holes})?", quote, re.IGNORECASE)
-        if mark and not (mark[1] and mark[3]) and stock.marking(mark[2]):
-            value = quote = mark[2]
+        if mark := thread_mark(quote):
+            value = quote = mark
     elif key == "contact_patch" and quote.count("%") == 1:
         match = re.search(rf"(?<![0-9.,+−–-])({numeric})\s*%", quote)
         if (
@@ -428,6 +435,16 @@ def _layout(
             cell = getattr(variant, key)
             if cell:
                 result.append({**_literal(page, key, cell), "related": list(row)})
+    elif sheet.kind == "unknown":
+        # A standalone fit and an explicit coating clause are not variant-table cells.
+        # Keep each coordinate and do not infer an outer surface or a named zone.
+        for key in drawing.TABLE_FIELDS:
+            marks = sheet.notes.get(key, [])
+            if len(marks) == 1:
+                reading = _literal(page, key, marks[0])
+                if key == "diameter":
+                    reading["value"] = marks[0].text[1:]
+                result.append(reading)
 
     view = sheet.views.get(figure)
     if view and view.length:
@@ -495,7 +512,15 @@ def _offline(path: Path, execution: str, figure: str, regions: list[dict]) -> li
         raise VisionError("model_unavailable")
     sheet = drawing.analyze(path, 1)
     if sheet.kind == "unknown" and not (sheet.views or sheet.variants):
-        raise VisionError("model_unavailable")
+        # A bare thread token alone could be a stock list. Require a leader
+        # count, another observable feature, or the drawing's own title block.
+        features = set(sheet.summary()["fields"])
+        if (
+            features == {"thread"}
+            and not sheet.designation
+            and not any("отв" in mark.text.casefold() for mark in sheet.notes["thread"])
+        ):
+            raise VisionError("model_unavailable")
     readings = _layout(path, sheet, execution, figure, None)
     if not any(item["value"] is not None for item in readings):
         raise VisionError("model_unavailable")

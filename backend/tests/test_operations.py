@@ -57,5 +57,24 @@ def test_housing_uses_separate_evidence_for_prohibitions_and_exceptions():
     assert [op["kind"] for op in plan] == ["casting", "milling", "inspection", "inspection"]
     assert "массу отливки" in " ".join(plan[0]["needs"])
     assert [op["evidence_ids"] for op in plan[-2:]] == [["forbidden"], ["other"]]
-    assert build_operations("unknown", fields, []) == []
+    generic = build_operations("unknown", fields, [])
+    assert [o["kind"] for o in generic] == ["casting", "inspection", "inspection"]
+    assert "корпус" not in str(generic).lower()
+    assert generic[1]["evidence_ids"] == ["forbidden"]
     assert build_operations("housing", {}, []) == []
+
+
+def test_generic_route_requires_observable_features():
+    assert build_operations("unknown", {"length": reading("75", unit="mm")}, []) == []
+    assert (
+        build_operations(
+            "unknown", {"diameter": reading("75"), "shaft_end": reading("шлицевой")}, []
+        )
+        == []
+    )
+    assert build_operations("unknown", {"material": reading("случайный текст")}, []) == []
+    assert build_operations("unknown", {"thread": reading("M8-6H", evidence_ids=[])}, []) == []
+    assert build_operations("unknown", {"coating": reading("нет")}, []) == []
+    (step,) = build_operations("unknown", {"diameter": reading("62H7")}, [])
+    assert "62H7" in step["reason"] and "уточнить" in " ".join(step["needs"]).lower()
+    assert not step["machines"]

@@ -47,7 +47,9 @@ class Drawing:
         if any(view.length for view in self.views.values()):
             fields.append("length")
         for key in TABLE_FIELDS:
-            if any(getattr(row, key) for row in self.variants):
+            if any(getattr(row, key) for row in self.variants) or (
+                self.kind == "unknown" and not self.variants and self.notes.get(key)
+            ):
                 fields.append(key)
         for key in ("material", "mass", "contact_patch", "thread", *CLAUSES):
             if self.notes.get(key):
@@ -82,7 +84,15 @@ def analyze(path: Path, page: int) -> Drawing:
     if not words:
         return Drawing(page, {}, [], {})
     notes = annotations.detect(words)
-    return Drawing(page, notes, variants.detect(words), dimensions.detect(path, page, words))
+    sheet = Drawing(page, notes, variants.detect(words), dimensions.detect(path, page, words))
+    if (
+        sheet.kind == "unknown"
+        and not sheet.variants
+        and len(sheet.views) <= 1
+        and (diameter := annotations.isolated_diameter(words))
+    ):
+        notes["diameter"] = [diameter]
+    return sheet
 
 
 def describe(path: Path, page: int = 1) -> dict:

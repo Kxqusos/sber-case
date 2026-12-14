@@ -102,6 +102,31 @@ def _readable_length(value, texts):
         return False
 
 
+def _generic_source(key, reading, sources):
+    """Keep automatic work for unclassified parts tied to the marks actually read."""
+    texts = [vision._clean(sources[i]["raw_text"] or "") for i in reading["evidence_ids"]]
+    if not texts or not all(texts):
+        return False
+    value = reading.get("value") or ""
+    if key == "thread":
+        marks = [stock.marking(vision.thread_mark(t) or t) for t in texts]
+        return all(marks) and (not value or all(m == stock.marking(value) for m in marks))
+    if key == "diameter":
+        return value.lstrip("Ø⌀").replace(",", ".") == texts[0].lstrip("Ø⌀").replace(",", ".")
+    if key == "contact_patch":
+        return bool(
+            re.search(r"прилеган|пятно\s+контакта", texts[0], re.IGNORECASE)
+            and re.search(rf"(?<![\d.]){re.escape(value)}\s*%", texts[0].replace(",", "."))
+        )
+    if key == "length":
+        return _readable_length(reading, texts)
+    if key == "mass":
+        return texts[0].replace(",", ".") == value
+    if key == "material":
+        return bool(re.search(rf"(?<!\w){re.escape(value)}(?!\w)", texts[0], re.IGNORECASE))
+    return bool(value) and vision._clean(value) == texts[0]
+
+
 def _inputs(db, card, warnings):
     """Manual decisions win. Reject ambiguous fields and foreign evidence as a whole."""
     counts = Counter(item["field"] for item in card["fields"])
@@ -149,6 +174,11 @@ def _inputs(db, card, warnings):
     }
     if len(valid) < len(readings):
         warnings.append("Часть полей исключена. Проверьте ссылки на чертёж, исполнение и рисунок.")
+    if (card.get("drawing_layout") or {}).get("kind", "unknown") == "unknown":
+        supported = {k: v for k, v in valid.items() if _generic_source(k, v, sources)}
+        if len(supported) != len(valid):
+            warnings.append("Часть значений не подтверждается текстом выбранных фрагментов.")
+        valid = supported
     # Check today's inputs even for older cards that predate the rule catalogue.
     # A user correction does not by itself resolve a conflicting variable or prohibition.
     results = rules.evaluate(card, [f for f in card["fields"] if f["field"] in valid], sources)
@@ -169,7 +199,9 @@ def _inputs(db, card, warnings):
             value["preview"] = _readable_length(value, texts)
         else:
             target = stock.marking(value["value"])
-            value["preview"] = bool(target and all(stock.marking(t) == target for t in texts))
+            value["preview"] = bool(
+                target and all(stock.marking(vision.thread_mark(t) or t) == target for t in texts)
+            )
     return valid
 
 
@@ -302,7 +334,9 @@ def _assemble(db, card, equipment_version_id):
     fields = _inputs(db, card, warnings)
     if kind not in {"shaft", "housing"}:
         plan["part_kind"] = "unknown"
-        warnings.append("Тип детали не распознан. Можно добавить операции вручную.")
+        warnings.append(
+            "Общий маршрут по признакам чертежа. Проверьте геометрию и добавьте недостающие операции."
+        )
     if not selected:
         warnings.append(
             "Выберите одну ведомость для подбора оборудования."
@@ -312,14 +346,14 @@ def _assemble(db, card, equipment_version_id):
     elif not selected["ready"]:
         warnings.append("Индекс ведомости пока недоступен. Обновите маршрут после индексации.")
     rows = _equipment_rows(db, project_id, selected)
-    if fields and kind in {"shaft", "housing"}:
+    if fields:
         length = fields.get("length")
         if kind == "shaft" and length and length.get("unit") == "mm":
             if length["confirmed"]:
                 plan["length_basis"] = "confirmed"
             elif length.get("preview"):
                 plan["length_basis"] = "proposed"
-        plan["operations"] = operations.build_operations(kind, fields, rows)
+        plan["operations"] = operations.build_operations(plan["part_kind"], fields, rows)
     options = plan_edit.Options(plan["operations"], fields, rows, saved)
     return plan, options
 

@@ -20,6 +20,17 @@ _MM = Decimal("0.000001")
 _THREADS = {"tapping", "thread_turning"}
 _AXES = {"outer": {"diameter"}, "inner": {"bore"}, "plane": {"length", "width", "height"}}
 _DIMS = ("diameter", "bore", "length", "width", "height")
+# Appendix 1 of the 2007 edition. These coefficients apply only to estimates
+# from finished geometry. They do not enter the cutting or timing profiles.
+_ESTIMATES = {
+    "turning": ("outer", Decimal("0.17"), 146, "Черновая обточка за один проход"),
+    "drilling": ("inner", Decimal("0.52"), 146, "Сверление отверстий"),
+    "boring": ("inner", Decimal("0.18"), 146, "Растачивание отверстий на токарном станке"),
+    "reaming": ("inner", Decimal("0.86"), 146, "Чистовое развёртывание"),
+    "tapping": ("inner", Decimal("0.4"), 147, "Нарезание резьбы метчиком"),
+    "thread_turning": ("outer", Decimal(19), 147, "Нарезание резьбы на валу"),
+}
+_THREAD_DIAMETERS = {"tapping": (10, 24), "thread_turning": (32, 120)}
 
 
 def _positive(value: str) -> str:
@@ -42,7 +53,7 @@ class _Input(BaseModel):
 class BlankInput(_Input):
     shape: Literal["round", "tube", "block", "casting", "forging"]
     material: Text = Field(min_length=1, max_length=100)
-    density_kg_m3: Positive
+    density_kg_m3: Positive | None
     source: Source
     diameter_mm: Positive | None = None
     bore_mm: Positive | None = None
@@ -58,8 +69,8 @@ class SurfaceInput(_Input):
     kind: Literal["outer", "inner", "plane"]
     axis: Literal["diameter", "bore", "length", "width", "height", "local"]
     nominal_mm: Positive
-    lower_mm: Deviation
-    upper_mm: Deviation
+    lower_mm: Deviation | None
+    upper_mm: Deviation | None
     source: Source
     evidence_id: Identifier | None = None
 
@@ -67,6 +78,10 @@ class SurfaceInput(_Input):
     def dimensions(self):
         if self.axis != "local" and self.axis not in _AXES[self.kind]:
             raise ValueError("Проверьте ось размера для этой поверхности.")
+        if (self.lower_mm is None) != (self.upper_mm is None):
+            raise ValueError("Задайте оба отклонения размера или оставьте оба неизвестными.")
+        if self.lower_mm is None:
+            return self
         if Decimal(self.lower_mm) > Decimal(self.upper_mm):
             raise ValueError("Нижнее отклонение больше верхнего.")
         if Decimal(self.nominal_mm) + Decimal(self.lower_mm) <= 0:
@@ -116,6 +131,12 @@ class CutInput(_Input):
     source: Source
 
 
+class SurfaceEstimateInput(_Input):
+    length_mm: Positive
+    count: int = Field(ge=1, le=10000)
+    source: Source
+
+
 class TransitionInput(_Input):
     id: Key
     title: Text = Field(min_length=1, max_length=240)
@@ -137,11 +158,18 @@ class TransitionInput(_Input):
     tool_row_id: Identifier | None = None
     allowance: AllowanceInput | None = None
     mode: CutInput | None = None
+    # Preserve the shape of older transition_basis snapshots used for time comparisons.
+    estimate: SurfaceEstimateInput | None = Field(default=None, exclude_if=lambda v: v is None)
     manual_min: Positive | None = None
     manual_source: Source | None = None
 
     @model_validator(mode="after")
     def method_fields(self):
+        if self.estimate is not None:
+            if self.mode is not None:
+                raise ValueError("Выберите либо режим, либо укрупнённую оценку.")
+            if self.method not in _ESTIMATES or not self.surface_id:
+                raise ValueError("Для оценки нужны подходящий метод и поверхность с диаметром.")
         if self.method == "manual":
             if self.mode is not None or self.allowance is not None:
                 raise ValueError("Ручной переход не использует режим резания и припуск.")
@@ -485,17 +513,58 @@ def _operation(op, by_surface, issues):
     }
 
 
+def _estimate(surface, step):
+    expected, coefficient, page, label = _ESTIMATES[step.method]
+    diameter = Decimal(surface.nominal_mm)
+    if surface.kind != expected:
+        raise CalculationError(f"Переход «{step.title}». Проверьте вид поверхности для оценки.")
+    if limits := _THREAD_DIAMETERS.get(step.method):
+        low, high = limits
+        if not low <= diameter <= high:
+            raise CalculationError(
+                f"Переход «{step.title}». Оценка применима к диаметру от {low} до {high} мм."
+            )
+    estimate = step.estimate
+    length = Decimal(estimate.length_mm)
+    minutes = coefficient * diameter * length * estimate.count / 1000
+    line = _line(
+        label,
+        "t ≈ C × d × l × i / 1000",
+        f"{coefficient} × {diameter} × {length} × {estimate.count} / 1000",
+        minutes,
+        "мин",
+    )
+    return {"time_min": line["value"], "page": page, "line": line}
+
+
 def _surface(surface, chain, bounds, issues):
     final = Decimal(surface.nominal_mm)
-    current, lower, upper = final, Decimal(surface.lower_mm), Decimal(surface.upper_mm)
+    result = {
+        "id": surface.id,
+        "initial_mm": None,
+        "final_mm": _show(final),
+        "total_per_side_mm": None,
+        "lines": [],
+    }
     if not chain:
         issues.append(_issue("Привяжите поверхность к переходу.", surface=surface))
+    for _, step, row in chain:
+        if step.estimate:
+            row["estimate"] = _estimate(surface, step)
+    if surface.lower_mm is None:
+        if any(step.allowance for _, step, _ in chain):
+            raise CalculationError(
+                f"Поверхность «{surface.name}». Для припуска укажите оба отклонения размера."
+            )
+        issues.append(_issue("Уточните нижнее и верхнее отклонения размера.", surface=surface))
+        return result
+    current, lower, upper = final, Decimal(surface.lower_mm), Decimal(surface.upper_mm)
     values = []
-    complete = True
     for _, step, row in reversed(chain):
         if step.allowance is None:
             if step.method not in _THREADS and step.method != "manual":
-                complete = False
+                # The missing preceding size invalidates the rest of the reverse chain.
+                return result
             continue
         try:
             row["allowance"], current, lower, upper, nominal = _allowance(
@@ -506,30 +575,26 @@ def _surface(surface, chain, bounds, issues):
                 f"Поверхность «{surface.name}», переход «{step.title}». {exc}"
             ) from exc
         values.append(nominal)
-    total = sum(values, _ZERO)
-    if complete and values and surface.axis != "local":
+    if not values:
+        return result
+    if surface.axis != "local":
         # Unsupported sections, e.g. a thread alone, cannot determine a tap drill
         # or a stock bore. Use only a dimensional chain with explicit allowances.
         compare = min if surface.kind == "inner" else max
         bounds[surface.axis] = compare(bounds.get(surface.axis, current), current)
-    lines = []
-    if values:
-        lines.append(
-            _line(
-                "Суммарный номинальный припуск на сторону",
-                "Zобщ = Σ Zном",
-                " + ".join(_show(z) for z in reversed(values)),
-                total,
-                "мм",
-            )
+    total = sum(values, _ZERO)
+    result["initial_mm"] = _show(current)
+    result["total_per_side_mm"] = _show(total)
+    result["lines"].append(
+        _line(
+            "Суммарный номинальный припуск на сторону",
+            "Zобщ = Σ Zном",
+            " + ".join(_show(z) for z in reversed(values)),
+            total,
+            "мм",
         )
-    return {
-        "id": surface.id,
-        "initial_mm": _show(current),
-        "final_mm": _show(final),
-        "total_per_side_mm": _show(total),
-        "lines": lines,
-    }
+    )
+    return result
 
 
 _REQUIRED = {
@@ -597,7 +662,9 @@ def _blank(blank, bounds, issues):
         lines.append(
             _line("Объём заготовки", f"V = {formula} / 1000", f"{terms} / 1000", volume, "см³")
         )
-    if volume is not None:
+    if blank.density_kg_m3 is None:
+        issues.append(_issue("Для расчёта массы укажите плотность материала заготовки."))
+    elif volume is not None:
         mass = volume * Decimal(blank.density_kg_m3) / 1_000_000
         lines.append(
             _line(

@@ -137,14 +137,35 @@ def test_bad_proposal_never_leaves_a_partial_step_or_an_unjustified_blank(monkey
     assert result["blank"]["title"] == "Уточнить вид заготовки"
 
 
-def test_unknown_drawing_and_missing_links_skip_model(monkeypatch):
+def test_no_features_or_missing_links_skip_model(monkeypatch):
     monkeypatch.setenv("MODEL_SOCKET", "/test.sock")
     monkeypatch.setattr(plan_model, "_complete", lambda *_: pytest.fail("No source"))
     draft = plan(length="112")
     draft["operations"][0]["evidence_ids"] = []
-    for source in (draft, plan("unknown"), plan()):
+    for source in (draft, plan("unknown"), plan("unknown", length="112"), plan()):
         result = plan_model.propose(source)
         assert result["status"] == "insufficient" and not result["steps"] and not result["blank"]
+
+
+def test_unclassified_part_only_receives_evidence_bound_generic_choices(monkeypatch):
+    draft = plan("unknown", material="40Х", diameter="62H7", thread="M8-6H")
+
+    def choose(_plan, menus):
+        assert set(menus["blank"]) == {"clarify"}
+        visible = str(menus).lower()
+        for phrase in ("вала", "корпус", "прокат", "шлиц", "поковк"):
+            assert phrase not in visible
+        return {key: next(iter(choices)) for key, choices in menus.items()}
+
+    monkeypatch.setenv("MODEL_SOCKET", "/test.sock")
+    monkeypatch.setattr(plan_model, "_complete", choose)
+    proposal = plan_model.propose(draft)
+    assert proposal["status"] == "generated"
+    assert [r["evidence_ids"] for r in proposal["steps"]] == [
+        ["proof-material"],
+        ["proof-diameter"],
+        ["proof-thread"],
+    ]
 
 
 @pytest.mark.parametrize("path", ["", "https://example.invalid", "localhost:8080", "./model.sock"])

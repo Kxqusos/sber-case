@@ -7,9 +7,9 @@ from collections import Counter
 from http.client import HTTPException
 
 from app import vision
-from app.operations import LABELS
+from app.operations import GENERIC_LABELS, LABELS
 
-PROMPT_VERSION = "route-choices-2"
+PROMPT_VERSION = "route-choices-3"
 SYSTEM = """Ты помогаешь технологу сравнить варианты предварительного маршрута.
 Для заготовки и каждого шага выбери по одному коду только из его вариантов.
 Учитывай профиль детали, размер партии, подтверждённость длины, ограничения ведомости и наличие инструмента.
@@ -46,7 +46,7 @@ _STEEL = re.compile(
 
 
 def _blanks(plan, op):
-    if op["kind"] == "casting" and plan["part_kind"] == "housing":
+    if op["kind"] == "casting" and plan["part_kind"] in {"housing", "unknown"}:
         return {
             "casting": CAST,
             "clarify": (
@@ -138,6 +138,17 @@ def _options(plan, op):
                 "Предельные параметры в ведомости расходятся. До выбора установки уточните инвентарные номера и паспортные ограничения.",
             )
         return options
+    if kind == "turning" and plan["part_kind"] == "unknown":
+        return {
+            "surface": (
+                "Уточнить поверхность диаметра",
+                "Найдите размерные стрелки на виде или разрезе и определите, к какой поверхности они относятся.",
+            ),
+            "fit": (
+                "Сверить поле допуска",
+                "Проверьте номинал и регистр букв обозначения до выбора способа обработки и контроля.",
+            ),
+        }
     if kind == "milling" and plan["part_kind"] == "shaft":
         return {
             "profile": (
@@ -188,6 +199,17 @@ def _options(plan, op):
                 "Сравните шаг, тип метчика и применимость к материалу. Совпадения маркировки на складе недостаточно.",
             )
         return options
+    if kind == "finishing" and op["title"] == "Проверка покрытия":
+        return {
+            "zone": (
+                "Уточнить границы покрытия",
+                "По обозначению на чертеже проверьте покрываемые участки и исключения.",
+            ),
+            "stage": (
+                "Сверить стадию контроля",
+                "Определите, к какому состоянию поверхности относятся размеры и допуски.",
+            ),
+        }
     if kind == "finishing" and op["title"] == "Покрытие поверхности Л":
         return {
             "mask": (
@@ -208,6 +230,17 @@ def _options(plan, op):
             "hardness": (
                 "Уточнить контроль упрочнения",
                 "Проверьте, где требуется контролировать слой и твёрдость после азотирования.",
+            ),
+        }
+    if kind == "inspection" and plan["part_kind"] == "unknown":
+        return {
+            "scope": (
+                "Уточнить границы контроля",
+                "Сопоставьте проверяемую зону и исключения с соответствующим пунктом чертежа.",
+            ),
+            "criteria": (
+                "Согласовать способ проверки",
+                "Уточните критерий приёмки, метод измерения и средство контроля.",
             ),
         }
     if kind == "inspection" and plan["part_kind"] == "housing":
@@ -237,7 +270,7 @@ def _options(plan, op):
 
 def _menu(plan):
     steps = plan.get("operations") or []
-    if plan.get("part_kind") not in ("shaft", "housing") or not 1 <= len(steps) <= 16:
+    if plan.get("part_kind") not in ("shaft", "housing", "unknown") or not 1 <= len(steps) <= 16:
         return None
     menus = {}
     blank = None
@@ -308,7 +341,8 @@ def _context(plan, menus):
     # Features are reconstructed from the server-generated operation records.
     facts = {}
     for op in plan["operations"]:
-        fields = [name for name in LABELS.values() if name + " — " in op["reason"]]
+        labels = (LABELS | GENERIC_LABELS) if plan["part_kind"] == "unknown" else LABELS
+        fields = [name for name in labels.values() if name + " — " in op["reason"]]
         counts = Counter(m["status"] for m in op["machines"])
         facts["op_" + op["number"]] = {
             "тип": op["kind"],

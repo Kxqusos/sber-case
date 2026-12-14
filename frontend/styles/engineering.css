@@ -15,6 +15,13 @@
 .eng-surface-result, .eng-item { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 7px; }
 .eng-protocol { margin-block: 4px; gap: 2px; }
 .eng-protocol p { color: var(--text); font-size: 13px; line-height: 18px; }
+.eng-estimate {
+  display: grid; gap: 3px; padding: 8px 12px; background: var(--subtle);
+  border-left: 3px solid var(--muted); border-radius: 0 7px 7px 0; break-inside: avoid;
+}
+.eng-estimate p, .eng-estimate strong { color: var(--ink); font-size: 13px; line-height: 18px; }
+.eng-estimate > span { color: var(--muted); font-size: 12px; }
+.eng-editor .eng-toggle:has(input:disabled) { color: var(--muted); cursor: default; }
 .eng-summary.compact, .eng-list.compact { padding: 0; background: none; margin-block: 6px; }
 .eng-warn, .eng-summary .eng-warn, .eng-issues { color: var(--warning); }
 .eng-issues { margin: 6px 0; padding-left: 18px; }
@@ -116,6 +123,8 @@ dialog.eng-drawing { width: min(1220px, 96vw); padding: 14px; }
   .eng-drawing .drawing-viewport { height: min(52dvh, 400px); }
 }
 @media print {
+  .eng-estimate { padding: 3pt; }
+  .eng-estimate :is(p, strong, span, small) { color: var(--ink); font-size: 8.5pt; line-height: 1.25; }
   .eng-item, .eng-surface-result { break-inside: avoid; }
   .eng-list, .eng-summary, .eng-protocol p { color: var(--ink); font-size: 9pt; line-height: 1.25; gap: 2pt; }
   .eng-list a, .eng-summary a { color: var(--ink); }

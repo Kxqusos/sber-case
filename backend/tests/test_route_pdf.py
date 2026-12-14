@@ -409,3 +409,56 @@ def test_analytic_allowance_and_transition_times_render_from_actual_engineering_
         assert label in text, label
     assert "Z на сторону —" not in text
     assert text.count("на операцию 2 шт.") == 1
+
+
+def test_draft_prints_reference_estimate_and_source_separately_from_cutting_time():
+    from app import engineering_math as em
+
+    card, plan = sample()
+    inputs = plan["engineering"]["inputs"]
+    inputs["blank"].update(length_mm="100", diameter_mm="55", density_kg_m3=None)
+    inputs["surfaces"][0].update(lower_mm=None, upper_mm=None)
+    tr = inputs["operations"][0]["transitions"][0]
+    tr.update(
+        mode=None,
+        allowance=None,
+        estimate={"length_mm": "12.5", "count": 2, "source": "Замер двух шеек, лист 2"},
+    )
+    study = em.calculate(em.EngineeringInput(**inputs))
+    plan["engineering"] = study
+    plan["route_check"] = {"complete": False, "issues": study["issues"]}
+    del plan["time_summary"], plan["finalization"], plan["operations"][0]["timing"]
+    text = " ".join(read(render_route(card, plan)))
+    for label in (
+        "Укрупнённая оценка",
+        "Черновая обточка за один проход",
+        "0,2125 мин",
+        "В нормы не входит",
+        "Замер двух шеек, лист 2",
+        "прил. 1, с. 146",
+        "0,17 × 50 × 12,5 × 2 / 1000",
+        "Отклонения не заданы",
+        "Плотность не задана",
+    ):
+        assert label in text, label
+    for absent in (
+        "Т0 0,2125",
+        "Т0 по переходам",
+        "Z на сторону 0",
+        "исходный 50",
+        "Таблица режимов, строка 17",
+        "об/мин",
+        "мм/мин",
+    ):
+        assert absent not in text, absent
+
+
+def test_legacy_incomplete_surface_has_no_phantom_start_or_zero_allowance():
+    card, plan = sample()
+    study = plan["engineering"]
+    study["surfaces"][0].update(initial_mm="50", total_per_side_mm="0")
+    study["inputs"]["operations"][0]["transitions"][0]["allowance"] = None
+    study["operations"][0]["transitions"][0]["allowance"] = None
+    text = " ".join(read(render_route(card, plan)))
+    assert "размер 50 мм" in text
+    assert "исходный 50" not in text and "Z на сторону 0" not in text

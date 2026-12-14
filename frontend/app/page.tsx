@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { listCards, type CardSummary } from "@/lib/api";
 import { useRequest } from "@/components/requests";
 import { initialFilters, useWorkspace } from "@/components/workspace";
+import { RouteComparison, selectionLimit } from "@/components/route-comparison";
 import { dateTime, Failure, Icon, NewCardLink, numberOf, Pager, plural, stages, Status } from "@/components/ui";
 
 const limit = 25;
@@ -23,13 +24,22 @@ function result(card: CardSummary) {
   return "Без замечаний";
 }
 
-function RegistryRow({ card, author }: { card: CardSummary; author: string }) {
+function RegistryRow({ card, author, selected, toggle }: {
+  card: CardSummary; author: string; selected: CardSummary[] | null; toggle: (card: CardSummary) => void;
+}) {
   const number = numberOf(card.series_id);
   const revision = card.revision > 1 ? `ред. ${card.revision}` : "";
   const status = card.latest_job?.status;
   const finding = card.open_findings && (!status || status === "succeeded");
+  const checked = selected?.some((item) => item.id === card.id);
   return (
-    <tr className="entry">
+    <tr className={"entry" + (checked ? " compare-picked" : "")}>
+      {selected && <td className="registry-select">
+        {!card.sample && <label>
+          <input type="checkbox" checked={!!checked} disabled={!checked && selected.length >= selectionLimit}
+            aria-label={`Сравнить ${number} ${card.name}, исполнение ${card.execution}`} onChange={() => toggle(card)} />
+        </label>}
+      </td>}
       <td className="registry-number">{number}{revision && <small>{revision}</small>}</td>
       <th scope="row" className="registry-part">
         <Link href={`/cards/${encodeURIComponent(card.id)}`} title={card.name}
@@ -51,6 +61,8 @@ function RegistryRow({ card, author }: { card: CardSummary; author: string }) {
 
 export default function Registry() {
   const { filters, setFilters, user } = useWorkspace();
+  const [selected, select] = useState<CardSummary[] | null>(null);
+  const [comparing, compare] = useState(false);
   const { cursors, q, stage, author_id } = filters;
   const load = useCallback(() => listCards({
     q: q.trim() || undefined, stage: stage || undefined, author_id: author_id || undefined,
@@ -60,6 +72,14 @@ export default function Registry() {
   const filtered = !!(q || stage || author_id);
   const start = cursors.length * limit;
   const change = (filter: Partial<typeof filters>) => setFilters({ ...filters, ...filter, cursors: [] });
+
+  function toggle(card: CardSummary) {
+    select((rows) => {
+      if (!rows || card.sample) return rows;
+      if (rows.some((item) => item.id === card.id)) return rows.filter((item) => item.id !== card.id);
+      return rows.length < selectionLimit ? [...rows, card] : rows;
+    });
+  }
 
   return (
     <>
@@ -83,9 +103,21 @@ export default function Registry() {
           </select>
           {filtered && <button className="link" type="button" onClick={() => setFilters(initialFilters)}>Сбросить</button>}
         </div>
-        <NewCardLink />
+        <div className="registry-actions">
+          {selected ? <>
+            <button type="button" className="link" onClick={() => select(null)}>Отмена</button>
+            <button type="button" className="button" disabled={selected.length < 2} onClick={() => compare(true)}>
+              {selected.length < 2 ? "Выберите 2–8" : "Сравнить · " + selected.length}
+            </button>
+          </> : <>
+            <button type="button" className="review-outline" onClick={() => select([])}>Сравнить</button>
+            <NewCardLink />
+          </>}
+        </div>
       </div>
-      <section className="panel registry" aria-label="Реестр деталей">
+      {comparing && selected && <RouteComparison cards={selected} close={() => compare(false)}
+        refresh={() => { compare(false); select(null); retry(); }} />}
+      <section className={"panel registry" + (selected ? " selecting" : "")} aria-label="Реестр деталей">
         {error ? <Failure error={error} retry={retry} /> : !value ? (
           <p className="notice" role="status">Загружаем детали…</p>
         ) : !value.items.length ? (
@@ -107,6 +139,9 @@ export default function Registry() {
             <table aria-label="Паспорта деталей">
               <thead>
                 <tr>
+                  {selected && <th scope="col" className="registry-select" aria-label="Выбрано для сравнения">
+                    <span role="status">{selected.length}/{selectionLimit}</span>
+                  </th>}
                   <th scope="col" className="registry-number">Номер</th>
                   <th scope="col">Деталь</th>
                   <th scope="col" className="registry-execution">Исполнение</th>
@@ -118,7 +153,7 @@ export default function Registry() {
               </thead>
               <tbody>
                 {value.items.map((card) => (
-                  <RegistryRow key={card.id} card={card}
+                  <RegistryRow key={card.id} card={card} selected={selected} toggle={toggle}
                     author={card.author_id === user.id ? user.display_name : card.author_id} />
                 ))}
               </tbody>

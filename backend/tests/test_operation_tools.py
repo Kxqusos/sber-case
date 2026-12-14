@@ -207,7 +207,8 @@ def test_manually_reviewed_unknown_part_keeps_tap_search_and_assignment_consiste
         ready + "/decisions", headers=key(current.headers["etag"]), json={"items": [choice]}
     )
     assert response.status_code == 202 and worker.run_once()
-    assert not client.get(ready + "/process-plan").json()["operations"]
+    (operation,) = client.get(ready + "/process-plan").json()["operations"]
+    assert operation["kind"] == "threading" and operation["evidence_ids"] == ref
     hit = search(client, ready, kind="tap", operation_kind="threading")["items"][0]
     saved = save(client, ready, manual("threading") | {"tools": [pick(hit["row_number"], "tap")]})
     assert saved.status_code == 200

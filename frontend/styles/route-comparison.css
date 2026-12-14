@@ -1,0 +1,73 @@
+dialog.route-comparison {
+  width: min(1320px, 96vw); max-width: 96vw; max-height: 92dvh; margin: auto;
+  padding: 0; overflow: hidden; overscroll-behavior: contain; color: var(--text); font-size: 13px;
+}
+.route-comparison[open] {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.route-comparison::backdrop { background: rgb(18 43 52 / 54%); }
+body:has(.route-comparison[open]) { overflow: hidden; }
+.route-comparison > header, .route-comparison > footer {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding: 14px 18px;
+}
+.route-comparison h2, .route-comparison footer > small { margin-right: auto; }
+.comparison-close { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; }
+.comparison-close:hover { background: var(--mint); }
+.comparison-content {
+  overflow: auto; overscroll-behavior: contain; border-block: 1px solid var(--line); scrollbar-width: thin;
+}
+.route-comparison table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.route-comparison :is(td, th) {
+  text-align: right; vertical-align: middle; padding: 11px 8px; overflow-wrap: anywhere;
+  line-height: 18px; font-weight: 400; font-variant-numeric: tabular-nums;
+}
+.route-comparison thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--subtle);
+  font-weight: 500; font-size: 12px; color: var(--muted); line-height: 16px;
+}
+.route-comparison tr > th:first-child { width: 16%; text-align: left; padding-left: 18px; }
+.route-comparison tr > :last-child { padding-right: 18px; }
+.route-comparison thead th:nth-child(2) { width: 6%; }
+.route-comparison thead th:nth-child(3), .route-comparison thead th:nth-child(11) { width: 7%; }
+.route-comparison thead th:nth-child(5) { width: 9%; }
+.route-comparison tbody :is(td, th) { border-top: 1px solid var(--line); }
+.comparison-row:hover { background: #f7fbfa; }
+.comparison-row th a { display: inline-block; font-weight: 600; color: var(--primary); }
+.comparison-row th a:hover { text-decoration: underline; }
+.comparison-row small { display: block; font-size: 12px; margin-top: 2px; }
+.comparison-row button { gap: 4px; min-height: 28px; margin-left: auto; }
+.comparison-row button[aria-expanded=true] img { transform: rotate(180deg); }
+.comparison-row .comparison-warning, .comparison-row .comparison-estimate small { color: var(--warning); }
+.comparison-row .comparison-total { font-weight: 600; color: var(--ink); }
+.comparison-row .comparison-message { text-align: left; color: var(--muted); }
+.route-comparison .comparison-detail td { padding: 6px 18px; text-align: left; background: var(--subtle); }
+.comparison-steps > div {
+  padding-block: 7px; display: grid; grid-template-columns: 1fr 1.3fr 1fr 1fr; gap: 4px 16px;
+}
+.comparison-steps > div + div { border-top: 1px solid var(--line); }
+.comparison-notes { display: grid; gap: 4px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.comparison-notes p { line-height: 18px; }
+@media (max-width: 1120px) {
+  .route-comparison table, .route-comparison tbody, .comparison-detail, .route-comparison .comparison-detail td { display: block; }
+  .route-comparison thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .route-comparison .comparison-row {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 16px; padding: 10px 18px;
+  }
+  .comparison-row:not(:first-child) { border-top: 1px solid var(--line); }
+  .route-comparison .comparison-row :is(th, td) { width: auto; border: 0; padding: 0; text-align: left; }
+  .route-comparison .comparison-row :is(th:first-child, .comparison-message) { grid-column: 1 / -1; width: auto; padding: 0; }
+  .comparison-row td::before { content: attr(data-label); display: block; color: var(--muted); font: 400 12px/16px "Golos Text Variable", Arial, sans-serif; }
+  .comparison-row button { min-height: 18px; margin-left: 0; }
+  .comparison-row td small { display: inline; margin-left: 4px; }
+  .comparison-steps > div { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  .route-comparison > header, .route-comparison > footer { padding: 10px 12px; gap: 6px 10px; }
+  .route-comparison h2 { font-size: 16px; }
+  .route-comparison .comparison-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; padding-inline: 12px; }
+  .comparison-row th { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+  .comparison-steps > div { grid-template-columns: 1fr; gap: 2px; }
+  .route-comparison .comparison-detail td, .comparison-notes { padding-inline: 12px; }
+  .route-comparison > footer > small { flex: 1 1 90px; font-size: 12px; }
+}

@@ -10,6 +10,8 @@
 .pager nav span { background: var(--mint); color: var(--primary); font-weight: 600; }
 
 .page-title.registry-header { gap: 24px; }
+.registry-actions { display: flex; align-items: center; gap: 12px; }
+.registry-actions .review-outline { font-size: 13px; padding-inline: 12px; }
 .registry-filters { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .registry-filters .search { min-width: 0; flex: 1 1 320px; max-width: 400px; }
 .registry-filters :is(input, select) { height: 38px; }
@@ -34,6 +36,13 @@
 .registry thead .registry-date { width: 154px; }
 .registry .entry { position: relative; height: 46px; border-top: 1px solid var(--line); font-size: 13px; }
 .registry .entry:is(:hover, :focus-within) { background: #f0faf5; }
+.registry.selecting .entry.compare-picked { background: #ebf8f2; }
+.registry.selecting .registry-select { width: 44px; padding: 0; text-align: center; }
+.registry-select label {
+  display: grid; place-items: center; height: 42px; position: relative; z-index: 1; cursor: pointer;
+}
+.registry-select input { margin: 0; padding: 0; width: 17px; height: 17px; accent-color: var(--primary); cursor: pointer; }
+.registry-select :is(input:disabled, label:has(input:disabled)) { cursor: default; }
 .registry-part a { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .registry-part a::after { content: ""; position: absolute; inset: 0; }
 .registry-part a:focus-visible { outline: none; }
@@ -51,6 +60,8 @@
 .registry .pager { min-height: 48px; padding-inline: 18px 12px; }
 
 @media (max-width: 1120px) {
+  .page-title.registry-header { gap: 12px; }
+  .registry-filters select, .registry-filters select[aria-label="Автор"] { flex-basis: 135px; }
   .registry thead .registry-number { width: 88px; }
   .registry thead .registry-execution { width: 102px; }
   .registry thead .registry-stage { width: 150px; }
@@ -75,6 +86,8 @@
     padding: 10px 14px;
   }
   .registry .entry:first-child { border-top: none; }
+  .registry.selecting .entry { padding-left: 46px; }
+  .registry.selecting .entry .registry-select { position: absolute; top: 0; left: 0; }
   .registry .entry > :is(th, td) { min-width: 0; padding: 0; }
   .entry .registry-part { grid-area: part; }
   .entry .registry-number { grid-area: number; }
@@ -98,6 +111,8 @@
   .registry .pager { padding-inline: 14px; }
 }
 @media (max-width: 380px) {
+  .registry-actions { gap: 7px; }
+  .registry-actions :is(.button, .review-outline) { font-size: 12px; padding-inline: 8px; }
   .registry .entry { padding-inline: 10px; gap: 4px 8px; }
   .registry-part a { display: block; }
   .entry .registry-stage .badge { padding-inline: 7px; }
